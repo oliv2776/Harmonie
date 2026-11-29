@@ -185,6 +185,61 @@ Puis la télécommande répond **une seule fois** (`FF 03 FF 01 01 04`) et refus
 - Le paquet `FF 03 …` est, d'après `libconcord`, un **acquittement d'écriture** ; la valeur
   `0xFF` en troisième octet suggère un refus/erreur de séquence côté télécommande.
 
+## 4 septies. JALON : l'application fonctionne sans Rosetta (29/11 — 23 h 51)
+
+La session complète aboutit. Preuves relevées dans le journal :
+
+```
+lecture du numéro de série de la télécommande…
+identify: handle=0x00 taille=234
+identify: 14 propriétés, serial=<numéro de série>
+numéro de série mémorisé: <numéro de série>
+numéro de série publié dans la page: <numéro de série>
+SERIAL injected: <numéro de série>
+
+POST InitiateLogin                      → 200 (email du compte)
+POST GetMyHousehold                     → 200
+POST SimpleRestGetHouseholdProducts     → 200
+POST GetManufacturers                   → 200
+```
+
+Écran atteint :
+
+```
+REMOTE GALLERY — You have 3 remotes in your MyHarmony account.
+  • Harmony Companion / Home Control Hub — 2 Ent. Devices, 3 Activities
+  • Harmony Ultimate One                — 8 Ent. Devices, 3 Activities
+  • Harmony 350                         — 2 Ent. Devices, 1 Activity
+```
+
+Autrement dit : **détection de la télécommande, identification, authentification
+automatique du compte et affichage de la galerie** fonctionnent en arm64 natif,
+sans Rosetta.
+
+### La clé du déblocage
+
+La page exigeait `unit.guid` (le numéro de série) pour retrouver le compte
+associé, mais le parseur JavaScript du fichier `/sys/sysinfo` n'aboutissait pas
+dans notre contexte. Solution retenue : **lire le numéro de série nativement**
+(`Sources/HarmonyIdentify.swift`), le mettre en cache dans les préférences, puis
+le réinjecter dans la page par un correctif du module `remote-communicator` :
+
+```js
+RC.prototype.unitInitialized = function (unit) {
+  if (unit && !unit.guid && window.__harmonySerial) unit.guid = window.__harmonySerial;
+  return original.apply(this, arguments);
+};
+```
+
+Le fichier `/sys/sysinfo` contient 14 propriétés exploitables :
+
+```
+skin 0x66 · usb_product_id 0xc12b · fw_ver 4.15.250 · arch 0x11
+serial_number <numéro de série> · status normal · hw_ver 01.00
+link_type hid · usb_vendor_id 0x046d · link_packet_length 64
+fw_type 0x00 · ram_size 64MB · link_hw usb · feature Infrared
+```
+
 ## 5. Ce qui reste à faire
 
 Le blocage restant est un problème de **contrôle de flux sur les transferts multi-paquets** :

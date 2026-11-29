@@ -48,14 +48,46 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
           return r;
         };
       }
+      // Console de la page → journal natif : la page diagnostique elle-même
+      // ses échecs de protocole (séquences, vérifications, parseurs).
+      try {
+        ['log','info','warn','error','debug','trace'].forEach(function(k){
+          var orig = console[k];
+          console[k] = function(){
+            try {
+              // La page joint une trace détaillée aux erreurs : on l'éclate
+              // pour qu'elle ne soit pas tronquée.
+              Array.prototype.slice.call(arguments).forEach(function(x){
+                try {
+                  if (x && typeof x === 'object' && Array.isArray(x.trace)) {
+                    x.trace.forEach(function(t, i){
+                      send({dbg:"TRACE", i:i, t:String(t).slice(0,240)});
+                    });
+                  }
+                } catch(e) {}
+              });
+            } catch(e) {}
+            try {
+              var parts = Array.prototype.slice.call(arguments).map(function(x){
+                try { return typeof x === 'object' ? JSON.stringify(x) : String(x); }
+                catch(e) { return String(x); }
+              });
+              send({dbg:"CONSOLE", level:k, msg:parts.join(' ').slice(0,1800)});
+            } catch(e) {}
+            if (orig) return orig.apply(console, arguments);
+          };
+        });
+      } catch(e) {}
+
       // Rapport des échecs réseau : c'est la cause des erreurs E1400.
       try {
         var XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
         XMLHttpRequest.prototype.open = function(m, u){
           this.__url = u; this.__method = m; return XO.apply(this, arguments);
         };
-        XMLHttpRequest.prototype.send = function(){
+        XMLHttpRequest.prototype.send = function(body){
           var self = this;
+          try { self.__body = typeof body === "string" ? body.slice(0, 400) : String(body); } catch(e) { self.__body = "?"; }
           this.addEventListener("loadend", function(){
             var u = String(self.__url);
             // Échecs : à surveiller en priorité (cause des E1400).
@@ -63,7 +95,9 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
               send({dbg:"XHR", method:self.__method, status:self.status, url:u.slice(0,220)});
             } else if (/svcs[.]myharmony[.]com/i.test(u)) {
               send({dbg:"AUTH", status:self.status, method:self.__method,
-                    url:u.slice(0,160), body:(self.responseText||"").slice(0,300)});
+                    url:u.slice(0,150),
+                    request:(self.__body||"").slice(0,300),
+                    reply:(self.responseText||"").slice(0,240)});
             } else if (/DesktopServiceConfig[.]xml$/i.test(u)) {
               send({dbg:"CONFIG-READY", url:u.slice(0,220)});
             } else if (/template|dynamite|desktopservice|rom/i.test(u)) {
@@ -74,6 +108,26 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
           return XS.apply(this, arguments);
         };
       } catch(e) {}
+      // Le numéro de série lu nativement est réinjecté dans l'unité avant que
+      // la page ne l'utilise pour rechercher le compte associé.
+      (function patchRemoteCommunicator(){
+        var RC;
+        try { RC = require("desktopapplibs/remote-communicator"); } catch(e) { return setTimeout(patchRemoteCommunicator, 250); }
+        if (!RC || !RC.prototype || !RC.prototype.unitInitialized) return setTimeout(patchRemoteCommunicator, 250);
+        if (RC.prototype.__harmonyPatched) return;
+        RC.prototype.__harmonyPatched = true;
+        var original = RC.prototype.unitInitialized;
+        RC.prototype.unitInitialized = function(unit){
+          try {
+            if (unit && !unit.guid && window.__harmonySerial) {
+              unit.guid = window.__harmonySerial;
+              send({dbg:"SERIAL", injected:window.__harmonySerial});
+            }
+          } catch(e) {}
+          return original.apply(this, arguments);
+        };
+      })();
+
       boot();
     })();
     """
@@ -296,6 +350,22 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         log("page chargée: \(webView.url?.absoluteString ?? "-")")
         startProbes()
+        publishSerial()
+    }
+
+    /// Rend le numéro de série disponible pour le script espion.
+    private func publishSerial() {
+        guard let serial = UserDefaults.standard.string(forKey: "deviceSerial") else { return }
+        let escaped = serial.replacingOccurrences(of: "\\", with: "\\\\")
+                          .replacingOccurrences(of: "\"", with: "\\\"")
+        let script = "window.__harmonySerial = \"\(escaped)\""
+        webView?.evaluateJavaScript(script) { _, error in
+            if let error {
+                log("publication du série: erreur \(error.localizedDescription)")
+            } else {
+                log("numéro de série publié dans la page: \(serial)")
+            }
+        }
     }
 
     // MARK: - Sonde d'état (diagnostic)

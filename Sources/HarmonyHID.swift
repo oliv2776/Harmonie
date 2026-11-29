@@ -228,17 +228,41 @@ final class HarmonyHID {
                 guard let self else { return }
                 let second = self.rxBuffer[deviceId]?.count ?? 0
                 self.rxBuffer[deviceId] = []
-                self.ready.insert(deviceId)
                 log("handshake \(deviceId): liaison établie (accusés absorbés: \(first)o puis \(second)o)")
-                self.onDevicesChanged?("\(self.devicesByPtr.count) périphérique(s)")
-                self.onDeviceReady?()
+
+                // Le numéro de série est nécessaire à la page pour retrouver le
+                // compte associé. On le lit une fois, puis on le met en cache.
+                if UserDefaults.standard.string(forKey: "deviceSerial") == nil {
+                    log("lecture du numéro de série de la télécommande…")
+                    self.readSystemProperties(deviceId: deviceId) { properties in
+                        if let serial = properties?["serial_number"], !serial.isEmpty {
+                            UserDefaults.standard.set(serial, forKey: "deviceSerial")
+                            log("numéro de série mémorisé: \(serial)")
+                            // Repartir d'un état propre : la lecture a fait
+                            // avancer le compteur de séquence de la télécommande.
+                            self.forceReEnumerate(ignoreCooldown: true)
+                        } else {
+                            log("numéro de série introuvable, poursuite sans")
+                            self.markReady(deviceId)
+                        }
+                    }
+                    return
+                }
+
+                self.markReady(deviceId)
             }
         }
     }
 
+    private func markReady(_ deviceId: String) {
+        ready.insert(deviceId)
+        onDevicesChanged?("\(devicesByPtr.count) périphérique(s)")
+        onDeviceReady?()
+    }
+
     /// Force la réénumération du périphérique (débranchement logiciel).
-    private func forceReEnumerate() {
-        guard Date().timeIntervalSince(lastUSBReset) > 8 else { return }
+    private func forceReEnumerate(ignoreCooldown: Bool = false) {
+        guard ignoreCooldown || Date().timeIntervalSince(lastUSBReset) > 8 else { return }
         lastUSBReset = Date()
         let rc = harmony_usb_re_enumerate(0x046D, 0xC12B)
         log("réénumération USB forcée -> \(rc) \(rc == 0 ? "(OK)" : "(échec)")")
@@ -323,16 +347,30 @@ final class HarmonyHID {
             return
         }
 
-        let needed = responsePackets * inLen
+        // Une requête FF 04 … est un crédit de flux : la télécommande répond
+        // d'abord par un paquet d'accusé, PUIS par les paquets de données.
+        // Compter l'accusé comme une donnée décale tout le contenu du fichier
+        // (c'est ce qui faisait perdre le numéro de série de la télécommande).
+        // Le template `identifyremote` vérifie que le paquet d'index 0 vaut
+        // bien FF 04 : c'est l'accusé. Il doit donc être transmis à la page.
+        let isFlowCredit = request.count >= 2 && request[0] == 0xFF && request[1] == 0x04
+        let packetsToRead = responsePackets
+        let needed = packetsToRead * inLen
         let endPacket = Self.bytes(fromHex: endPacketHex)
         let deadline = Date().addingTimeInterval(Double(max(timeoutMs, 50)) / 1000.0)
+        if isFlowCredit {
+            log("EXEC \(deviceId): crédit de flux → \(packetsToRead) paquets lus (1 accusé + \(responsePackets) données)")
+        }
 
         waitForBytes(deviceId: deviceId, needed: needed, endPacket: endPacket,
-                     deadline: deadline, isRetry: false, completion: completion)
+                     deadline: deadline, isRetry: false,
+                     skipAckPacket: false, skipSize: inLen,
+                     completion: completion)
     }
 
     private func waitForBytes(deviceId: String, needed: Int, endPacket: [UInt8],
                               deadline: Date, isRetry: Bool,
+                              skipAckPacket: Bool = false, skipSize: Int = 0,
                               completion: @escaping (String?) -> Void) {
         let buffered = rxBuffer[deviceId] ?? []
         let enough = buffered.count >= needed
@@ -343,7 +381,10 @@ final class HarmonyHID {
         // télécommande refuse ensuite les écritures.
         if enough || sawEnd || Date() >= deadline {
             let take = min(buffered.count, needed)
-            let out = Array(buffered.prefix(take))
+            var out = Array(buffered.prefix(take))
+            if skipAckPacket && out.count > skipSize {
+                out = Array(out.dropFirst(skipSize))
+            }
             rxBuffer[deviceId] = Array(buffered.dropFirst(take))
             expecting.remove(deviceId)
             let hex = out.map { String(format: "%02x", $0) }.joined()
@@ -359,7 +400,9 @@ final class HarmonyHID {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(5)) { [weak self] in
             guard let self else { completion(nil); return }
             self.waitForBytes(deviceId: deviceId, needed: needed, endPacket: endPacket,
-                              deadline: deadline, isRetry: true, completion: completion)
+                              deadline: deadline, isRetry: true,
+                              skipAckPacket: skipAckPacket, skipSize: skipSize,
+                              completion: completion)
         }
     }
 

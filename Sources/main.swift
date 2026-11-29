@@ -54,12 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Premier lancement : on efface cookies et stockage local, sinon un
         // jeton restauré d'une session précédente provoque une erreur au
         // démarrage (InitiateLogin en 400 → E1400).
-        if !UserDefaults.standard.bool(forKey: "webDataCleared") {
+        // En développement, on efface les données de site à chaque lancement
+        // pour repartir d'une session propre (aucun jeton résiduel).
+        let clearWebData = ProcessInfo.processInfo.environment["HARMONY_KEEP_DATA"] == nil
+        if clearWebData {
             let store = WKWebsiteDataStore.default()
-            let types = WKWebsiteDataStore.allWebsiteDataTypes()
-            store.removeData(ofTypes: types, modifiedSince: .distantPast) {
-                log("données de site effacées (premier lancement)")
-                UserDefaults.standard.set(true, forKey: "webDataCleared")
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
+                log("données de site effacées")
             }
         }
 
