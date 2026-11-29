@@ -12,3 +12,6 @@ build/
 *.msi
 *.exe
 payload.cab
+
+# Binaires de l'outillage
+tools/usbreset
