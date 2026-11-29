@@ -1,0 +1,406 @@
+import Foundation
+import IOKit
+import IOKit.hid
+
+/// Accès direct IOKit HID aux télécommandes Harmony (remplace UsbDeviceFramework).
+final class HarmonyHID {
+
+    struct Device {
+        let deviceId: String
+        let device: IOHIDDevice
+        var inputReportLength: Int
+        var outputReportLength: Int
+        var vendorId: Int
+        var productId: Int
+        var bcdVersion: Int
+        var serial: String
+    }
+
+    /// Paquets déjà reçus de la télécommande mais pas encore consommés par la page.
+    /// Indispensable : le matériel émet des rafales que le JS relit par petits lots.
+    private var rxBuffer: [String: [UInt8]] = [:]
+    /// Périphériques ayant terminé la poignée de main de démarrage.
+    private var ready: Set<String> = []
+    /// Dernière réception par périphérique : sert au rendu « fin de rafale ».
+    private var lastRx: [String: Date] = [:]
+    /// Périphériques pour lesquels une réponse est attendue. Les rapports reçus
+    /// hors requête (battements de cœur ff ff 81…) sont ignorés : sinon ils sont
+    /// servis comme réponse à la commande suivante et désynchronisent la session.
+    private var expecting: Set<String> = []
+    private var discarded = 0
+    /// Tentatives de poignée de main par périphérique.
+    private var attempts: [String: Int] = [:]
+    /// Échecs d'écriture consécutifs, pour déclencher une remise à zéro des pipes.
+    private var writeFailures = 0
+    private var lastReset = Date.distantPast
+    private var lastUSBReset = Date.distantPast
+    /// La télécommande conserve un compteur de séquence entre les sessions.
+    /// Repartir d'un état propre exige une réénumération au premier attachement.
+    private var didInitialReset = false
+
+    private var manager: IOHIDManager!
+    private var devicesByPtr: [UnsafeMutableRawPointer: Device] = [:]
+    private var allowed: [(Int, Int)] = []
+    private var nextId = 0
+
+    /// Appelé sur le thread principal à chaque arrivée/départ de périphérique.
+    var onDevicesChanged: ((String) -> Void)?
+    /// Appelé une fois la poignée de main terminée : la page peut alors piloter.
+    var onDeviceReady: (() -> Void)?
+
+    init() {
+        // Remise à zéro de la télécommande AVANT toute initialisation de la
+        // page : la télécommande conserve un compteur de séquence entre les
+        // sessions, et sans réénumération elle refuse la session suivante
+        // (réponse ff04ff… au lieu de l'acquittement ff0484…).
+        let rc = harmony_usb_re_enumerate(0x046D, 0xC12B)
+        log("réénumération initiale -> \(rc) \(rc == 0 ? "(OK)" : "(indisponible)")")
+        if rc == 0 {
+            // Laisse le temps au périphérique de se réattacher proprement.
+            Thread.sleep(forTimeInterval: 1.2)
+        }
+
+        manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: 0x046D] as CFDictionary)
+
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, { context, _, _, device in
+            guard let context else { return }
+            Unmanaged<HarmonyHID>.fromOpaque(context).takeUnretainedValue().deviceAdded(device)
+        }, ctx)
+
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, { context, _, _, device in
+            guard let context else { return }
+            Unmanaged<HarmonyHID>.fromOpaque(context).takeUnretainedValue().deviceRemoved(device)
+        }, ctx)
+
+        // `sender` est le IOHIDDevice émetteur : c'est notre identité de périphérique.
+        IOHIDManagerRegisterInputReportCallback(manager, { context, _, sender, _, reportID, report, reportLength in
+            guard let context else { return }
+            let bytes = Array(UnsafeBufferPointer(start: report, count: reportLength))
+            let ptr: UnsafeMutableRawPointer? = sender
+            Unmanaged<HarmonyHID>.fromOpaque(context).takeUnretainedValue()
+                .inputReport(sender: ptr, reportId: Int(reportID), bytes: bytes)
+        }, ctx)
+
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        let kr = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+        log("HID: gestionnaire démarré (vendor 046D, open=0x\(String(kr, radix: 16)))")
+    }
+
+    /// Écrit un rapport de sortie, avec une reprise unique après fermeture /
+    /// réouverture : une télécommande laissée dans un état intermédiaire par
+    /// une session interrompue accepte souvent l'écriture au second essai.
+    @discardableResult
+    private func writeReport(_ dev: Device, _ report: [UInt8]) -> IOReturn {
+        var kr = report.withUnsafeBufferPointer { buf in
+            IOHIDDeviceSetReport(dev.device, kIOHIDReportTypeOutput, 0, buf.baseAddress!, buf.count)
+        }
+        if kr == kIOReturnSuccess {
+            writeFailures = 0
+            return kr
+        }
+
+        writeFailures += 1
+        // Les pipes USB peuvent rester bloqués après une session interrompue :
+        // on referme et rouvre tout le gestionnaire pour les réarmer.
+        if writeFailures % 3 == 0, Date().timeIntervalSince(lastReset) > 20 {
+            lastReset = Date()
+            log("réinitialisation du gestionnaire HID (pipes bloqués)")
+            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+            let krOpen = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+            log("gestionnaire HID rouvert: 0x\(String(krOpen, radix: 16))")
+        }
+        return kr
+    }
+
+    /// Ferme proprement : indispensable pour ne pas laisser la télécommande
+    /// avec un transfert en cours (elle se figerait et refuserait d'écrire).
+    func shutdown() {
+        for (_, dev) in devicesByPtr {
+            IOHIDDeviceClose(dev.device, IOOptionBits(kIOHIDOptionsTypeNone))
+        }
+        devicesByPtr.removeAll()
+        IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+    }
+
+    // MARK: Arrivées / départs
+
+    private func deviceAdded(_ device: IOHIDDevice) {
+        let ptr = UnsafeMutableRawPointer(Unmanaged.passUnretained(device).toOpaque())
+        if devicesByPtr[ptr] != nil { return }
+
+        func intProp(_ key: String) -> Int {
+            (IOHIDDeviceGetProperty(device, key as CFString) as? NSNumber)?.intValue ?? 0
+        }
+        let vid = intProp(kIOHIDVendorIDKey as String)
+        let pid = intProp(kIOHIDProductIDKey as String)
+        let inLen = intProp(kIOHIDMaxInputReportSizeKey as String)
+        let outLen = intProp(kIOHIDMaxOutputReportSizeKey as String)
+        let bcd = intProp(kIOHIDVersionNumberKey as String)
+        let serial = (IOHIDDeviceGetProperty(device, kIOHIDSerialNumberKey as CFString) as? String) ?? ""
+        let product = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String) ?? ""
+
+        let id = "dev\(nextId)"
+        nextId += 1
+        devicesByPtr[ptr] = Device(deviceId: id, device: device,
+                                   inputReportLength: inLen, outputReportLength: outLen,
+                                   vendorId: vid, productId: pid, bcdVersion: bcd, serial: serial)
+        log("HID + \(id) « \(product) » vid=0x\(String(vid, radix: 16)) pid=0x\(String(pid, radix: 16)) in=\(inLen) out=\(outLen) bcd=\(bcd) sn=\(serial)")
+
+        // Ouverture explicite : indispensable pour écrire des rapports de sortie.
+        // On tente la saisie exclusive (comme le logiciel officiel), puis en
+        // accès partagé si un autre processus détient déjà le périphérique.
+        var opened = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        if opened != kIOReturnSuccess {
+            let seized = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+            log("open \(id): partagé=0x\(String(opened, radix: 16)) saisie=0x\(String(seized, radix: 16))")
+            opened = seized
+        } else {
+            log("open \(id): accès partagé accordé")
+        }
+        guard opened == kIOReturnSuccess else {
+            log("open \(id): ÉCHEC, périphérique inutilisable")
+            return
+        }
+
+        // Drainage : on absorbe ce qui traîne dans les tampons (reliquats d'une
+        // session précédente interrompue) avant d'émettre la poignée de main.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            let stale = self.rxBuffer[id]?.count ?? 0
+            self.rxBuffer[id] = []
+            if stale > 0 { log("drainage \(id): \(stale)o de reliquats absorbés") }
+            self.startHandshake(id)
+        }
+    }
+
+    private func deviceRemoved(_ device: IOHIDDevice) {
+        let ptr = UnsafeMutableRawPointer(Unmanaged.passUnretained(device).toOpaque())
+        if let dev = devicesByPtr.removeValue(forKey: ptr) {
+            log("HID - \(dev.deviceId) débranché")
+            onDevicesChanged?(devicesByPtr.isEmpty ? "aucune télécommande" : "\(devicesByPtr.count) périphérique(s)")
+            rxBuffer.removeValue(forKey: dev.deviceId)
+            ready.remove(dev.deviceId)
+            attempts.removeValue(forKey: dev.deviceId)
+        }
+    }
+
+    // MARK: Poignée de main de démarrage
+
+    /// Le logiciel officiel (et libconcord) établit la liaison ainsi :
+    /// le paquet FF 00 00 01 01 est envoyé **cinq fois**, puis la séquence
+    /// de commandes est prise en charge par la page. Les accusés renvoyés
+    /// par la télécommande doivent être absorbés avant la première lecture
+    /// utile, sinon le JS lit un accusé à la place de la réponse attendue.
+    private func startHandshake(_ deviceId: String) {
+        guard let dev = deviceById(deviceId) else { return }
+        let outLen = max(dev.outputReportLength, 1)
+
+        // Seule la séquence de liaison FF 00 00 01 01 (×5) est émise ici.
+        // Les commandes msg_two (FF FF 01 01 01 66) et msg_three (FF 00 02)
+        // appartiennent à la page : les envoyer aussi produisait des accusés
+        // résiduels qui étaient ensuite servis comme réponses aux commandes
+        // suivantes, désynchronisant toute la session.
+        var msgOne: [UInt8] = [0xFF, 0x00, 0x00, 0x01, 0x01]
+        if msgOne.count < outLen { msgOne += Array(repeating: 0, count: outLen - msgOne.count) }
+
+        for _ in 0..<5 {
+            if writeReport(dev, msgOne) != kIOReturnSuccess {
+                let n = (attempts[deviceId] ?? 0) + 1
+                attempts[deviceId] = n
+                if n % 15 == 1 { log("handshake \(deviceId): télécommande muette (tentative \(n))") }
+                forceReEnumerate()
+                return
+            }
+        }
+        attempts[deviceId] = 0
+
+        // Drainage : on laisse retomber les accusés de liaison puis on vide.
+        // On recommence une seconde fois pour être sûr qu'il n'en reste aucun.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self else { return }
+            let first = self.rxBuffer[deviceId]?.count ?? 0
+            self.rxBuffer[deviceId] = []
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self else { return }
+                let second = self.rxBuffer[deviceId]?.count ?? 0
+                self.rxBuffer[deviceId] = []
+                self.ready.insert(deviceId)
+                log("handshake \(deviceId): liaison établie (accusés absorbés: \(first)o puis \(second)o)")
+                self.onDevicesChanged?("\(self.devicesByPtr.count) périphérique(s)")
+                self.onDeviceReady?()
+            }
+        }
+    }
+
+    /// Force la réénumération du périphérique (débranchement logiciel).
+    private func forceReEnumerate() {
+        guard Date().timeIntervalSince(lastUSBReset) > 8 else { return }
+        lastUSBReset = Date()
+        let rc = harmony_usb_re_enumerate(0x046D, 0xC12B)
+        log("réénumération USB forcée -> \(rc) \(rc == 0 ? "(OK)" : "(échec)")")
+    }
+
+    // MARK: Liste pour le JS
+
+    func addUsbDevice(vendorId: Int, productId: Int) {
+        if !allowed.contains(where: { $0.0 == vendorId && $0.1 == productId }) {
+            allowed.append((vendorId, productId))
+            log("HID: modèle autorisé vid=\(vendorId) pid=\(productId)")
+        }
+    }
+
+    /// Format attendu par la page : `clé=valeur;;…`, périphériques séparés par `||`.
+    func devicesInfoString() -> String {
+        let list = devicesByPtr.values.filter { dev in
+            ready.contains(dev.deviceId) &&
+            (allowed.isEmpty || allowed.contains { $0.0 == dev.vendorId && $0.1 == dev.productId })
+        }
+        return list.map { dev in
+            "device_id=\(dev.deviceId)" +
+            ";;token=\(dev.serial)" +
+            ";;vendor_id=\(dev.vendorId)" +
+            ";;product_id=\(dev.productId)" +
+            ";;input_report_length=\(dev.inputReportLength)" +
+            ";;output_report_length=\(dev.outputReportLength)" +
+            ";;bcd_version_number=\(dev.bcdVersion)"
+        }.joined(separator: "||")
+    }
+
+    // MARK: Écriture / lecture
+
+    func performOperation(deviceId: String, requestHex: String, responsePackets: Int,
+                          endPacketHex: String, timeoutMs: Int,
+                          completion: @escaping (String?) -> Void) {
+        guard let dev = deviceById(deviceId) else {
+            log("EXEC \(deviceId): périphérique inconnu")
+            completion(""); return
+        }
+        let request = Self.bytes(fromHex: requestHex)
+        let outLen = max(dev.outputReportLength, 1)
+        let inLen = max(dev.inputReportLength, 1)
+
+        if !request.isEmpty {
+            log("EXEC \(deviceId) req=\(request.count)o -> \(requestHex.prefix(44)) att=\(responsePackets) timeout=\(timeoutMs)")
+            if responsePackets > 0 { expecting.insert(deviceId) }
+            var offset = 0
+            while offset < request.count {
+                let end = min(offset + outLen, request.count)
+                var report = Array(request[offset..<end])
+                if report.count < outLen { report += Array(repeating: 0, count: outLen - report.count) }
+                let kr = writeReport(dev, report)
+                if kr != kIOReturnSuccess {
+                    log("EXEC: écriture échouée (0x\(String(kr, radix: 16)))")
+                    expecting.remove(deviceId)
+                    completion(""); return
+                }
+                offset = end
+            }
+        }
+
+        // Requête vide = interrogation : on rend immédiatement ce qui est en
+        // tampon, sans bloquer. C'est le comportement d'un « query » de flux.
+        if request.isEmpty {
+            let buffered = rxBuffer[deviceId] ?? []
+            let take = min(buffered.count, max(responsePackets, 1) * inLen)
+            let out = Array(buffered.prefix(take))
+            rxBuffer[deviceId] = Array(buffered.dropFirst(take))
+            expecting.remove(deviceId)
+            let hex = out.map { String(format: "%02x", $0) }.joined()
+            log("QUERY \(deviceId): \(out.count)o disponibles -> \(hex.prefix(40))")
+            completion(hex)
+            return
+        }
+
+        // Aucun paquet attendu : commande en écriture seule, on rend la main aussitôt.
+        if responsePackets <= 0 {
+            let pendingBytes = rxBuffer[deviceId]?.count ?? 0
+            log("EXEC \(deviceId) envoi seul (\(request.count)o), tampon=\(pendingBytes)o")
+            completion("")
+            return
+        }
+
+        let needed = responsePackets * inLen
+        let endPacket = Self.bytes(fromHex: endPacketHex)
+        let deadline = Date().addingTimeInterval(Double(max(timeoutMs, 50)) / 1000.0)
+
+        waitForBytes(deviceId: deviceId, needed: needed, endPacket: endPacket,
+                     deadline: deadline, isRetry: false, completion: completion)
+    }
+
+    private func waitForBytes(deviceId: String, needed: Int, endPacket: [UInt8],
+                              deadline: Date, isRetry: Bool,
+                              completion: @escaping (String?) -> Void) {
+        let buffered = rxBuffer[deviceId] ?? []
+        let enough = buffered.count >= needed
+        let sawEnd = !endPacket.isEmpty && buffered.count >= endPacket.count
+            && Array(buffered.suffix(endPacket.count)) == endPacket
+        // On attend le nombre de paquets demandé : c'est la sémantique du
+        // protocole. Une coupure prématurée laisse la trame incomplète et la
+        // télécommande refuse ensuite les écritures.
+        if enough || sawEnd || Date() >= deadline {
+            let take = min(buffered.count, needed)
+            let out = Array(buffered.prefix(take))
+            rxBuffer[deviceId] = Array(buffered.dropFirst(take))
+            expecting.remove(deviceId)
+            let hex = out.map { String(format: "%02x", $0) }.joined()
+            if out.isEmpty {
+                log("EXEC \(deviceId): rien reçu")
+            } else {
+                log("EXEC \(deviceId): \(out.count)o -> \(hex.prefix(48))")
+            }
+            completion(hex)
+            return
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(5)) { [weak self] in
+            guard let self else { completion(nil); return }
+            self.waitForBytes(deviceId: deviceId, needed: needed, endPacket: endPacket,
+                              deadline: deadline, isRetry: true, completion: completion)
+        }
+    }
+
+    func cancel(deviceId: String) {
+        let pending = rxBuffer[deviceId]?.count ?? 0
+        log("EXEC \(deviceId): annulation (\(pending)o en tampon)")
+        rxBuffer[deviceId] = []
+    }
+
+    private func inputReport(sender: UnsafeMutableRawPointer?, reportId: Int, bytes: [UInt8]) {
+        guard let sender, let dev = devicesByPtr[sender] else { return }
+        guard expecting.contains(dev.deviceId) else {
+            discarded += 1
+            if discarded % 20 == 1 {
+                log("rapport non sollicité ignoré (\(bytes.count)o, total \(discarded))")
+            }
+            return
+        }
+        if (rxBuffer[dev.deviceId]?.isEmpty ?? true) && !bytes.isEmpty {
+            log("RX \(dev.deviceId) reportId=\(reportId) len=\(bytes.count) -> \(bytes.prefix(24).map { String(format: "%02x", $0) }.joined())")
+        }
+        let payload = reportId != 0 ? Array(bytes.dropFirst()) : bytes
+        var buf = rxBuffer[dev.deviceId] ?? []
+        buf += payload
+        if buf.count > 65536 { buf = Array(buf.suffix(65536)) }
+        rxBuffer[dev.deviceId] = buf
+        lastRx[dev.deviceId] = Date()
+    }
+
+    private func deviceById(_ id: String) -> Device? {
+        devicesByPtr.values.first { $0.deviceId == id }
+    }
+
+    static func bytes(fromHex hex: String) -> [UInt8] {
+        var out: [UInt8] = []
+        var i = hex.startIndex
+        while i < hex.endIndex {
+            let j = hex.index(i, offsetBy: 2, limitedBy: hex.endIndex) ?? hex.endIndex
+            if let b = UInt8(hex[i..<j], radix: 16) { out.append(b) }
+            i = j
+        }
+        return out
+    }
+}

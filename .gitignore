@@ -1,0 +1,14 @@
+# Artefacts de compilation
+build/
+.cache/
+.tmp/
+
+# Système
+.DS_Store
+
+# Rien de propriétaire ici : aucun binaire Logitech n'est versionné.
+*.app/
+*.dmg
+*.msi
+*.exe
+payload.cab
