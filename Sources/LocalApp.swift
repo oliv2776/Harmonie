@@ -717,120 +717,145 @@ struct AjoutAppareilView: View {
     @Binding var ouvert: Bool
 
     @State private var fabricant = ""
-    @State private var nomAppareil = ""
-    @State private var recherche = false
+    @State private var modele = ""
+    @State private var enRecherche = false
+    @State private var modeles: [CodesIR.ModeleTrouve] = []
     @State private var jeux: [CodesIR.AppareilTrouve] = []
-    @State private var jeuChoisi: CodesIR.AppareilTrouve?
     @State private var codes: [CodesIR.CodeTrouve] = []
-    @State private var chargement = false
-    @State private var filtre = ""
-
-    var codesFiltres: [CodesIR.CodeTrouve] {
-        filtre.isEmpty ? codes
-            : codes.filter { $0.fonction.localizedCaseInsensitiveContains(filtre) }
-    }
+    @State private var jeuChoisi: CodesIR.AppareilTrouve?
+    @State private var selection: CodesIR.ModeleTrouve?
+    @State private var etape = 0          // 0 recherche, 1 codes
+    @State private var message = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 0) {
+            // En-tête
             HStack(spacing: 12) {
-                Image(systemName: "plus.circle.fill").font(.title).foregroundStyle(.tint)
+                Image(systemName: "plus.magnifyingglass").font(.title2).foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Ajouter un appareil").font(.title2.weight(.semibold))
-                    Text("Les codes sont cherchés dans la base publique irdb, puis convertis.")
+                    Text("Ajouter un appareil").font(.title2.bold())
+                    Text("Recherche par constructeur et modèle dans les bases publiques.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Spacer()
             }
+            .padding(20)
+            Divider()
 
-            HStack(spacing: 8) {
-                TextField("Constructeur (ex. Sony)", text: $fabricant)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { lancerRecherche() }
-                TextField("Modèle (ex. KD-65XG8505)", text: $nomAppareil)
-                    .textFieldStyle(.roundedBorder)
-                Button {
-                    lancerRecherche()
-                } label: {
-                    if recherche { ProgressView().controlSize(.small) }
-                    else { Label("Rechercher", systemImage: "magnifyingglass") }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(fabricant.isEmpty || recherche)
-            }
-
-            if !jeux.isEmpty {
-                Text("\(jeux.count) jeu(x) de codes pour « \(fabricant) »")
-                    .font(.subheadline.weight(.medium))
-                List(jeux, selection: $jeuChoisi) { j in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(j.type).font(.body)
-                        Text("jeu \(j.jeu)").font(.caption).foregroundStyle(.secondary)
+            if etape == 0 {
+                VStack(spacing: 12) {
+                    HStack(spacing: 10) {
+                        champ("Constructeur", texte: $fabricant)
+                        champ("Modèle", texte: $modele)
+                        Button { rechercher() } label: {
+                            if enRecherche { ProgressView().controlSize(.small) }
+                            else { Label("Rechercher", systemImage: "magnifyingglass") }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(enRecherche)
                     }
-                    .tag(j)
-                }
-                .frame(height: 130)
-                .listStyle(.inset)
-                Button("Charger les codes de ce jeu") { chargerCodes() }
-                    .disabled(jeuChoisi == nil || chargement)
-            }
-
-            if !codes.isEmpty {
-                HStack {
-                    Text("\(codes.count) codes convertis").font(.subheadline.weight(.medium))
-                    Spacer()
-                    TextField("filtrer (ex. power)", text: $filtre)
-                        .textFieldStyle(.roundedBorder).frame(width: 180)
-                }
-                List(codesFiltres, selection: Binding(
-                    get: { nil as CodesIR.CodeTrouve? },
-                    set: { _ in })) { c in
-                    HStack {
-                        Text(c.fonction).font(.body)
-                        Spacer()
-                        Text(c.keyCode).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    if !message.isEmpty {
+                        Text(message).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    List(modeles, selection: $selection) { m in
+                        HStack(spacing: 10) {
+                            Image(systemName: "hifispeaker").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(m.libelle).font(.body)
+                                Text("\(m.type) · \(m.marque)").font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .tag(m)
+                    }
+                    .listStyle(.inset)
                 }
-                .frame(height: 160)
-                .listStyle(.inset)
+                .padding(20)
+            } else {
+                VStack(spacing: 10) {
+                    Text("\(codes.count) commandes converties pour \(fabricant) \(modele)")
+                        .font(.subheadline.weight(.medium))
+                    List(codes) { c in
+                        HStack {
+                            Text(c.fonction).font(.body)
+                            Spacer()
+                            Text(c.keyCode).font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .listStyle(.inset)
+                }
+                .padding(20)
             }
 
+            Divider()
             HStack {
+                if etape == 1 { Button("← Retour") { etape = 0 } }
                 Spacer()
                 Button("Annuler") { ouvert = false }
-                Button("Ajouter") {
-                    ajouterAvecLeMeilleurCode()
+                if etape == 0 {
+                    Button("Continuer") { chargerCodesDepuisLeModele() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(selection == nil)
+                } else {
+                    Button("Ajouter l'appareil") { ajouter() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(codes.isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(fabricant.isEmpty || codes.isEmpty)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        .frame(width: 660, height: 560)
+    }
+
+    private func champ(_ titre: String, texte: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(titre).font(.caption2).foregroundStyle(.secondary)
+            TextField(titre, text: texte).textFieldStyle(.roundedBorder).frame(width: 170)
+        }
+    }
+
+    private func rechercher() {
+        enRecherche = true; message = ""
+        CodesIR.chercherModeles(fabricant: fabricant, modele: modele) { trouves in
+            enRecherche = false
+            modeles = trouves
+            message = trouves.isEmpty
+                ? "Aucun modèle trouvé (8 901 fichiers consultés). Essayez un nom partiel."
+                : "\(trouves.count) modèle(s) trouvé(s)."
+        }
+    }
+
+    /// Cherche un jeu de codes convertibles pour ce constructeur et cette catégorie.
+    private func chargerCodesDepuisLeModele() {
+        guard let m = selection else { return }
+        enRecherche = true
+        CodesIR.chercher(fabricant: m.marque) { jeux in
+            // Privilégie un jeu du même type d'appareil.
+            let type = m.type.lowercased()
+            let candidats = jeux.filter { type.contains("tv") ? $0.type.lowercased().contains("tv") : true }
+            guard let jeu = candidats.first ?? jeux.first else {
+                enRecherche = false
+                message = "Aucun jeu de codes convertible pour cette marque."
+                return
+            }
+            jeuChoisi = jeu
+            CodesIR.codes(pour: jeu) { trouves in
+                enRecherche = false
+                codes = trouves
+                if trouves.isEmpty {
+                    message = "Le protocole de ce jeu n'est pas encore pris en charge."
+                } else {
+                    etape = 1
+                }
             }
         }
-        .padding(24)
-        .frame(width: 620)
     }
 
-    private func lancerRecherche() {
-        recherche = true; jeux = []; codes = []; jeuChoisi = nil
-        CodesIR.chercher(fabricant: fabricant) { trouves in
-            recherche = false
-            jeux = trouves
-            if trouves.isEmpty { model.journal = "Aucun jeu de codes trouvé pour « \(fabricant) »." }
-        }
-    }
-
-    private func chargerCodes() {
-        guard let jeu = jeuChoisi else { return }
-        chargement = true
-        CodesIR.codes(pour: jeu) { trouves in
-            chargement = false
-            codes = trouves
-            if trouves.isEmpty {
-                model.journal = "Ce jeu utilise un protocole non pris en charge."
-            }
-        }
-    }
-
-    /// Choisit la commande d'alimentation la plus probable.
-    private func ajouterAvecLeMeilleurCode() {
-        let ordre = ["power toggle", "power", "power on", "key power", "standby"]
+    private func ajouter() {
+        let ordre = ["power toggle", "key power", "power", "standby"]
         var choisi: CodesIR.CodeTrouve?
         for motif in ordre {
             if let c = codes.first(where: { $0.fonction.lowercased().contains(motif) }) {
@@ -840,14 +865,12 @@ struct AjoutAppareilView: View {
         guard let code = choisi ?? codes.first else { return }
         let protocole = model.protocoles.first { $0.nom == code.harmony }
             ?? Protocole(id: 1, nom: code.harmony)
-        model.ajouterAppareil(fabricant: fabricant, modele: nomAppareil,
-                              protocole: protocole,
-                              codeHex: code.keyCode
-                                .components(separatedBy: "0x").last?
-                                .components(separatedBy: ")").first ?? "0",
-                              repetitions: 3)
-        model.journal = "Appareil ajouté : \(fabricant) \(nomAppareil)\n"
-            + "Commande retenue : \(code.fonction)\n\(code.keyCode)"
+        let hex = code.keyCode.components(separatedBy: "0x").last?
+            .components(separatedBy: ")").first ?? "0"
+        model.ajouterAppareil(fabricant: fabricant, modele: modele,
+                              protocole: protocole, codeHex: hex, repetitions: 3)
+        model.journal = "Appareil ajouté : \(fabricant) \(modele)\n"
+            + "Commande : \(code.fonction) → \(code.keyCode)"
         ouvert = false
     }
 }

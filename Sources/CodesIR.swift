@@ -69,6 +69,59 @@ enum CodesIR {
         }.resume()
     }
 
+    // MARK: Recherche par modèle (Flipper-IRDB)
+
+    struct ModeleTrouve: Identifiable, Hashable {
+        let id = UUID()
+        let chemin: String        // "TVs/Sony/Sony_Bravia_KD-55XF80xx.ir"
+        var type: String { chemin.split(separator: "/").first.map(String.init) ?? "" }
+        var marque: String { chemin.split(separator: "/").dropFirst().first.map(String.init) ?? "" }
+        var fichier: String { chemin.split(separator: "/").last.map(String.init) ?? chemin }
+        var libelle: String {
+            fichier.replacingOccurrences(of: ".ir", with: "")
+                .replacingOccurrences(of: "_", with: " ")
+        }
+    }
+
+    static var cacheModeles: [String]?
+
+    /// Recherche **par modèle** dans Flipper-IRDB (8 901 appareils, licence CC0).
+    /// Une seule requête récupère l'arborescence, conservée en mémoire.
+    static func chercherModeles(fabricant: String, modele: String,
+                                completion: @escaping ([ModeleTrouve]) -> Void) {
+        let marque = fabricant.trimmingCharacters(in: .whitespaces).lowercased()
+        let modeleRech = modele.trimmingCharacters(in: .whitespaces).lowercased()
+
+        func filtrer(_ chemins: [String]) -> [ModeleTrouve] {
+            chemins.compactMap { chemin -> ModeleTrouve? in
+                let bas = chemin.lowercased()
+                if !marque.isEmpty && !bas.contains(marque) { return nil }
+                if !modeleRech.isEmpty && !bas.contains(modeleRech) { return nil }
+                if marque.isEmpty && modeleRech.isEmpty { return nil }
+                return ModeleTrouve(chemin: chemin)
+            }
+        }
+
+        if let cache = cacheModeles {
+            DispatchQueue.main.async { completion(Array(filtrer(cache).prefix(300))) }
+            return
+        }
+        let url = URL(string:
+            "https://api.github.com/repos/Lucaslhm/Flipper-IRDB/git/trees/main?recursive=1")!
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data,
+                  let objet = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let arbre = objet["tree"] as? [[String: Any]] else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
+            let chemins = arbre.compactMap { $0["path"] as? String }
+                .filter { $0.hasSuffix(".ir") }
+            cacheModeles = chemins
+            DispatchQueue.main.async { completion(Array(filtrer(chemins).prefix(300))) }
+        }.resume()
+    }
+
     // MARK: Codes
 
     static let urlCodes = "https://cdn.jsdelivr.net/gh/probonopd/irdb@master/codes/"
