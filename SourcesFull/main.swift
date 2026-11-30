@@ -29,6 +29,16 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         fenetre.makeKeyAndOrderFront(nil)
         self.fenetre = fenetre
 
+        // Test du dialogue proxy : demande d'une ressource à la télécommande.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_PROXY"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.telecommande.rafraichir()
+                self.telecommande.synchroniser { resultat in
+                    log("TEST_SYNC: \(resultat.prefix(400))")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+                }
+            }
+        }
         // Vérification de la lecture par la couche USB de l'application.
         if ProcessInfo.processInfo.environment["HARMONY_TEST_READ"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {

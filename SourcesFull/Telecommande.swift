@@ -36,11 +36,87 @@ final class Telecommande: ObservableObject {
         // Une tentative de lecture peut echouer juste apres l'enumeration :
         // on laisse a la telecommande le temps de s'initialiser.
         usleep(1_500_000)
-        hid.readRemoteFile(deviceId: id, path: "/sys/sysinfo") { data in
-            Task { @MainActor in
-                guard let data, !data.isEmpty else { completion("Lecture vide."); return }
-                completion(String(decoding: data, as: UTF8.self))
+        let chemins = ["/sys/unit", "/sys/config", "/sys/settings", "/sys/db", "/sys/database",
+                       "/sys/profiles", "/sys/activities", "/sys/devices", "/sys/info", "/sys/version"]
+        var index = 0
+        func suivant() {
+            guard index < chemins.count else {
+                Task { @MainActor in completion("Tous les chemins testés.") }
+                return
             }
+            let chemin = chemins[index]; index += 1
+            self.hid.readRemoteFile(deviceId: id, path: chemin) { data in
+                if let data, !data.isEmpty {
+                    log("SONDE \(chemin): \(data.count) octets")
+                    Task { @MainActor in completion("SONDE \(chemin): \(data.count) octets") }
+                } else {
+                    usleep(200_000); suivant()
+                }
+            }
+        }
+        suivant()
+        hid.readRemoteFile(deviceId: id, path: "/sys/sysinfo") { data in
+            let sysinfo = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            usleep(700_000)   // laisse la télécommande terminer la fermeture précédente
+            self.hid.readRemoteFile(deviceId: id, path: "/sys/hlapi") { hlapi in
+                let second = hlapi.map { String(decoding: $0, as: UTF8.self) } ?? ""
+                Task { @MainActor in
+                    var texte = sysinfo.isEmpty ? "Lecture vide." : sysinfo
+                    texte += "\n\n--- /sys/hlapi (" + "\(hlapi?.count ?? 0)" + " octets) ---\n"
+                    texte += second.isEmpty ? "(vide)" : second
+                    completion(texte)
+                }
+            }
+        }
+    }
+
+    /// Demande une ressource à la télécommande par le dialogue proxy :
+    /// on écrit une requête dans /sys/hlapi, puis on lit sa réponse.
+    func lireRessource(_ uri: String, completion: @escaping (String?) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else { completion(nil); return }
+        let session = UUID().uuidString
+        let requete = "vnd.logitech.proxy/vnd.logitech.request?read&sessionId=\(session)&uri=\(uri)"
+        hid.writeHLAPI(deviceId: id, texte: requete) { ok in
+            log("proxy \(uri): requête \(ok ? "acceptée" : "refusée")")
+            usleep(900_000)
+            self.hid.readRemoteFile(deviceId: id, path: "/sys/hlapi") { data in
+                guard let data, !data.isEmpty else {
+                    log("proxy \(uri): réponse vide"); completion(nil); return
+                }
+                let texte = String(decoding: data, as: UTF8.self)
+                log("proxy \(uri): réponse \(data.count) octets -> \(texte.prefix(160))")
+                completion(texte)
+            }
+        }
+    }
+
+    /// Envoie la commande de synchronisation et lit ce que la télécommande demande.
+    func synchroniser(completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else { completion("Télécommande absente."); return }
+        hid.writeHLAPI(deviceId: id, texte: "vnd.logitech.setup/vnd.logitech.sync") { ok in
+            log("sync: commande \(ok ? "acceptée" : "refusée")")
+            usleep(1_200_000)
+            usleep(1_000_000)
+            // Écoute des demandes de la télécommande pendant la synchronisation.
+            var collecte: [String] = []
+            var tour = 0
+            func ecouter() {
+                guard tour < 10 else {
+                    Task { @MainActor in completion(collecte.joined(separator: "\n")) }
+                    return
+                }
+                tour += 1
+                self.hid.readRemoteFile(deviceId: id, path: "/sys/hlapi") { data in
+                    let texte = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+                    if !texte.isEmpty {
+                        log("sync[\(tour)]: \(texte.prefix(240))")
+                        collecte.append("[\(tour)] \(texte.prefix(240))")
+                    }
+                    usleep(700_000)
+                    ecouter()
+                }
+            }
+            ecouter()
         }
     }
 

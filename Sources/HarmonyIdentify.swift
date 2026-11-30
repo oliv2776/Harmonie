@@ -12,6 +12,9 @@ import Foundation
 ///   Close : FF 07 05 01 <handle>
 extension HarmonyHID {
 
+    /// Compteur de séquence tournant pour les lectures/écritures directes.
+    private static var compteurSequence: UInt8 = 3
+
 
     /// Écrit un texte dans `/sys/hlapi` par le protocole natif, sans passer par
     /// la page web ni par un serveur.
@@ -85,7 +88,22 @@ extension HarmonyHID {
     func readRemoteFile(deviceId: String,
                         path: String,
                         completion: @escaping (Data?) -> Void) {
-        var openPacket: [UInt8] = [0xFF, 0x01, 0x03, 0x02, 0x80]
+        // La télécommande attend des séquences croissantes d'une opération à
+        // l'autre : on réessaie avec la suivante si l'ouverture est refusée.
+        // Séquences tournantes : la télécommande en consomme une par opération.
+        let debut = Self.compteurSequence
+        Self.compteurSequence = (Self.compteurSequence + 1) & 0x07
+        let suite = (0..<8).map { UInt8((debut + $0) & 0x07) }
+        lireFichier(deviceId: deviceId, path: path, sequences: suite, completion: completion)
+    }
+
+    private func lireFichier(deviceId: String, path: String, sequences: [UInt8],
+                             completion: @escaping (Data?) -> Void) {
+        guard let seq = sequences.first else {
+            log("lecture \(path): toutes les séquences refusées")
+            completion(nil); return
+        }
+        var openPacket: [UInt8] = [0xFF, 0x01, seq, 0x02, 0x80]
         openPacket += Array(path.utf8)
         openPacket += [0x00, 0x80, 0x52, 0x00]
 
@@ -97,8 +115,11 @@ extension HarmonyHID {
             guard let self else { completion(nil); return }
             let ack = Self.bytes(fromHex: ackHex ?? "")
             guard ack.count >= 11, ack[1] == 0x01, ack[2] != 0xFF else {
-                log("lecture \(path): ouverture refusée")
-                completion(nil); return
+                log("lecture \(path): ouverture refusée (seq \(seq)), nouvelle tentative")
+                usleep(250_000)
+                self.lireFichier(deviceId: deviceId, path: path,
+                                 sequences: Array(sequences.dropFirst()), completion: completion)
+                return
             }
             let handle = ack[5]
             let size = (UInt32(ack[7]) << 24) | (UInt32(ack[8]) << 16)
@@ -112,6 +133,8 @@ extension HarmonyHID {
                                   endPacketHex: "fe",
                                   timeoutMs: 8000, brut: true) { payloadHex in
                 let payload = Self.bytes(fromHex: payloadHex ?? "")
+                log("lecture \(path): payload=\(payload.count) octets "
+                    + "début=\(Self.hexString(Array(payload.prefix(16))))")
                 let close: [UInt8] = [0xFF, 0x07, 0x05, 0x01, handle]
                 self.performOperation(deviceId: deviceId,
                                       requestHex: Self.hexString(close),
@@ -130,6 +153,8 @@ extension HarmonyHID {
                     if size > 0 && data.count >= Int(size) { break }
                 }
                 if size > 0 && data.count > Int(size) { data = data.prefix(Int(size)) }
+                log("lecture \(path): assemblée=\(data.count) octets -> "
+                    + String(decoding: data.prefix(90), as: UTF8.self).replacingOccurrences(of: "\n", with: " | "))
                 completion(data)
             }
         }
