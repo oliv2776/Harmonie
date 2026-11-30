@@ -532,6 +532,9 @@ final class HarmonyHID {
     /// Dernière taille de tampon observée, pour prolonger le délai tant que le
     /// matériel continue d'envoyer (lectures de plusieurs mégaoctets).
     private var lastProgressSize: [String: Int] = [:]
+    /// Attentes en cours, réveillées dès qu'un paquet arrive pour ce périphérique.
+    /// Remplace le sondage toutes les 5 ms (200 réveils par seconde).
+    private var wakeups: [String: () -> Void] = [:]
 
     /// Attend au plus `seconds` qu'un premier paquet arrive, puis rend le tampon.
     private func waitForFirstPacket(deviceId: String, seconds: Double, deadline: Date,
@@ -655,8 +658,18 @@ final class HarmonyHID {
             return
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(5)) { [weak self] in
+        // On s'inscrit pour être réveillé à l'arrivée du prochain paquet, avec
+        // un filet de sécurité à l'échéance du délai.
+        wakeups[deviceId] = { [weak self] in
             guard let self else { completion(nil); return }
+            self.waitForBytes(deviceId: deviceId, needed: needed, endPacket: endPacket,
+                              deadline: deadline, isRetry: true,
+                              skipAckPacket: skipAckPacket, skipSize: skipSize,
+                              completion: completion)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(max(50, Int(deadline.timeIntervalSinceNow * 1000)))) { [weak self] in
+            guard let self, self.wakeups[deviceId] != nil else { return }
+            self.wakeups[deviceId] = nil
             self.waitForBytes(deviceId: deviceId, needed: needed, endPacket: endPacket,
                               deadline: deadline, isRetry: true,
                               skipAckPacket: skipAckPacket, skipSize: skipSize,
@@ -687,6 +700,11 @@ final class HarmonyHID {
         buf += payload
         if buf.count > 65536 { buf = Array(buf.suffix(65536)) }
         rxBuffer[dev.deviceId] = buf
+        // Réveille immédiatement la lecture en attente : plus de sondage.
+        if let reveil = wakeups[dev.deviceId] {
+            wakeups[dev.deviceId] = nil
+            DispatchQueue.main.async { reveil() }
+        }
         lastRx[dev.deviceId] = Date()
     }
 

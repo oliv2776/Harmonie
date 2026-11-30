@@ -12,16 +12,49 @@ private let df: DateFormatter = {
     return d
 }()
 
+/// Journal **tamponné**. La version précédente ouvrait, écrivait puis refermait
+/// le fichier à CHAQUE ligne : sur une synchronisation (des dizaines de milliers
+/// de lignes) cela représentait autant d'ouvertures de fichiers sérialisées, et
+/// ralentissait tout le dialogue USB. On garde désormais un descripteur ouvert
+/// et on vide le tampon par lots.
+private let logHandle: FileHandle? = {
+    // Ne JAMAIS tronquer : on ouvre en écriture et on se place à la fin.
+    if !FileManager.default.fileExists(atPath: logPath) {
+        FileManager.default.createFile(atPath: logPath, contents: nil)
+    }
+    let h = FileHandle(forWritingAtPath: logPath)
+    h?.seekToEndOfFile()
+    return h
+}()
+private var logBuffer = ""
+private var logPending = 0
+private let logBufferMax = 64
+private var logFlushTimer: DispatchSourceTimer?
+
+private func flushLog() {
+    // Appelé depuis logQueue.
+    guard !logBuffer.isEmpty, let h = logHandle else { return }
+    let data = logBuffer.data(using: .utf8) ?? Data()
+    logBuffer = ""
+    logPending = 0
+    try? h.write(contentsOf: data)
+}
+
+private func ensureFlushTimer() {
+    guard logFlushTimer == nil else { return }
+    let t = DispatchSource.makeTimerSource(queue: logQueue)
+    t.schedule(deadline: .now() + 0.3, repeating: 0.3)
+    t.setEventHandler { flushLog() }
+    t.resume()
+    logFlushTimer = t
+}
+
 func log(_ message: String) {
     let line = "[\(df.string(from: Date()))] \(message)\n"
     logQueue.async {
-        if let fh = FileHandle(forWritingAtPath: logPath) {
-            fh.seekToEndOfFile()
-            fh.write(line.data(using: .utf8)!)
-            fh.closeFile()
-        } else {
-            try? line.write(toFile: logPath, atomically: true, encoding: .utf8)
-        }
+        logBuffer += line
+        logPending += 1
+        if logPending >= logBufferMax { flushLog() } else { ensureFlushTimer() }
     }
 }
 
