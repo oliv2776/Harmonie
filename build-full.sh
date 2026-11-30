@@ -1,0 +1,32 @@
+#!/bin/bash
+# Construit « Harmony Full » : application autonome, sans page web ni serveur.
+set -e
+cd "$(dirname "$0")"
+APP="build/Harmony Full.app"
+mkdir -p "$APP/Contents/MacOS" .cache .tmp
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Harmony Full</string>
+  <key>CFBundleDisplayName</key><string>Harmony Full</string>
+  <key>CFBundleIdentifier</key><string>com.local.harmonyfull</string>
+  <key>CFBundleExecutable</key><string>HarmonyFull</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
+PLIST
+TMPDIR="$PWD/.tmp" swiftc -O -swift-version 5 \
+  -target arm64-apple-macos14.0 \
+  -module-cache-path .cache \
+  -framework Cocoa -framework SwiftUI -framework Foundation \
+  -o "$APP/Contents/MacOS/HarmonyFull" \
+  SourcesFull/*.swift
+codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+echo "OK → $APP"

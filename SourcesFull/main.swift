@@ -1,0 +1,90 @@
+import SwiftUI
+import AppKit
+
+// MARK: - Application
+
+/// **Harmony Full Native** — application autonome, sans page web et sans
+/// serveur Logitech : appareils, activités et codes infrarouges en local.
+@MainActor
+final class AppDelegateFull: NSObject, NSApplicationDelegate {
+
+    var fenetre: NSWindow?
+    let modele = Modele()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installerMenu()
+
+        let fenetre = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 700),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable,
+                        .fullSizeContentView],
+            backing: .buffered, defer: false)
+        fenetre.title = "Harmony Full"
+        fenetre.titlebarAppearsTransparent = true
+        fenetre.titleVisibility = .hidden
+        fenetre.center()
+        fenetre.isReleasedWhenClosed = false
+        fenetre.contentView = NSHostingView(rootView: VuePrincipale(modele: modele))
+        fenetre.makeKeyAndOrderFront(nil)
+        self.fenetre = fenetre
+
+        NSApp.activate(ignoringOtherApps: true)
+        log("Harmony Full démarré — configuration locale : \(Modele.fichier.path)")
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    private func installerMenu() {
+        let principal = NSMenu()
+        let app = NSMenuItem()
+        principal.addItem(app)
+        let menuApp = NSMenu()
+        menuApp.addItem(withTitle: "À propos de Harmony Full",
+                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                        keyEquivalent: "")
+        menuApp.addItem(.separator())
+        menuApp.addItem(withTitle: "Quitter Harmony Full",
+                        action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.submenu = menuApp
+
+        let fichier = NSMenuItem()
+        principal.addItem(fichier)
+        let menuFichier = NSMenu(title: "Fichier")
+        menuFichier.addItem(withTitle: "Ouvrir le dossier de configuration",
+                            action: #selector(ouvrirDossier), keyEquivalent: "o")
+        fichier.submenu = menuFichier
+
+        NSApp.mainMenu = principal
+    }
+
+    @objc private func ouvrirDossier() {
+        NSWorkspace.shared.activateFileViewerSelecting([Modele.fichier])
+    }
+}
+
+// MARK: - Journal
+
+func log(_ message: String) {
+    let dossier = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs")
+    let fichier = dossier.appendingPathComponent("HarmonyFull.log")
+    let horodatage = ISO8601DateFormatter().string(from: Date())
+    let ligne = "[\(horodatage)] \(message)\n"
+    if let handle = try? FileHandle(forWritingTo: fichier) {
+        handle.seekToEndOfFile()
+        handle.write(Data(ligne.utf8))
+        try? handle.close()
+    } else {
+        try? ligne.write(to: fichier, atomically: true, encoding: .utf8)
+    }
+}
+
+// MARK: - Point d'entrée
+
+let application = NSApplication.shared
+MainActor.assumeIsolated {
+    let delegue = AppDelegateFull()
+    application.delegate = delegue
+    application.setActivationPolicy(.regular)
+}
+application.run()
