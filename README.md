@@ -260,6 +260,39 @@ Reste ouvert : pendant la synchronisation, la télécommande **quitte le bus USB
 au milieu d'un transfert long et n'y revient pas sans rebranchement physique.
 C'est le dernier obstacle à l'écriture de la configuration sur le matériel.
 
+## 4 nonies. Chemin d'écriture : état précis (30/11 — 08 h 45)
+
+Le dernier point ouvert est l'**écriture de la configuration** sur la télécommande.
+Trames réellement capturées (interception côté page, sans envoi au matériel) :
+
+```
+ouverture en écriture
+  → ff 01 00 02 80 «/sys/hlapi» 00 80 57 00 04 00 00 00 38     (56 octets à écrire)
+  ← ff 01 80 02 01 01 04 …                                     handle = 0x01
+
+accusé d'écriture construit par la page
+  → ff 03 02 02 01 00 01 02
+                 ↑  ↑     ↑
+                 |  |     └ nombre de paquets (2)  ✓
+                 |  └ handle utilisé = 0x00        ✗ (la télécommande a dit 0x01)
+                 └ numéro de séquence 0x02
+  → télécommande : ff 03 ff 01 01 04 …                          REFUS, puis silence
+```
+
+La référence `libconcord` (`remote_mh.cpp`) confirme le format
+`{ FF, 03, seq, 02, 01, <handle>, 01, <nb paquets> }` : le handle doit être celui
+renvoyé par l'ouverture.
+
+Deux anomalies observées, cohérentes entre elles :
+
+1. la page utilise `handle = 0` alors que l'ouverture en écriture a renvoyé `1` ;
+2. dans le flux de lecture, la **fermeture** utilise `handle = 1` alors que
+   l'ouverture avait renvoyé `0` — et la télécommande l'accepte.
+
+Les handles du flux ne sont donc pas ceux que la page transmet. Comprendre cette
+correspondance (probablement liée à la façon dont la page indexe l'octet 5 de la
+réponse) est la dernière étape avant de pouvoir écrire sur la télécommande.
+
 ## 5. Ce qui reste à faire
 
 Le blocage restant est un problème de **contrôle de flux sur les transferts multi-paquets** :

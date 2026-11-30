@@ -34,6 +34,13 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
         c.__spied = true;
         var op = c.JSPerformOperation;
         c.JSPerformOperation = function(deviceId, request, n, timeout, endPacket){
+          // Journalisation des trames d'ouverture et d'écriture (diagnostic).
+          try {
+            var hex = String(request||"").toLowerCase();
+            if (hex.indexOf("ff03") === 0 || hex.indexOf("ff01") === 0) {
+              send({dbg:"FRAME", kind:(hex.indexOf("ff03")===0?"write-ack":"open"), hex:hex.slice(0,240)});
+            }
+          } catch(e) {}
           var r = op.apply(this, arguments);
           send({dbg:"JSPO", deviceId:deviceId, reqLen:(request||"").length,
                 n:n, timeout:timeout, endPacket:endPacket,
