@@ -81,6 +81,34 @@ final class Telecommande: ObservableObject {
         }
     }
 
+    /// Écrit un texte en morceaux de 4 000 octets (limite mesurée sur le
+    /// matériel), en respectant l'ordre.
+    nonisolated func ecrireMorcele(_ texte: String, completion: @escaping (Bool) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else { completion(false); return }
+        let taille = 4_000
+        var position = 0
+        var toutAccepte = true
+        var morceaux = 0
+
+        func suivant() {
+            guard position < texte.utf8.count else {
+                log("morcelé: \(morceaux) morceau(x), accepté=\(toutAccepte)")
+                completion(toutAccepte); return
+            }
+            let debut = texte.index(texte.startIndex, offsetBy: position)
+            let fin = texte.index(debut, offsetBy: min(taille, texte.count - position))
+            let morceau = String(texte[debut..<fin])
+            position += morceau.utf8.count
+            morceaux += 1
+            hid.writeHLAPI(deviceId: id, texte: morceau) { ok in
+                if !ok { toutAccepte = false }
+                usleep(150_000)
+                suivant()
+            }
+        }
+        suivant()
+    }
+
     /// Écriture brute (mesure de capacité).
     func ecrireBrut(_ texte: String, completion: @escaping (Bool) -> Void) {
         guard let id = hid.firstReadyDeviceId() else { completion(false); return }
@@ -192,6 +220,81 @@ final class Telecommande: ObservableObject {
             log("collecte: sync \(ok ? "acceptée" : "refusée")")
             usleep(900_000)
             suivant()
+        }
+    }
+
+    /// **Synchronisation complète, sans serveur** : déclenche la synchro, lit
+    /// les demandes de la télécommande et y répond avec les ressources locales.
+    nonisolated func synchroniser(ressources: [String: Any],
+                      completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else {
+            completion("Télécommande absente."); return
+        }
+        var journal: [String] = []
+        func noter(_ ligne: String) { journal.append(ligne); log("SYNC " + ligne) }
+        var tour = 0
+        var servies: Set<String> = []
+
+        func boucle() {
+            guard tour < 14 else {
+                noter("fin de boucle après \(tour) tours")
+                Task { @MainActor in completion(journal.joined(separator: "\n")) }
+                return
+            }
+            tour += 1
+            let session = UUID().uuidString
+            self.hid.writeHLAPI(deviceId: id,
+                                texte: "vnd.logitech.proxy/vnd.logitech.request?read&sessionId=\(session)") { _ in
+                usleep(350_000)
+                self.hid.lireHlapiComplet(deviceId: id) { reponse in
+                    guard let reponse else {
+                        noter("tour \(tour): pas de réponse")
+                        boucle(); return
+                    }
+                    let demandes = Repondeur.demandes(dans: reponse)
+                    if demandes.isEmpty {
+                        noter("tour \(tour): aucune demande")
+                        boucle(); return
+                    }
+                    noter("tour \(tour): \(demandes.count) demande(s)")
+                    var aServir: [Repondeur.Demande] = []
+                    for d in demandes {
+                        if d.uri.contains("Finished") { continue }
+                        aServir.append(d)
+                    }
+                    if aServir.isEmpty {
+                        noter("synchronisation terminée (Finished)")
+                        Task { @MainActor in completion(journal.joined(separator: "\n")) }
+                        return
+                    }
+                    var index = 0
+                    func servir() {
+                        guard index < aServir.count else { usleep(250_000); boucle(); return }
+                        let demande = aServir[index]; index += 1
+                        guard let corps = Repondeur.reponse(pour: demande, ressources: ressources) else {
+                            noter("  · \(demande.uri) : ressource absente")
+                            servir(); return
+                        }
+                        let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
+                            + session + "&responses="
+                            + (corps.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? corps)
+                        self.ecrireMorcele(charge) { ok in
+                            noter("  · \(demande.uri) → \(ok ? "servie" : "partielle") "
+                                         + "(\(charge.count) car.)")
+                            servies.insert(demande.uri)
+                            usleep(300_000)
+                            servir()
+                        }
+                    }
+                    servir()
+                }
+            }
+        }
+
+        hid.writeHLAPI(deviceId: id, texte: "vnd.logitech.setup/vnd.logitech.sync") { ok in
+            noter("synchronisation \(ok ? "acceptée" : "refusée")")
+            usleep(900_000)
+            boucle()
         }
     }
 

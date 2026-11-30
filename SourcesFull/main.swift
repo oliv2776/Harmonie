@@ -51,6 +51,63 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                 suivant()
             }
         }
+        // Synchronisation native : répondre aux demandes de la télécommande.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_SYNC"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.telecommande.rafraichir()
+                let ressources = Repondeur.ressources(de: self.modele.configurationBrute)
+                log("TEST_SYNC: \(ressources.count) ressource(s) locale(s)")
+                self.telecommande.synchroniser(ressources: ressources) { rapport in
+                    log("TEST_SYNC: \(rapport.replacingOccurrences(of: "\\n", with: " | "))")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+                }
+            }
+        }
+        // Cycle de vérification : enregistrer, supprimer un appareil, écrire,
+        // relire, restaurer, réécrire.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_CYCLE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                Task { @MainActor in
+                    self.telecommande.rafraichir()
+                    let m = self.modele
+                    log("CYCLE 1) configuration chargée : \(m.appareils.count) appareils")
+                    m.enregistrer()
+                    log("CYCLE 2) enregistrement local : \(m.statut)")
+
+                    guard let supprime = m.appareils.last else {
+                        log("CYCLE: aucun appareil"); NSApp.terminate(nil); return
+                    }
+                    log("CYCLE 3) suppression de « \(supprime.nomAffiche) »")
+                    m.supprimer(supprime)
+                    log("CYCLE: reste \(m.appareils.count) appareils")
+
+                    m.ecrireDansLaTelecommande(self.telecommande)
+                    log("CYCLE 4) écriture lancée (après suppression)")
+
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 220) {
+                        log("CYCLE 5) écriture terminée : \(m.statut)")
+                        log("CYCLE 5) détail : \(m.journal.replacingOccurrences(of: "\\n", with: " | "))")
+                        log("CYCLE 6) lecture de la télécommande pour vérification…")
+                        self.telecommande.collecterDemandes(tours: 6) { reponses in
+                            log("CYCLE 6) réponses lues : \(reponses.count)")
+                            for r in reponses.prefix(3) {
+                                log("CYCLE 6) \(r.prefix(160))")
+                            }
+                            // Restauration
+                            log("CYCLE 7) restauration de « \(supprime.nomAffiche) »")
+                            m.appareils.append(supprime)
+                            m.enregistrer()
+                            m.ecrireDansLaTelecommande(self.telecommande)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 220) {
+                                log("CYCLE 8) réécriture : \(m.statut)")
+                                log("CYCLE 8) détail : \(m.journal.replacingOccurrences(of: "\\n", with: " | "))")
+                                NSApp.terminate(nil)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Test d'écriture d'une configuration complète.
         if ProcessInfo.processInfo.environment["HARMONY_TEST_WRITE_CONF"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {

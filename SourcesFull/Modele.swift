@@ -55,6 +55,8 @@ final class Modele: ObservableObject {
     @Published var sourceCapture: String?
     /// Configuration d'origine importée, servant de base valide pour l'écriture.
     private var brute: [String: Any]?
+    /// Base structurelle exposée pour la synchronisation.
+    var configurationBrute: [String: Any] { brute ?? [:] }
     private var chargementTermine = false
 
     static var fichier: URL {
