@@ -259,8 +259,15 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             DispatchQueue.main.async { completionHandler(info) }
 
         case "addUsbDevice":
+            // La page demande l'ajout d'un périphérique par (vid, pid) et attend
+            // en retour sa fiche, comme le fait Harmony Desktop. Rendre une
+            // chaîne vide laissait la page sans unité : elle réclamait alors un
+            // rebranchement à chaque fois.
             hid.addUsbDevice(vendorId: Self.int(args["vid"]), productId: Self.int(args["pid"]))
-            completionHandler("")
+            let fiche = hid.devicesInfoString()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                completionHandler(fiche)
+            }
 
         case "execute":
             hid.performOperation(deviceId: Self.string(args["deviceId"]),
@@ -559,12 +566,18 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
                 // on simule un bref débranchement pour déclencher cet événement.
                 // Les réénumérations automatiques étant désormais désactivées,
                 // cette relance ne se dispute plus avec elles.
-                if s.contains("RECONNECT") && !(self?.nudgeInFlight ?? false) {
+                // La page affiche plusieurs variantes du même écran d'attente.
+                let attenteBranchement = s.contains("RECONNECT")
+                    || s.contains("Connect your Harmony remote")
+                    || s.contains("Connectez votre télécommande")
+                if attenteBranchement && !(self?.nudgeInFlight ?? false) {
                     self?.nudgeInFlight = true
                     self?.hid.nudgeReconnect()
                     // Le blocage doit couvrir les 13 s d'absence simulée,
                     // sinon une seconde relance partirait pendant la première.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
+                    // Une seule relance toutes les 45 s : enchaîner les
+                    // simulations renvoyait la page à l'écran de connexion.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
                         self?.nudgeInFlight = false
                     }
                 }

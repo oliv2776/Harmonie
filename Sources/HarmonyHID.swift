@@ -204,9 +204,9 @@ final class HarmonyHID {
         // On la laisse donc absente plus longtemps qu'un cycle de sondage.
         let isReattach = hasSeenDevice
         hasSeenDevice = true
-        let delayBeforeExposure: Double = isReattach ? 13.0 : 0.25
+        let delayBeforeExposure: Double = 0.25
         if isReattach {
-            log("rattachement \(id) : absence simulée de 13 s (cycle de sondage de la page)")
+            log("rattachement \(id)")
         }
 
         // Drainage : on absorbe ce qui traîne dans les tampons (reliquats d'une
@@ -472,18 +472,19 @@ final class HarmonyHID {
             }
         }
 
-        // Requête vide = interrogation : on rend immédiatement ce qui est en
-        // tampon, sans bloquer. C'est le comportement d'un « query » de flux.
+        // Requête vide = interrogation du flux. La page en enchaîne DEUX après
+        // chaque commande, avec le même numberOfResponsePackets : c'est ainsi
+        // qu'elle récolte les données. Elle doit donc ATTENDRE les paquets —
+        // rendre immédiatement un tampon vide faisait échouer la page (E2002).
         if request.isEmpty {
-            let buffered = rxBuffer[deviceId] ?? []
-            let take = min(buffered.count, max(responsePackets, 1) * inLen)
-            let out = Array(buffered.prefix(take))
-            rxBuffer[deviceId] = Array(buffered.dropFirst(take))
-            lastProgressSize[deviceId] = 0
-            expecting.remove(deviceId)
-            let hex = out.map { String(format: "%02x", $0) }.joined()
-            log("QUERY \(deviceId): \(out.count)o disponibles -> \(hex.prefix(40))")
-            completion(hex)
+            expecting.insert(deviceId)
+            let packets = max(responsePackets, 1)
+            let deadline = Date().addingTimeInterval(Double(max(timeoutMs, 50)) / 1000.0)
+            waitForBytes(deviceId: deviceId, needed: packets * inLen,
+                         endPacket: Self.bytes(fromHex: endPacketHex),
+                         deadline: deadline, isRetry: false,
+                         skipAckPacket: false, skipSize: inLen,
+                         completion: completion)
             return
         }
 
@@ -501,6 +502,18 @@ final class HarmonyHID {
         // (c'est ce qui faisait perdre le numéro de série de la télécommande).
         // Le template `identifyremote` vérifie que le paquet d'index 0 vaut
         // bien FF 04 : c'est l'accusé. Il doit donc être transmis à la page.
+        // Comportement de référence (Harmony Desktop) : une COMMANDE ne bloque
+        // pas. Elle rend immédiatement ce qui est déjà disponible (l'accusé),
+        // puis la page récolte les données par deux interrogations successives
+        // portant le même numberOfResponsePackets.
+        if !request.isEmpty {
+            // Une commande rend une chaîne VIDE et ne consomme aucun paquet :
+            // ce sont les interrogations qui suivent qui récoltent la réponse
+            // (trace de l'officielle : COMMANDE puis DEUX QUERY de même att).
+            finishCommand(deviceId: deviceId, out: "", completion: completion)
+            return
+        }
+
         let isFlowCredit = request.count >= 2 && request[0] == 0xFF && request[1] == 0x04
         let packetsToRead = responsePackets
         let needed = packetsToRead * inLen
@@ -520,6 +533,38 @@ final class HarmonyHID {
     /// matériel continue d'envoyer (lectures de plusieurs mégaoctets).
     private var lastProgressSize: [String: Int] = [:]
 
+    /// Attend au plus `seconds` qu'un premier paquet arrive, puis rend le tampon.
+    private func waitForFirstPacket(deviceId: String, seconds: Double, deadline: Date,
+                                    completion: @escaping (String?) -> Void) {
+        let limite = Date().addingTimeInterval(seconds)
+        func verifier() {
+            let buffered = rxBuffer[deviceId] ?? []
+            if !buffered.isEmpty || Date() >= limite {
+                rxBuffer[deviceId] = []
+                let hex = buffered.map { String(format: "%02x", $0) }.joined()
+                completion(hex)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(5)) { verifier() }
+        }
+        verifier()
+    }
+
+    /// Termine une commande : le résultat est rendu à la page, qui interrogera
+    /// ensuite le flux avec le même nombre de paquets.
+    private func finishCommand(deviceId: String, out: String,
+                               completion: @escaping (String?) -> Void) {
+        // On NE retire PAS `expecting` : la réponse de la télécommande arrive
+        // après le retour de la commande et doit être conservée pour les
+        // interrogations qui suivent (inputReport ignore les rapports sinon).
+        if out.isEmpty {
+            log("EXEC \(deviceId): commande acceptée, pas de paquet immédiat")
+        } else {
+            log("EXEC \(deviceId): commande -> \(out.count / 2)o immédiats")
+        }
+        completion(out)
+    }
+
     private func waitForBytes(deviceId: String, needed: Int, endPacket: [UInt8],
                               deadline: Date, isRetry: Bool,
                               skipAckPacket: Bool = false, skipSize: Int = 0,
@@ -534,7 +579,14 @@ final class HarmonyHID {
         var sawEnd = false
         var index = 0
         while index + 64 <= buffered.count {
-            if buffered[index] == 0xFE { sawEnd = true; break }
+            // Deux formes de paquet de fin :
+            //   fe 00 …            (terminateur de flux de données)
+            //   ff 04 fe …         (crédit sans données : le marqueur 0xFE
+            //                       est en position 2)
+            if buffered[index] == 0xFE
+                || (buffered[index] == 0xFF && buffered[index + 2] == 0xFE) {
+                sawEnd = true; break
+            }
             index += 64
         }
         // On attend le nombre de paquets demandé : c'est la sémantique du
@@ -552,6 +604,9 @@ final class HarmonyHID {
         if enough || sawEnd || Date() >= effectiveDeadline {
             let take = min(buffered.count, needed)
             var out = Array(buffered.prefix(take))
+            // Le paquet de fin (premier octet 0xFE) est TRANSMIS : c'est le
+            // terminateur attendu par l'interpréteur de la page. L'accusé aussi
+            // (paquet d'index 0 : la page y lit la taille du fichier).
             if skipAckPacket && out.count > skipSize {
                 out = Array(out.dropFirst(skipSize))
             }
@@ -574,7 +629,12 @@ final class HarmonyHID {
                 // Refus (octet 2 = 0xFF) sur une fermeture : la télécommande se
                 // fige ensuite et ne répond plus. Sans récupération, la page
                 // attend une réponse qui n'arrivera jamais : c'est le gel.
-                if out.count >= 3 && out[0] == 0xFF && out[2] == 0xFF {
+                // Attention : `ff 03 ff` est l'accusé de la commande de
+                // RÉINITIALISATION DE SÉQUENCE (la page envoie une séquence
+                // 0xFF invalide). Ce n'est pas une panne : réénumérer ici
+                // tuait la session à chaque tentative de synchronisation.
+                let estReinitSequence = out.count >= 2 && out[1] == 0x03
+                if out.count >= 3 && out[0] == 0xFF && out[2] == 0xFF && !estReinitSequence {
                     log("refus de commande (\(out.prefix(4).map { String(format: "%02x", $0) }.joined())) → télécommande figée, réinitialisation programmée")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                         self?.reArmDevice()
@@ -584,7 +644,7 @@ final class HarmonyHID {
                 log("EXEC \(deviceId): \(out.count)o -> \(hex.prefix(48))")
                 if out.count > 64 {
                     let texte = String(decoding: out.filter { $0 >= 32 && $0 < 127 }, as: UTF8.self)
-                    log("CONTENU \(out.count)o : \(texte.prefix(300))")
+                    log("CONTENU \(out.count)o : \(texte.prefix(700))")
                 }
                 if out.count >= 64 {
                     let dernier = Array(out.suffix(64))
