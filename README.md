@@ -376,3 +376,47 @@ Info.plist                 métadonnées du bundle
 Il s'agit d'un outil d'**interopérabilité** : il ne redistribue aucun binaire Logitech et ne
 contourne aucune protection. L'interface reste celle, publique, servie par Logitech ; la
 télécommande appartient à l'utilisateur. La marque et le service restent ceux de Logitech.
+
+---
+
+## ÉTAT DU PROJET — 30 novembre 2026
+
+### Ce qui fonctionne (testé sur la machine de l'utilisateur)
+
+| Fonction | Détail |
+|---|---|
+| Application arm64 native | Aucune dépendance à Rosetta (`lipo` : arm64) |
+| Pont prompt/SJbridge | `getDevicesInfo`, `addUsbDevice`, `execute`, `cancel`, `proxy` + canal `jsHandler` |
+| Détection de la télécommande | IOKit HID, `046D:C12B` (Harmony Ultimate One, modèle 102) |
+| Lecture du numéro de série | `/sys/sysinfo` lu nativement, 14 propriétés |
+| Authentification automatique | `InitiateLogin` → 200, galerie MyHarmony |
+| Gestion des appareils | Sony KD-65XG8505 ajoutée, TV Philips supprimée |
+| Configuration d'activité | « Regarder la TV » : Sony + Sagemcom, entrée HDMI 3/ARC |
+| Écriture protocole | Accusé d'écriture accepté par la télécommande |
+| Sauvegarde locale | Menu ⌘S → `~/Library/Application Support/HarmonyNative/sauvegardes/` |
+| Récupération du matériel | Réénumération USB logicielle (plus besoin de débrancher) |
+
+### Ce qui ne fonctionne pas encore
+
+**La synchronisation complète.** Le transfert démarre, les écritures sont acceptées, la
+télécommande redémarre pour appliquer — mais la page web de Logitech ne reprend pas
+proprement :
+
+- **sans stimulation** : elle reste bloquée sur « RECONNECT YOUR REMOTE », l'événement
+  « unité initialisée » étant manqué après le redémarrage ;
+- **avec stimulation** (simulation d'un bref débranchement) : elle reprend, mais **relance la
+  synchro depuis 1 %** au lieu de poursuivre.
+
+Le contrôleur `desktopControllers/sync/sync-engine` gère des redémarrages matériels avec un
+`rebootCounter` et un `remoteChecker` ; reproduire fidèlement cette machine d'états reste à faire.
+
+### Recommandation
+
+Pour appliquer la configuration à la télécommande, utiliser **Harmony Desktop** (une synchro
+suffit : le compte est déjà à jour avec la Sony et l'activité HDMI 3/ARC).
+
+### Ce que cela représente pour l'objectif « sans serveur Logitech »
+
+Le verrou absolu — **écrire sur la télécommande** — est levé : handle, séquence, paquet de fin
+et gestion des redémarrages sont compris et implémentés. Il reste la mécanique de session de
+la page, pas la rétro-ingénierie du protocole.
