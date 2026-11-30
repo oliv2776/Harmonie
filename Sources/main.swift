@@ -78,6 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        // Schéma local : la coquille de l'interface est servie depuis le disque.
+        config.setURLSchemeHandler(OfflineSchemeHandler(), forURLScheme: OfflineAssets.schema)
         let ucc = WKUserContentController()
         config.userContentController = ucc
         ucc.addUserScript(WKUserScript(source: Bridge.essentialScript,
@@ -154,9 +156,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Mode local : on n'ouvre AUCUNE page et on ne contacte aucun
             // serveur Logitech. Seule la fenêtre native est affichée.
             if ProcessInfo.processInfo.environment["HARMONY_LOCAL"] == "1" {
-                log("mode local demandé : aucune page web ne sera chargée")
-                self.window?.orderOut(nil)      // on masque la fenêtre web vide
-                self.ouvrirModeLocal()
+                log("mode local : interface Logitech servie depuis le disque")
+                OfflineAssets.partage.preparer { pret in
+                    if pret, let url = URL(string: OfflineAssets.pageEntree) {
+                        log("mode local : chargement de \(url.absoluteString)")
+                        self.webView.load(URLRequest(url: url))
+                    } else {
+                        log("mode local : coquille indisponible, ouverture de l'éditeur natif")
+                        self.window?.orderOut(nil)
+                        self.ouvrirModeLocal()
+                    }
+                }
                 return
             }
             self.webView.load(URLRequest(url: URL(string: Self.setupURL)!))
