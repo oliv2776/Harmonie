@@ -293,6 +293,40 @@ Les handles du flux ne sont donc pas ceux que la page transmet. Comprendre cette
 correspondance (probablement liée à la façon dont la page indexe l'octet 5 de la
 réponse) est la dernière étape avant de pouvoir écrire sur la télécommande.
 
+## 4 decies. Écriture vers la télécommande : débloquée (30/11 — 18 h 45)
+
+Quatre défauts distincts empêchaient l'écriture. Tous corrigés et vérifiés :
+
+| Défaut | Correctif |
+|---|---|
+| **Handle périmé** — la page envoyait `param=0` là où la télécommande annonçait `1` | Correction du handle sur les trames sortantes, d'après l'octet 5 de la réponse d'ouverture |
+| **Séquence en saut** — la page avançait son compteur d'un cran de trop | Compteur continu incrémenté par paquet émis (modèle `libconcord`) |
+| **Paquet de fin absent** — la page n'émettait pas le `0x7E` exigé par `saveconfigchanged.xml` | Ajout du paquet de fin, marqué `0xFE`, **sans consommer de séquence** (`sequence.done = 254` dans le code de la page) |
+| **Compteur non réinitialisé** — la télécommande redémarre pendant la synchro et repart de zéro | Remise à zéro du compteur à chaque rattachement du périphérique |
+
+Chaîne de séquences vérifiée de bout en bout sur un cycle d'écriture :
+
+```
+open /sys/sysinfo  seq 1 → ff 01 81 ✅
+crédit             seq 2 → ff 04 82 ✅
+close              seq 3 → ff 07 83 ✅
+open /sys/hlapi W  seq 4 → ff 01 84 ✅
+accusé d'écriture  seq 5 → ff 03 86 ✅   (était refusé : ff 03 ff)
+données            seq 6               ✅
+paquet de fin      0xFE                ✅
+close              seq 7               ✅
+```
+
+**Résultat : la synchronisation passe de 1 % à 5–10 %** (échec immédiat auparavant) et
+la télécommande redémarre en cours de route pour appliquer les écritures.
+
+### Ce qui reste
+
+La **reprise de session** après redémarrage du matériel : la page voit bien
+`SKU Disconnected` puis `SKU Detected`, et un cycle d'identification complet réussit
+ensuite, mais le flux de synchronisation a déjà abandonné (il attend un rebranchement
+physique). C'est de la mécanique d'état de la page, pas de la rétro-ingénierie de protocole.
+
 ## 5. Ce qui reste à faire
 
 Le blocage restant est un problème de **contrôle de flux sur les transferts multi-paquets** :
