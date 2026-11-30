@@ -195,62 +195,37 @@ final class HarmonyHID {
     /// de commandes est prise en charge par la page. Les accusés renvoyés
     /// par la télécommande doivent être absorbés avant la première lecture
     /// utile, sinon le JS lit un accusé à la place de la réponse attendue.
+    /// Le protocole est piloté **entièrement par la page** : elle envoie
+    /// elle-même la séquence de liaison (FF 00 00 01 01 ×5, commande « Ping » du
+    /// template identifyremote) et gère les numéros de séquence.
+    ///
+    /// Envoyer aussi cette séquence côté natif avançait le compteur de séquence
+    /// de la télécommande sans que la page le sache : la commande suivante était
+    /// refusée (ff .. ff ..) et la télécommande cessait de répondre.
     private func startHandshake(_ deviceId: String) {
         guard let dev = deviceById(deviceId) else { return }
-        let outLen = max(dev.outputReportLength, 1)
+        _ = dev
+        // On laisse simplement retomber d'éventuels reliquats, puis on déclare
+        // le périphérique disponible pour la page.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            let stale = self.rxBuffer[deviceId]?.count ?? 0
+            self.rxBuffer[deviceId] = []
+            if stale > 0 { log("drainage \(deviceId): \(stale)o de reliquats") }
+            log("liaison \(deviceId): prêt (protocole piloté par la page)")
 
-        // Seule la séquence de liaison FF 00 00 01 01 (×5) est émise ici.
-        // Les commandes msg_two (FF FF 01 01 01 66) et msg_three (FF 00 02)
-        // appartiennent à la page : les envoyer aussi produisait des accusés
-        // résiduels qui étaient ensuite servis comme réponses aux commandes
-        // suivantes, désynchronisant toute la session.
-        var msgOne: [UInt8] = [0xFF, 0x00, 0x00, 0x01, 0x01]
-        if msgOne.count < outLen { msgOne += Array(repeating: 0, count: outLen - msgOne.count) }
-
-        for _ in 0..<5 {
-            if writeReport(dev, msgOne) != kIOReturnSuccess {
-                let n = (attempts[deviceId] ?? 0) + 1
-                attempts[deviceId] = n
-                if n % 15 == 1 { log("handshake \(deviceId): télécommande muette (tentative \(n))") }
-                forceReEnumerate()
+            if UserDefaults.standard.string(forKey: "deviceSerial") == nil {
+                log("lecture du numéro de série…")
+                self.readSystemProperties(deviceId: deviceId) { properties in
+                    if let serial = properties?["serial_number"], !serial.isEmpty {
+                        UserDefaults.standard.set(serial, forKey: "deviceSerial")
+                        log("numéro de série mémorisé: \(serial)")
+                    }
+                    self.markReady(deviceId)
+                }
                 return
             }
-        }
-        attempts[deviceId] = 0
-
-        // Drainage : on laisse retomber les accusés de liaison puis on vide.
-        // On recommence une seconde fois pour être sûr qu'il n'en reste aucun.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            guard let self else { return }
-            let first = self.rxBuffer[deviceId]?.count ?? 0
-            self.rxBuffer[deviceId] = []
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                guard let self else { return }
-                let second = self.rxBuffer[deviceId]?.count ?? 0
-                self.rxBuffer[deviceId] = []
-                log("handshake \(deviceId): liaison établie (accusés absorbés: \(first)o puis \(second)o)")
-
-                // Le numéro de série est nécessaire à la page pour retrouver le
-                // compte associé. On le lit une fois, puis on le met en cache.
-                if UserDefaults.standard.string(forKey: "deviceSerial") == nil {
-                    log("lecture du numéro de série de la télécommande…")
-                    self.readSystemProperties(deviceId: deviceId) { properties in
-                        if let serial = properties?["serial_number"], !serial.isEmpty {
-                            UserDefaults.standard.set(serial, forKey: "deviceSerial")
-                            log("numéro de série mémorisé: \(serial)")
-                            // Repartir d'un état propre : la lecture a fait
-                            // avancer le compteur de séquence de la télécommande.
-                            self.forceReEnumerate(ignoreCooldown: true)
-                        } else {
-                            log("numéro de série introuvable, poursuite sans")
-                            self.markReady(deviceId)
-                        }
-                    }
-                    return
-                }
-
-                self.markReady(deviceId)
-            }
+            self.markReady(deviceId)
         }
     }
 
