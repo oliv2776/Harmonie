@@ -39,9 +39,6 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             var hex = String(request||"").toLowerCase();
             if (hex.indexOf("ff03") === 0 || hex.indexOf("ff01") === 0) {
               send({dbg:"FRAME", kind:(hex.indexOf("ff03")===0?"write-ack":"open"), hex:hex.slice(0,240)});
-              // Les trames d'écriture ne sont pas envoyées : la télécommande les
-              // refuse et se fige. On observe sans toucher au matériel.
-              if (hex.indexOf("ff03") === 0) return "";
             }
           } catch(e) {}
           var r = op.apply(this, arguments);

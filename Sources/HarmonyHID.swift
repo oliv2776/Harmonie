@@ -33,6 +33,9 @@ final class HarmonyHID {
     /// Échecs d'écriture consécutifs, pour déclencher une remise à zéro des pipes.
     private var writeFailures = 0
     private var emptyResponses = 0
+    /// Dernier numéro de séquence émis par l'ouverture, pour renuméroter
+    /// les trames d'écriture de façon continue (voir ci-dessous).
+    private var lastOpenSeq: UInt8 = 0
     private var lastReset = Date.distantPast
     private var lastUSBReset = Date.distantPast
     /// La télécommande conserve un compteur de séquence entre les sessions.
@@ -272,18 +275,33 @@ final class HarmonyHID {
 
     // MARK: Écriture / lecture
 
-    func performOperation(deviceId: String, requestHex: String, responsePackets: Int,
+    func performOperation(deviceId: String, requestHex requestHexIn: String, responsePackets: Int,
                           endPacketHex: String, timeoutMs: Int,
                           completion: @escaping (String?) -> Void) {
+        var requestHex = requestHexIn
         guard let dev = deviceById(deviceId) else {
             log("EXEC \(deviceId): périphérique inconnu")
             completion(""); return
         }
-        let request = Self.bytes(fromHex: requestHex)
+        var request = Self.bytes(fromHex: requestHex)
         let outLen = max(dev.outputReportLength, 1)
         let inLen = max(dev.inputReportLength, 1)
 
         if !request.isEmpty {
+            // La page avance son compteur de séquence d'un cran de trop sur
+            // les trames d'écriture : la télécommande refuse alors la commande
+            // (ff 03 ff). On renumérote l'accusé d'écriture et ses paquets de
+            // données à la suite de l'ouverture (expérience : seq = open+1 est
+            // acceptée, seq = open+2 est refusée).
+            if request.count > 2 && request[0] == 0xFF && request[1] == 0x01 {
+                lastOpenSeq = request[2]        // ouverture : mémorise la séquence
+            }
+            let adjusted = Self.normalizeWriteSequence(request, lastOpenSeq: lastOpenSeq)
+            if adjusted.rewritten {
+                log("séquence d'écriture renumérotée en \(adjusted.sequence) (page: \(request[2]))")
+                request = adjusted.data
+                requestHex = Self.hexString(request)
+            }
             log("EXEC \(deviceId) req=\(request.count)o -> \(requestHex.prefix(44)) att=\(responsePackets) timeout=\(timeoutMs)")
             if responsePackets > 0 {
                 // Purge des reliquats : un paquet resté en tampon de la requête
@@ -427,6 +445,25 @@ final class HarmonyHID {
         if buf.count > 65536 { buf = Array(buf.suffix(65536)) }
         rxBuffer[dev.deviceId] = buf
         lastRx[dev.deviceId] = Date()
+    }
+
+    /// Renumérote une trame d'écriture (`FF 03 …`) pour que sa séquence suive
+    /// immédiatement celle de l'ouverture. La page l'avance d'un cran de trop,
+    /// ce que la télécommande refuse (`ff 03 ff`).
+    static func normalizeWriteSequence(_ raw: [UInt8], lastOpenSeq: UInt8) -> (data: [UInt8], rewritten: Bool, sequence: UInt8) {
+        guard raw.count >= 64, raw[0] == 0xFF, raw[1] == 0x03 else { return (raw, false, 0) }
+        var out = raw
+        let sequence = (lastOpenSeq &+ 1) & 0x3F
+        out[2] = sequence
+
+        var next = sequence
+        var index = 64
+        while index + 64 <= out.count {
+            next = (next &+ 1) & 0x3F
+            if out[index] != 0xFE { out[index] = next }
+            index += 64
+        }
+        return (out, true, sequence)
     }
 
     private func deviceById(_ id: String) -> Device? {
