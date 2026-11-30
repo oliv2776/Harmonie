@@ -60,10 +60,17 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                       let contenu = try? String(contentsOf: fichier, encoding: .utf8) else {
                     log("TEST_WRITE_CONF: aucune capture"); NSApp.terminate(nil); return
                 }
-                log("TEST_WRITE_CONF: envoi de \(fichier.lastPathComponent) (\(contenu.count) car.)")
-                self.telecommande.ecrireConfiguration(contenu) { rapport in
-                    log("TEST_WRITE_CONF: \(rapport)")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+                _ = contenu
+                // Modification faite dans l'application, puis écrite.
+                if !self.modele.activites.isEmpty {
+                    self.modele.renommerActivite(0, "Essai harmonie native")
+                    log("TEST_WRITE_CONF: activité 1 renommée par l'application")
+                }
+                self.modele.ecrireDansLaTelecommande(self.telecommande)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 200) {
+                    log("TEST_WRITE_CONF: statut = \(self.modele.statut)")
+                    log("TEST_WRITE_CONF: \(self.modele.journal)")
+                    NSApp.terminate(nil)
                 }
             }
         }

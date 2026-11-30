@@ -43,34 +43,6 @@ struct Configuration: Codable {
     var version = 1
 }
 
-// MARK: - Envoi vers la télécommande
-
-extension Modele {
-    /// Écrit la configuration capturée dans la télécommande, par le protocole.
-    ///
-    /// Le format attendu par le matériel est la réponse proxy de Logitech :
-    /// en-tête `vnd.logitech.proxy/vnd.logitech.response?write&sessionId=…`
-    /// puis le corps encodé en URL, précédé de `Content-Length`.
-    func ecrireDansLaTelecommande(_ telecommande: Telecommande) {
-        guard let url = Self.captures.last else {
-            journal = "Aucune configuration capturée à écrire."
-            return
-        }
-        guard let donnees = try? Data(contentsOf: url),
-              let contenu = String(data: donnees, encoding: .utf8) else {
-            journal = "Lecture impossible : \(url.lastPathComponent)"
-            return
-        }
-        statut = "Écriture en cours…"
-        journal = "Envoi de \(contenu.count) caractères vers la télécommande…"
-        telecommande.ecrireConfiguration(contenu) { rapport in
-            self.statut = rapport.contains("refusé") ? "Écriture incomplète"
-                                                     : "Configuration écrite"
-            self.journal = rapport + "\n\nSource : \(url.lastPathComponent)"
-        }
-    }
-}
-
 // MARK: - État de l'application
 
 @MainActor
@@ -81,6 +53,8 @@ final class Modele: ObservableObject {
     @Published var journal = ""
 
     @Published var sourceCapture: String?
+    /// Configuration d'origine importée, servant de base valide pour l'écriture.
+    private var brute: [String: Any]?
     private var chargementTermine = false
 
     static var fichier: URL {
@@ -92,6 +66,14 @@ final class Modele: ObservableObject {
 
     init() {
         charger()
+        // Base structurelle pour l'écriture : la dernière configuration
+        // capturée, même si l'application travaille sur sa propre copie.
+        if let url = Self.captures.last,
+           let donnees = try? Data(contentsOf: url),
+           let objet = try? JSONSerialization.jsonObject(with: donnees) as? [String: Any] {
+            brute = objet
+            sourceCapture = url.lastPathComponent
+        }
         // Si aucune configuration locale n'existe, on importe la dernière
         // configuration capturée lors d'une synchronisation.
         if appareils.isEmpty { importerDerniereCapture() }
@@ -201,6 +183,7 @@ final class Modele: ObservableObject {
             }
             return copie
         }
+        brute = objet
         sourceCapture = url.lastPathComponent
         // Contrôle de cohérence : ce que contient réellement le fichier.
         let activitesFichier = reponses.reduce(0) { total, r in
@@ -317,6 +300,13 @@ final class Modele: ObservableObject {
         journal = "Activité créée : \(nom) (\(etapes.count) étape(s))."
     }
 
+    /// Renomme une activité (modification locale, transmise à l'écriture).
+    func renommerActivite(_ index: Int, _ nom: String) {
+        guard index >= 0, index < activites.count else { return }
+        activites[index].nom = nom
+        journal = "Activité renommée : \(nom)"
+    }
+
     func supprimerActivite(_ activite: Activite) {
         activites.removeAll { $0.id == activite.id }
         journal = "Activité supprimée : \(activite.nom)."
@@ -337,5 +327,73 @@ final class Modele: ObservableObject {
         lignes.append("Séquence prête. Envoi matériel : à valider.")
         journal = lignes.joined(separator: "\n")
         statut = "Activité préparée : \(activite.nom)"
+    }
+
+    /// Construit la configuration à écrire : part de la configuration capturée
+    /// (structure valide) et applique les modifications faites dans l'application.
+    func construireConfiguration() -> String? {
+        guard var objet = brute,
+              let reponses = objet["responses"] as? [[String: Any]] else { return nil }
+        var nouvelles = reponses
+
+        for (i, r) in reponses.enumerated() {
+            guard let uri = r["uri"] as? String,
+                  var ressource = r["resource"] as? [String: Any] else { continue }
+
+            if uri.contains("DeviceList"),
+               var liste = ressource["DevicesWithFeatures"] as? [[String: Any]] {
+                for (index, appareil) in appareils.enumerated() where index < liste.count {
+                    var dwf = liste[index]
+                    var d = dwf["Device"] as? [String: Any] ?? [:]
+                    d["Name"] = appareil.nomAffiche
+                    d["Manufacturer"] = appareil.fabricant
+                    d["ModelNumber"] = appareil.modele
+                    dwf["Device"] = d
+                    liste[index] = dwf
+                }
+                ressource["DevicesWithFeatures"] = liste
+            }
+
+            if uri.contains("ActivityList"),
+               var liste = ressource["Activities"] as? [[String: Any]] {
+                for (index, activite) in activites.enumerated() where index < liste.count {
+                    var a = liste[index]
+                    a["ActivityDisplayName"] = activite.nom
+                    liste[index] = a
+                }
+                ressource["Activities"] = liste
+            }
+
+            nouvelles[i]["resource"] = ressource
+        }
+
+        objet["responses"] = nouvelles
+        guard let donnees = try? JSONSerialization.data(withJSONObject: objet,
+                                                        options: [.sortedKeys]) else { return nil }
+        return String(data: donnees, encoding: .utf8)
+    }
+}
+
+// MARK: - Envoi vers la télécommande
+
+extension Modele {
+    /// Écrit la configuration capturée dans la télécommande, par le protocole.
+    ///
+    /// Le format attendu par le matériel est la réponse proxy de Logitech :
+    /// en-tête `vnd.logitech.proxy/vnd.logitech.response?write&sessionId=…`
+    /// puis le corps encodé en URL, précédé de `Content-Length`.
+    func ecrireDansLaTelecommande(_ telecommande: Telecommande) {
+        guard let contenu = construireConfiguration() else {
+            journal = "Aucune configuration à écrire : importez d'abord une configuration."
+            return
+        }
+        statut = "Écriture en cours…"
+        journal = "Envoi de \(contenu.count) caractères vers la télécommande…"
+        telecommande.ecrireConfiguration(contenu) { rapport in
+            self.statut = rapport.contains("refusé") ? "Écriture incomplète"
+                                                     : "Configuration écrite"
+            self.journal = rapport + "\n\n\(self.appareils.count) appareil(s), "
+                + "\(self.activites.count) activité(s) transmis."
+        }
     }
 }
