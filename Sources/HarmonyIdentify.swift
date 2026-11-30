@@ -109,6 +109,54 @@ extension HarmonyHID {
         lireFichier(deviceId: deviceId, path: path, sequences: suite, completion: completion)
     }
 
+    /// Lit `/sys/hlapi` **exactement comme l'application officielle** :
+    /// ouverture (seq 1), crédit de 33 825 paquets codé sur TROIS octets,
+    /// collecte jusqu'au paquet de fin `fe`, fermeture (seq 7).
+    ///
+    /// C'est ce dialogue qui ramène les ressources de la télécommande.
+    func lireHlapiComplet(deviceId: String, completion: @escaping (String?) -> Void) {
+        var open: [UInt8] = [0xFF, 0x01, 0x01, 0x02, 0x80]
+        open += Array("/sys/hlapi".utf8)
+        open += [0x00, 0x80, 0x52, 0x00]
+
+        performOperation(deviceId: deviceId, requestHex: Self.hexString(open),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 6000, brut: true) { ackHex in
+            let ack = Self.bytes(fromHex: ackHex ?? "")
+            guard ack.count >= 11, ack[2] != 0xFF else {
+                log("lireHlapi: ouverture refusée"); completion(nil); return
+            }
+            let handle = ack[5]
+            let taille = (UInt32(ack[7]) << 24) | (UInt32(ack[8]) << 16)
+                       | (UInt32(ack[9]) << 8) | UInt32(ack[10])
+            log("lireHlapi: handle=\(handle) taille annoncée=\(taille)")
+
+            // Crédit identique à la référence : count sur trois octets.
+            let credit: [UInt8] = [0xFF, 0x04, 0x06, 0x02, 0x01, handle,
+                                   0x04, 0x00, 0x84, 0x21]
+            self.performOperation(deviceId: deviceId, requestHex: Self.hexString(credit),
+                                  responsePackets: 0x33, endPacketHex: "fe",
+                                  timeoutMs: 12000, brut: true) { payloadHex in
+                let brut = Self.bytes(fromHex: payloadHex ?? "")
+                let fermeture: [UInt8] = [0xFF, 0x07, 0x07, 0x01, 0x01, handle]
+                self.performOperation(deviceId: deviceId, requestHex: Self.hexString(fermeture),
+                                      responsePackets: 1, endPacketHex: "",
+                                      timeoutMs: 3000, brut: true) { _ in }
+
+                var donnees = Data()
+                var i = 0
+                while i + 64 <= brut.count {
+                    let p = Array(brut[i..<(i + 64)]); i += 64
+                    if p[0] == 0xFF { continue }
+                    if p[0] == 0xFE { break }
+                    donnees.append(contentsOf: p[2...])
+                }
+                let texte = String(decoding: donnees, as: UTF8.self)
+                log("lireHlapi: \(donnees.count) octets -> \(texte.prefix(240))")
+                completion(texte.isEmpty ? nil : texte)
+            }
+        }
+    }
+
     /// Ouvre un fichier **une seule fois** et enchaîne les lectures par crédits
     /// successifs sur le même handle : c'est ainsi que le dialogue officiel
     /// récolte les demandes de la télécommande pendant une synchronisation.

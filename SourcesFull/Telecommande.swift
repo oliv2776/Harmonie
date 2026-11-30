@@ -149,6 +149,58 @@ final class Telecommande: ObservableObject {
         }
     }
 
+    /// Collecte les demandes de la télécommande : déclenche la synchronisation,
+    /// puis interroge `/sys/hlapi` comme l'application officielle
+    /// (`request?read`) et rassemble ce que la télécommande émet.
+    func collecterDemandes(tours: Int, completion: @escaping ([String]) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else { completion([]); return }
+        var collecte: [String] = []
+        var tour = 0
+
+        func suivant() {
+            guard tour < tours else {
+                Task { @MainActor in completion(collecte) }
+                return
+            }
+            tour += 1
+            let session = UUID().uuidString
+            let requete = "vnd.logitech.proxy/vnd.logitech.request?read&sessionId=\(session)"
+            self.hid.writeHLAPI(deviceId: id, texte: requete) { _ in
+                usleep(400_000)
+                self.hid.lireHlapiComplet(deviceId: id) { reponse in
+                    if let reponse, !reponse.isEmpty {
+                        collecte.append(reponse)
+                        log("demandes[\(tour)]: \(reponse.prefix(220))")
+                        // Sauvegarde pour analyse.
+                        let dossier = FileManager.default.homeDirectoryForCurrentUser
+                            .appendingPathComponent("Library/Application Support/HarmonyFull")
+                        try? FileManager.default.createDirectory(at: dossier,
+                                                                 withIntermediateDirectories: true)
+                        let f = dossier.appendingPathComponent("demandes.txt")
+                        if let h = try? FileHandle(forWritingTo: f) {
+                            h.seekToEndOfFile(); h.write(Data((reponse + "\n---\n").utf8)); try? h.close()
+                        } else {
+                            try? (reponse + "\n---\n").write(to: f, atomically: true, encoding: .utf8)
+                        }
+                    }
+                    suivant()
+                }
+            }
+        }
+        // Déclenche la synchronisation avant d'écouter.
+        hid.writeHLAPI(deviceId: id, texte: "vnd.logitech.setup/vnd.logitech.sync") { ok in
+            log("collecte: sync \(ok ? "acceptée" : "refusée")")
+            usleep(900_000)
+            suivant()
+        }
+    }
+
+    /// Lit /sys/hlapi avec la séquence exacte de l'application officielle.
+    func lireHlapiOfficiel(completion: @escaping (String?) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else { completion(nil); return }
+        hid.lireHlapiComplet(deviceId: id, completion: completion)
+    }
+
     /// Déclenche la synchronisation puis surveille le tampon d'échanges de la
     /// télécommande pour récolter ses demandes.
     func surveillerPendantSync(completion: @escaping (String) -> Void) {
