@@ -460,6 +460,7 @@ final class HarmonyHID {
                 }
                 expecting.insert(deviceId)
             }
+            capturerConfiguration(request)
             var offset = 0
             while offset < request.count {
                 let end = min(offset + outLen, request.count)
@@ -544,6 +545,67 @@ final class HarmonyHID {
     /// Attentes en cours, réveillées dès qu'un paquet arrive pour ce périphérique.
     /// Remplace le sondage toutes les 5 ms (200 réveils par seconde).
     private var wakeups: [String: () -> Void] = [:]
+    // MARK: Capture de la configuration (pour une restauration hors-ligne)
+    /// Tampon d'une réponse proxy en cours de réception.
+    private var captureEnCours = false
+    private var captureAttendu = 0
+    private var captureDonnees = ""
+
+    /// Capture la configuration JSON que la page écrit dans la télécommande, afin
+    /// de pouvoir la restaurer plus tard SANS aucun serveur Logitech.
+    ///
+    /// Une réponse proxy se présente ainsi :
+    ///   … response?write&sessionId=…&responses=<json>   (le début, dans le 1er paquet)
+    ///   Content-Length: <n>                             (annonce)
+    ///   … morceaux de 31 000 octets encodés en URL …
+    private func capturerConfiguration(_ request: [UInt8]) {
+        guard request.count >= 128, request[0] == 0xFF, request[1] == 0x03 else { return }
+        for index in stride(from: 64, to: request.count, by: 64) {
+            let p = Array(request[index..<min(index + 64, request.count)])
+            guard p.count > 2 else { continue }
+            let longueur = Int(p[1])
+            guard longueur > 0, 2 + longueur <= p.count else { continue }
+            let texte = String(decoding: p[2..<(2 + longueur)], as: UTF8.self)
+
+            if texte.hasPrefix("Content-Length:") {
+                let chiffres = texte.filter { $0.isNumber }
+                captureAttendu = Int(chiffres) ?? 0
+                captureDonnees = ""
+                captureEnCours = captureAttendu > 0
+                log("configuration : réception annoncée de \(captureAttendu) octets")
+                continue
+            }
+            if let plage = texte.range(of: "&responses=") {
+                captureDonnees += String(texte[plage.upperBound...])
+                captureEnCours = true
+                continue
+            }
+            if captureEnCours {
+                captureDonnees += texte
+                if captureDonnees.count >= captureAttendu, captureAttendu > 0 {
+                    enregistrerConfiguration()
+                }
+            }
+        }
+    }
+
+    private func enregistrerConfiguration() {
+        captureEnCours = false
+        let brut = captureDonnees
+        captureDonnees = ""
+        guard let decode = brut.removingPercentEncoding, decode.count > 1000 else {
+            log("configuration : décodage impossible (\(brut.count) octets)")
+            return
+        }
+        let dossier = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyNative/configuration")
+        try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
+        let horodatage = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let fichier = dossier.appendingPathComponent("configuration-\(horodatage).json")
+        try? decode.write(to: fichier, atomically: true, encoding: .utf8)
+        log("configuration enregistrée : \(decode.count) octets -> \(fichier.lastPathComponent)")
+    }
 
     /// Attend au plus `seconds` qu'un premier paquet arrive, puis rend le tampon.
     private func waitForFirstPacket(deviceId: String, seconds: Double, deadline: Date,
