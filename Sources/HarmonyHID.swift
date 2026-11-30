@@ -526,8 +526,17 @@ final class HarmonyHID {
                               completion: @escaping (String?) -> Void) {
         let buffered = rxBuffer[deviceId] ?? []
         let enough = buffered.count >= needed
-        let sawEnd = !endPacket.isEmpty && buffered.count >= endPacket.count
-            && Array(buffered.suffix(endPacket.count)) == endPacket
+        // Le paquet de fin est un paquet de 64 octets dont le PREMIER octet vaut
+        // 0xFE (`fe 00 00 …`). C'est le signal d'arrêt du flux : la page annonce
+        // souvent bien plus de paquets que le fichier n'en contient (50 contre 7),
+        // et sans cette détection on attendait le délai complet — d'où l'erreur
+        // E2002 côté page.
+        var sawEnd = false
+        var index = 0
+        while index + 64 <= buffered.count {
+            if buffered[index] == 0xFE { sawEnd = true; break }
+            index += 64
+        }
         // On attend le nombre de paquets demandé : c'est la sémantique du
         // protocole. Une coupure prématurée laisse la trame incomplète et la
         // télécommande refuse ensuite les écritures.
@@ -573,6 +582,14 @@ final class HarmonyHID {
                 }
 
                 log("EXEC \(deviceId): \(out.count)o -> \(hex.prefix(48))")
+                if out.count > 64 {
+                    let texte = String(decoding: out.filter { $0 >= 32 && $0 < 127 }, as: UTF8.self)
+                    log("CONTENU \(out.count)o : \(texte.prefix(300))")
+                }
+                if out.count >= 64 {
+                    let dernier = Array(out.suffix(64))
+                    log("DERNIER PAQUET \(Self.hexString(Array(dernier.prefix(16)))) … \(Self.hexString(Array(dernier.suffix(8))))")
+                }
             }
             completion(hex)
             return
