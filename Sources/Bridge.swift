@@ -251,12 +251,32 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
 
         let args = env["data"] as? [String: Any] ?? [:]
 
+        // WebKit lève une exception — et tue l'application — si le gestionnaire
+        // de réponse est appelé deux fois. Nos traitements étant asynchrones,
+        // une double réponse était possible : c'est la cause des plantages
+        // (SIGABRT) pendant les synchronisations. Ce verrou garantit une
+        // réponse unique par requête.
+        var dejaRepondu = false
+        let verrou = NSLock()
+        func repondre(_ valeur: String?) {
+            verrou.lock()
+            if dejaRepondu {
+                verrou.unlock()
+                log("→ double réponse ignorée (\(funcName))")
+                return
+            }
+            dejaRepondu = true
+            verrou.unlock()
+            completionHandler(valeur)
+        }
+
         switch funcName {
         case "getDevicesInfo":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { repondre(nil) }
             let info = hid.devicesInfoString()
             log("→ getDevicesInfo = \(info.isEmpty ? "(aucun)" : info)")
             // Rappel immédiat : la page interroge très souvent cette fonction.
-            DispatchQueue.main.async { completionHandler(info) }
+            DispatchQueue.main.async { repondre(info) }
 
         case "addUsbDevice":
             // La page demande l'ajout d'un périphérique par (vid, pid) et attend
@@ -266,28 +286,33 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             hid.addUsbDevice(vendorId: Self.int(args["vid"]), productId: Self.int(args["pid"]))
             let fiche = hid.devicesInfoString()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                completionHandler(fiche)
+                repondre(fiche)
             }
 
         case "execute":
+            // Filet de sécurité : WebKit lève une exception si le gestionnaire
+            // n'est jamais appelé (appareil muet, opération abandonnée). On
+            // garantit une réponse même dans ce cas.
+            let delai = min(Double(max(Self.int(args["timeout"]), 1000)) / 1000.0 + 10, 130)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delai) { repondre(nil) }
             hid.performOperation(deviceId: Self.string(args["deviceId"]),
                                  requestHex: Self.string(args["request"]),
                                  responsePackets: Self.int(args["numberOfResponsePackets"]),
                                  endPacketHex: Self.string(args["endPacket"]),
                                  timeoutMs: Self.int(args["timeout"])) { result in
-                completionHandler(result ?? "")
+                repondre(result ?? "")
             }
 
         case "cancel":
             hid.cancel(deviceId: Self.string(args["deviceId"]))
-            completionHandler("")
+            repondre("")
 
         case "proxy":
-            proxy(args) { body in completionHandler(body) }
+            proxy(args) { body in repondre(body) }
 
         default:
             log("PROMPT: fonction inconnue « \(funcName) » (\(env["type"] ?? "-"))")
-            completionHandler(nil)
+            repondre(nil)
         }
     }
 
