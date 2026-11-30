@@ -104,6 +104,11 @@ struct VueAppareils: View {
                 } label: { Label("Supprimer", systemImage: "trash") }
                 .disabled(selection == nil)
                 Spacer()
+                Button { modele.importerDerniereCapture() } label: {
+                    Label("Importer la configuration", systemImage: "arrow.down.doc")
+                }
+                .buttonStyle(.bordered)
+                .help("Relit la dernière configuration capturée lors d'une synchronisation")
             }
             .padding(.horizontal, 24).padding(.vertical, 10)
         }

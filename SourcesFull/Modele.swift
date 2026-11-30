@@ -61,7 +61,122 @@ final class Modele: ObservableObject {
         return dossier.appendingPathComponent("configuration.json")
     }
 
-    init() { charger() }
+    init() {
+        charger()
+        // Si aucune configuration locale n'existe, on importe la dernière
+        // configuration capturée lors d'une synchronisation.
+        if appareils.isEmpty { importerDerniereCapture() }
+    }
+
+    /// Dossier des configurations capturées par l'application de synchronisation.
+    static var dossierCaptures: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyNative/configuration")
+    }
+
+    static var captures: [URL] {
+        let noms = (try? FileManager.default.contentsOfDirectory(
+            atPath: dossierCaptures.path)) ?? []
+        return noms.filter { $0.hasSuffix(".json") }.sorted()
+            .map { dossierCaptures.appendingPathComponent($0) }
+    }
+
+    /// Importe la plus récente configuration capturée : appareils, commandes
+    /// (avec leurs codes infrarouges) et activités.
+    func importerDerniereCapture() {
+        guard let url = Self.captures.last else {
+            journal = "Aucune configuration capturée. Lancez une synchronisation "
+                + "avec l'application Harmony, puis revenez ici."
+            return
+        }
+        importer(url)
+    }
+
+    func importer(_ url: URL) {
+        guard let donnees = try? Data(contentsOf: url),
+              let objet = try? JSONSerialization.jsonObject(with: donnees) as? [String: Any],
+              let reponses = objet["responses"] as? [[String: Any]] else {
+            journal = "Fichier illisible : \(url.lastPathComponent)"
+            return
+        }
+
+        // Protocoles : identifiant -> nom lisible
+        var protocoles: [Int: String] = [:]
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("ProtocolList"),
+                  let ressource = r["resource"] as? [String: Any],
+                  let liste = ressource["Protocols"] as? [[String: Any]] else { continue }
+            for p in liste {
+                if let id = p["Id-"] as? Int, let nom = p["Name"] as? String {
+                    protocoles[id] = nom
+                }
+            }
+        }
+
+        var nouveauxAppareils: [Appareil] = []
+        var nouvellesActivites: [Activite] = []
+
+        for r in reponses {
+            guard let uri = r["uri"] as? String,
+                  let ressource = r["resource"] as? [String: Any] else { continue }
+
+            if uri.contains("DeviceList"),
+               let liste = ressource["DevicesWithFeatures"] as? [[String: Any]] {
+                for dwf in liste {
+                    let d = dwf["Device"] as? [String: Any] ?? [:]
+                    let brut = dwf["Commands"] as? [[String: Any]] ?? []
+                    var commandes: [CommandeIR] = []
+                    for c in brut {
+                        guard let nom = c["Name"] as? String else { continue }
+                        let keyCode = c["KeyCode"] as? String ?? ""
+                        let protocole = (c["ProtocolId"] as? Int).flatMap { protocoles[$0] }
+                            ?? protocolDepuisKeyCode(keyCode) ?? ""
+                        commandes.append(CommandeIR(nom: nom, protocole: protocole,
+                                                    keyCode: keyCode))
+                    }
+                    let appareil = Appareil(
+                        fabricant: d["Manufacturer"] as? String ?? "Appareil",
+                        modele: d["ModelNumber"] as? String ?? (d["Name"] as? String ?? ""),
+                        commandes: commandes)
+                    nouveauxAppareils.append(appareil)
+                }
+            }
+
+            if uri.contains("ActivityList"),
+               let liste = ressource["Activities"] as? [[String: Any]] {
+                for a in liste {
+                    let nom = a["ActivityDisplayName"] as? String
+                        ?? (a["Name"] as? String) ?? "Activité"
+                    nouvellesActivites.append(Activite(nom: nom, etapes: []))
+                }
+            }
+        }
+
+        if nouveauxAppareils.isEmpty {
+            journal = "Configuration capturée sans appareil exploitable."
+            return
+        }
+        appareils = nouveauxAppareils
+        // Les étapes sont reconstruites avec les commandes d'alimentation.
+        activites = nouvellesActivites.map { activite in
+            var copie = activite
+            copie.etapes = appareils.compactMap { appareil in
+                guard let power = appareil.power else { return nil }
+                return Activite.Etape(appareilID: appareil.id, commandeID: power.id,
+                                      libelle: "Allumer \(appareil.nomAffiche)")
+            }
+            return copie
+        }
+        journal = "Configuration importée depuis \(url.lastPathComponent) : "
+            + "\(appareils.count) appareil(s), \(activites.count) activité(s)."
+    }
+
+    /// Retrouve le protocole à partir d'un KeyCode « G:Sony 12 Bit:()(0x95)():3 ».
+    private func protocolDepuisKeyCode(_ keyCode: String) -> String? {
+        let morceaux = keyCode.components(separatedBy: ":")
+        guard morceaux.count >= 2 else { return nil }
+        return morceaux[1]
+    }
 
     private func charger() {
         defer { chargementTermine = true }
