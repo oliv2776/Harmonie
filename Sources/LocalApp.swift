@@ -374,6 +374,7 @@ struct LocalRootView: View {
         } detail: {
             VStack(spacing: 0) {
                 Group {
+
                     switch selection {
                     case 0: VueTelecommande(model: model)
                     case 1: VueAppareils(model: model, afficherAjout: $afficherAjout)
@@ -409,7 +410,7 @@ struct VueTelecommande: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                EnTete(titre: "Télécommande",
+                EnTete(titre: "Télécommande", icone: "av.remote",
                        sousTitre: "Détection et état, lus par le protocole USB — sans serveur.")
 
                 HStack(spacing: 12) {
@@ -456,7 +457,7 @@ struct VueAppareils: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            EnTete(titre: "Appareils",
+            EnTete(titre: "Appareils", icone: "hifispeaker.2",
                    sousTitre: "\(model.appareils.count) appareil(s) dans la configuration chargée.")
                 .padding([.horizontal, .top], 24).padding(.bottom, 12)
 
@@ -518,7 +519,7 @@ struct VueActivites: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            EnTete(titre: "Activités",
+            EnTete(titre: "Activités", icone: "play.circle",
                    sousTitre: "\(model.activites.count) activité(s) dans la configuration chargée.")
                 .padding([.horizontal, .top], 24).padding(.bottom, 12)
 
@@ -575,7 +576,7 @@ struct VueConfiguration: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                EnTete(titre: "Configuration",
+                EnTete(titre: "Configuration", icone: "slider.horizontal.3",
                        sousTitre: model.nomConfiguration ?? "Aucune configuration chargée.")
 
                 HStack(spacing: 10) {
@@ -640,11 +641,18 @@ struct VueConfiguration: View {
 
 struct EnTete: View {
     let titre: String
+    var icone: String = "circle"
     let sousTitre: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(titre).font(.largeTitle.weight(.semibold))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: icone)
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+                Text(titre).font(.system(size: 28, weight: .bold, design: .rounded))
+            }
             Text(sousTitre).font(.subheadline).foregroundStyle(.secondary)
+            Divider().padding(.top, 2)
         }
     }
 }
@@ -660,10 +668,17 @@ struct Carte: View {
             Text(valeur).font(.title2.weight(.semibold))
             Text(titre).font(.caption).foregroundStyle(.secondary)
         }
-        .frame(minWidth: 130, alignment: .leading)
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.15)))
+        .frame(minWidth: 150, alignment: .leading)
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.regularMaterial)
+                .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(couleur.opacity(0.35), lineWidth: 1)
+        )
     }
 }
 
@@ -700,48 +715,140 @@ struct BarreActions<Content: View>: View {
 struct AjoutAppareilView: View {
     @ObservedObject var model: LocalModel
     @Binding var ouvert: Bool
+
     @State private var fabricant = ""
-    @State private var modele = ""
-    @State private var protocole: Protocole?
-    @State private var code = "0"
-    @State private var repetitions = 3
+    @State private var nomAppareil = ""
+    @State private var recherche = false
+    @State private var jeux: [CodesIR.AppareilTrouve] = []
+    @State private var jeuChoisi: CodesIR.AppareilTrouve?
+    @State private var codes: [CodesIR.CodeTrouve] = []
+    @State private var chargement = false
+    @State private var filtre = ""
+
+    var codesFiltres: [CodesIR.CodeTrouve] {
+        filtre.isEmpty ? codes
+            : codes.filter { $0.fonction.localizedCaseInsensitiveContains(filtre) }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Ajouter un appareil").font(.title2.weight(.semibold))
-            Text("Une commande d'alimentation est créée à partir d'un protocole "
-               + "présent dans la configuration.")
-                .font(.caption).foregroundStyle(.secondary)
-
-            Form {
-                TextField("Fabricant", text: $fabricant)
-                TextField("Modèle", text: $modele)
-                Picker("Protocole", selection: $protocole) {
-                    Text("—").tag(Protocole?.none)
-                    ForEach(model.protocoles) { p in Text(p.nom).tag(Protocole?.some(p)) }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: "plus.circle.fill").font(.title).foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ajouter un appareil").font(.title2.weight(.semibold))
+                    Text("Les codes sont cherchés dans la base publique irdb, puis convertis.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                TextField("Code (hexadécimal, ex. 0x68114 sans le 0x)", text: $code)
-                Stepper("Répétitions : \(repetitions)", value: $repetitions, in: 1...10)
             }
-            .formStyle(.grouped)
+
+            HStack(spacing: 8) {
+                TextField("Constructeur (ex. Sony)", text: $fabricant)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { lancerRecherche() }
+                TextField("Modèle (ex. KD-65XG8505)", text: $nomAppareil)
+                    .textFieldStyle(.roundedBorder)
+                Button {
+                    lancerRecherche()
+                } label: {
+                    if recherche { ProgressView().controlSize(.small) }
+                    else { Label("Rechercher", systemImage: "magnifyingglass") }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(fabricant.isEmpty || recherche)
+            }
+
+            if !jeux.isEmpty {
+                Text("\(jeux.count) jeu(x) de codes pour « \(fabricant) »")
+                    .font(.subheadline.weight(.medium))
+                List(jeux, selection: $jeuChoisi) { j in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(j.type).font(.body)
+                        Text("jeu \(j.jeu)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .tag(j)
+                }
+                .frame(height: 130)
+                .listStyle(.inset)
+                Button("Charger les codes de ce jeu") { chargerCodes() }
+                    .disabled(jeuChoisi == nil || chargement)
+            }
+
+            if !codes.isEmpty {
+                HStack {
+                    Text("\(codes.count) codes convertis").font(.subheadline.weight(.medium))
+                    Spacer()
+                    TextField("filtrer (ex. power)", text: $filtre)
+                        .textFieldStyle(.roundedBorder).frame(width: 180)
+                }
+                List(codesFiltres, selection: Binding(
+                    get: { nil as CodesIR.CodeTrouve? },
+                    set: { _ in })) { c in
+                    HStack {
+                        Text(c.fonction).font(.body)
+                        Spacer()
+                        Text(c.keyCode).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(height: 160)
+                .listStyle(.inset)
+            }
 
             HStack {
                 Spacer()
                 Button("Annuler") { ouvert = false }
                 Button("Ajouter") {
-                    if let p = protocole {
-                        model.ajouterAppareil(fabricant: fabricant, modele: modele,
-                                              protocole: p, codeHex: code,
-                                              repetitions: repetitions)
-                    }
-                    ouvert = false
+                    ajouterAvecLeMeilleurCode()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(fabricant.isEmpty || protocole == nil || code.isEmpty)
+                .disabled(fabricant.isEmpty || codes.isEmpty)
             }
         }
         .padding(24)
-        .frame(width: 480)
+        .frame(width: 620)
+    }
+
+    private func lancerRecherche() {
+        recherche = true; jeux = []; codes = []; jeuChoisi = nil
+        CodesIR.chercher(fabricant: fabricant) { trouves in
+            recherche = false
+            jeux = trouves
+            if trouves.isEmpty { model.journal = "Aucun jeu de codes trouvé pour « \(fabricant) »." }
+        }
+    }
+
+    private func chargerCodes() {
+        guard let jeu = jeuChoisi else { return }
+        chargement = true
+        CodesIR.codes(pour: jeu) { trouves in
+            chargement = false
+            codes = trouves
+            if trouves.isEmpty {
+                model.journal = "Ce jeu utilise un protocole non pris en charge."
+            }
+        }
+    }
+
+    /// Choisit la commande d'alimentation la plus probable.
+    private func ajouterAvecLeMeilleurCode() {
+        let ordre = ["power toggle", "power", "power on", "key power", "standby"]
+        var choisi: CodesIR.CodeTrouve?
+        for motif in ordre {
+            if let c = codes.first(where: { $0.fonction.lowercased().contains(motif) }) {
+                choisi = c; break
+            }
+        }
+        guard let code = choisi ?? codes.first else { return }
+        let protocole = model.protocoles.first { $0.nom == code.harmony }
+            ?? Protocole(id: 1, nom: code.harmony)
+        model.ajouterAppareil(fabricant: fabricant, modele: nomAppareil,
+                              protocole: protocole,
+                              codeHex: code.keyCode
+                                .components(separatedBy: "0x").last?
+                                .components(separatedBy: ")").first ?? "0",
+                              repetitions: 3)
+        model.journal = "Appareil ajouté : \(fabricant) \(nomAppareil)\n"
+            + "Commande retenue : \(code.fonction)\n\(code.keyCode)"
+        ouvert = false
     }
 }
 
