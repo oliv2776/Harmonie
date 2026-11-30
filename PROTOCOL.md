@@ -122,6 +122,37 @@ suivantes, ce qui désynchronise la session.
 D'après `libconcord` (`remote_mh.cpp`), `FF 04 …` est un `msg_ack` de flux :
 `{ FF, 04, seq, 02, 01, 00, 01, <nombre de paquets> }`.
 
+### Numéros de séquence — cause des figements
+
+Chaque paquet porte un numéro de séquence (octet 2). La télécommande **refuse**
+une commande dont la séquence ne correspond pas à celle attendue :
+
+```
+→ FF 07 06 01 01        (séquence 0x06)
+← ff 07 ff 01 01 04     byte 2 = 0xFF → refus
+   ... puis plus aucune réponse : il faut débrancher / réénumérer
+```
+
+Conséquence pratique : **le natif ne doit rien envoyer de sa propre initiative.**
+La page envoie elle-même la séquence de liaison (`FF 00 00 01 01` ×5, commande
+« Ping » du template `identifyremote`) et gère les numéros de séquence. Toute
+trame native supplémentaire décale le compteur côté matériel et provoque un
+refus suivi d'un silence.
+
+Mesuré sur la télécommande (Harmony Ultimate One, modèle 102) :
+
+```
+crédit de 6 → exactement 6 rapports :
+  0: ff 04 80 02 01 00 01 05      accusé
+  1: 81 be "skin 0x66 …"          données (62 octets utiles)
+  2: 82 be …
+  3: 83 be …
+  4: 84 b0 …
+  5: fe 00 …                      paquet de fin
+```
+
+Un crédit de N vaut donc **N rapports au total**, accusé et paquet de fin inclus.
+
 ### Pièges identifiés
 
 1. **Battements de cœur** : la télécommande émet spontanément `FF FF 81 …`.

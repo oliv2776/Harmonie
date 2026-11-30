@@ -240,6 +240,26 @@ link_type hid · usb_vendor_id 0x046d · link_packet_length 64
 fw_type 0x00 · ram_size 64MB · link_hw usb · feature Infrared
 ```
 
+## 4 octies. Cause des figements en cours de session (30/11 — 08 h 25)
+
+Deux causes distinctes ont été isolées, toutes deux corrigées :
+
+1. **Poignée de main native en double.** Le natif envoyait `FF 00 00 01 01` ×5
+   alors que la page envoie la même séquence. Chaque trame supplémentaire
+   décalait le compteur de séquence de la télécommande ; la commande suivante
+   était refusée (`ff .. ff ..`) et la télécommande devenait muette.
+   → **Le natif n'envoie plus rien spontanément** : il ouvre le périphérique et
+   laisse la page piloter l'intégralité du protocole. Vérifié : authentification
+   et galerie fonctionnent toujours.
+
+2. **Crédit de flux compté de travers.** Un crédit de N correspond à N rapports
+   *au total* (accusé + données + paquet de fin `FE`), et non à N paquets de
+   données. Mesuré directement sur la télécommande.
+
+Reste ouvert : pendant la synchronisation, la télécommande **quitte le bus USB**
+au milieu d'un transfert long et n'y revient pas sans rebranchement physique.
+C'est le dernier obstacle à l'écriture de la configuration sur le matériel.
+
 ## 5. Ce qui reste à faire
 
 Le blocage restant est un problème de **contrôle de flux sur les transferts multi-paquets** :
