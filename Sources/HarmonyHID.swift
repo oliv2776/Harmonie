@@ -36,6 +36,13 @@ final class HarmonyHID {
     /// Dernier numéro de séquence émis par l'ouverture, pour renuméroter
     /// les trames d'écriture de façon continue (voir ci-dessous).
     private var lastOpenSeq: UInt8 = 0
+    /// Handle du dernier fichier ouvert, tel qu'annoncé par la télécommande
+    /// (octet 5 de la réponse d'ouverture). La page utilise une valeur périmée :
+    /// on corrige le champ sur les trames sortantes.
+    private var lastHandle: UInt8 = 0
+    /// Compteur de séquence continu, incrémenté à chaque paquet émis.
+    /// `libconcord` procède ainsi : la télécommande attend une suite continue.
+    private var seqCounter: UInt8 = 0
     private var lastReset = Date.distantPast
     private var lastUSBReset = Date.distantPast
     /// La télécommande conserve un compteur de séquence entre les sessions.
@@ -153,6 +160,12 @@ final class HarmonyHID {
                                    inputReportLength: inLen, outputReportLength: outLen,
                                    vendorId: vid, productId: pid, bcdVersion: bcd, serial: serial)
         log("HID + \(id) « \(product) » vid=0x\(String(vid, radix: 16)) pid=0x\(String(pid, radix: 16)) in=\(inLen) out=\(outLen) bcd=\(bcd) sn=\(serial)")
+        // La télécommande redémarre après certaines écritures : son compteur de
+        // séquence repart de zéro. On aligne le nôtre, sinon les commandes
+        // suivantes sont refusées (ff 07 ff).
+        seqCounter = 0
+        lastHandle = 0
+        lastOpenSeq = 0
 
         // Ouverture explicite : indispensable pour écrire des rapports de sortie.
         // On tente la saisie exclusive (comme le logiciel officiel), puis en
@@ -296,10 +309,26 @@ final class HarmonyHID {
             if request.count > 2 && request[0] == 0xFF && request[1] == 0x01 {
                 lastOpenSeq = request[2]        // ouverture : mémorise la séquence
             }
-            let adjusted = Self.normalizeWriteSequence(request, lastOpenSeq: lastOpenSeq)
-            if adjusted.rewritten {
-                log("séquence d'écriture renumérotée en \(adjusted.sequence) (page: \(request[2]))")
-                request = adjusted.data
+            // Correction du handle et, pour les accusés d'écriture, de la séquence.
+            var patched = Self.patchHandle(request, handle: lastHandle)
+            if patched.changed {
+                log("handle corrigé sur la trame sortante: \(lastHandle) (page: \(patched.previous))")
+                request = patched.data
+                requestHex = Self.hexString(request)
+            }
+            // Le template `saveconfigchanged` termine toute écriture par un paquet
+            // de fin `0x7E`. La page omet ce paquet : la télécommande attend sa
+            // réception et refuse ensuite la fermeture (`ff 07 ff`).
+            var completed = Self.appendDonePacket(request, counter: seqCounter)
+            if completed.added {
+                log("paquet de fin 0x7E ajouté (séquence \(completed.sequence))")
+                request = completed.data
+                seqCounter = (completed.sequence &+ 1) & 0x3F
+                requestHex = Self.hexString(request)
+            }
+            let renumbered = Self.renumberPackets(request, counter: &seqCounter)
+            if renumbered.changed {
+                request = renumbered.data
                 requestHex = Self.hexString(request)
             }
             log("EXEC \(deviceId) req=\(request.count)o -> \(requestHex.prefix(44)) att=\(responsePackets) timeout=\(timeoutMs)")
@@ -406,6 +435,9 @@ final class HarmonyHID {
                 }
             } else {
                 emptyResponses = 0
+                if out.count >= 6 && out[0] == 0xFF && out[1] == 0x01 {
+                    lastHandle = out[5]
+                }
                 log("EXEC \(deviceId): \(out.count)o -> \(hex.prefix(48))")
             }
             completion(hex)
@@ -450,20 +482,75 @@ final class HarmonyHID {
     /// Renumérote une trame d'écriture (`FF 03 …`) pour que sa séquence suive
     /// immédiatement celle de l'ouverture. La page l'avance d'un cran de trop,
     /// ce que la télécommande refuse (`ff 03 ff`).
-    static func normalizeWriteSequence(_ raw: [UInt8], lastOpenSeq: UInt8) -> (data: [UInt8], rewritten: Bool, sequence: UInt8) {
-        guard raw.count >= 64, raw[0] == 0xFF, raw[1] == 0x03 else { return (raw, false, 0) }
+    /// Remplace le handle d'une trame sortante par celui annoncé par la
+    /// télécommande : octet 5 pour les crédits (`FF 04`) et accusés d'écriture
+    /// (`FF 03`), octet 4 pour les fermetures (`FF 07`).
+    static func patchHandle(_ raw: [UInt8], handle: UInt8) -> (data: [UInt8], changed: Bool, previous: UInt8) {
+        guard raw.count > 5, raw[0] == 0xFF else { return (raw, false, 0) }
         var out = raw
-        let sequence = (lastOpenSeq &+ 1) & 0x3F
-        out[2] = sequence
+        switch raw[1] {
+        case 0x04, 0x03:
+            let previous = out[5]
+            guard previous != handle else { return (raw, false, previous) }
+            out[5] = handle
+            return (out, true, previous)
+        case 0x07:
+            let previous = out[4]
+            guard previous != handle else { return (raw, false, previous) }
+            out[4] = handle
+            return (out, true, previous)
+        default:
+            return (raw, false, 0)
+        }
+    }
 
-        var next = sequence
+    /// Ajoute le paquet de fin `0x7E` manquant à une trame d'écriture (`FF 03`).
+    static func appendDonePacket(_ raw: [UInt8], counter: UInt8) -> (data: [UInt8], added: Bool, sequence: UInt8) {
+        guard raw.count >= 128, raw[0] == 0xFF, raw[1] == 0x03 else { return (raw, false, 0) }
+        // Déjà terminée par un paquet de fin ?
         var index = 64
-        while index + 64 <= out.count {
-            next = (next &+ 1) & 0x3F
-            if out[index] != 0xFE { out[index] = next }
+        while index < raw.count {
+            if raw[index] == 0xFE || (index + 2 < raw.count && raw[index + 2] == 0x7E) {
+                return (raw, false, 0)
+            }
             index += 64
         }
-        return (out, true, sequence)
+        let lastPacketIndex = ((raw.count - 1) / 64) * 64
+        let sequence = (raw[lastPacketIndex] &+ 1) & 0x3F
+        var packet = [UInt8](repeating: 0, count: 64)
+        packet[0] = sequence
+        packet[1] = 0x00
+        packet[2] = 0x7E
+        return (raw + packet, true, sequence)
+    }
+
+    /// Renumérote tous les paquets d'une trame avec un compteur continu.
+    /// Les commandes (premier octet 0xFF) portent leur séquence à l'octet 2 ;
+    /// les paquets de données la portent au premier octet.
+    static func renumberPackets(_ raw: [UInt8], counter: inout UInt8) -> (data: [UInt8], changed: Bool) {
+        guard raw.count >= 5, raw[0] == 0xFF else { return (raw, false) }
+        let command = raw[1]
+        // Attention : la trame de liaison `FF 00 02` (3 octets utiles) ne porte
+        // pas de séquence — seul un ping (`FF 00 <seq> 01 01`) en porte une.
+        let isPing = (command == 0x00 && raw.count > 3 && raw[3] == 0x01)
+        let carriesSequence = isPing || command == 0x01 || command == 0x03
+                               || command == 0x04 || command == 0x07
+        guard carriesSequence else { return (raw, false) }
+
+        var out = raw
+        out[2] = counter
+        counter = counter &+ 1
+        if counter > 0x3F { counter = 0 }
+
+        var index = 64
+        while index < out.count {
+            if out[index] == 0xFE { break }
+            out[index] = counter
+            counter = counter &+ 1
+            if counter > 0x3F { counter = 0 }
+            index += 64
+        }
+        return (out, true)
     }
 
     private func deviceById(_ id: String) -> Device? {
