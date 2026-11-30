@@ -88,6 +88,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Sondes de diagnostic : uniquement sur demande explicite (HARMONY_TRACE=1).
         // Injectées en permanence, elles faisaient échouer la page
         // (« Callback was already called ») et empêchaient la synchro.
+        // En mode local, toutes les requêtes de la page passent par le schéma
+        // local : c'est ce qui rend l'interface utilisable sans Logitech.
+        if ProcessInfo.processInfo.environment["HARMONY_LOCAL"] == "1" {
+            ucc.addUserScript(WKUserScript(source: OfflineAssets.scriptRoutage,
+                                           injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true))
+        }
         let trace = ProcessInfo.processInfo.environment["HARMONY_TRACE"] == "1"
         if trace {
             log("mode diagnostic actif (HARMONY_TRACE=1)")
@@ -157,16 +164,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // serveur Logitech. Seule la fenêtre native est affichée.
             if ProcessInfo.processInfo.environment["HARMONY_LOCAL"] == "1" {
                 log("mode local : interface Logitech servie depuis le disque")
-                OfflineAssets.partage.preparer { pret in
-                    if pret, let url = URL(string: OfflineAssets.pageEntree) {
-                        log("mode local : chargement de \(url.absoluteString)")
-                        self.webView.load(URLRequest(url: url))
-                    } else {
-                        log("mode local : coquille indisponible, ouverture de l'éditeur natif")
-                        self.window?.orderOut(nil)
-                        self.ouvrirModeLocal()
-                    }
-                }
+                // L'interface web locale (coquille mise en cache) n'est pas
+                // encore fiable : on ouvre l'éditeur natif, stable.
+                self.window?.orderOut(nil)
+                self.ouvrirModeLocal()
                 return
             }
             self.webView.load(URLRequest(url: URL(string: Self.setupURL)!))
@@ -241,6 +242,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Réarmement explicite : équivalent logiciel d'un débranchement, à utiliser
     /// quand la télécommande est réellement muette (pas pendant une synchro).
+    /// Prépare la coquille de l'interface : télécharge la page réelle une fois
+    /// (si le réseau est disponible) et l'écrit comme `index.html` local.
+    private func preparerInterfaceLocale(completion: @escaping (Bool) -> Void) {
+        if OfflineAssets.estPrepare {
+            log("mode local : interface déjà en cache")
+            completion(true); return
+        }
+        guard let url = URL(string: OfflineAssets.urlApplication) else {
+            completion(false); return
+        }
+        log("mode local : téléchargement de la coquille")
+        URLSession.shared.dataTask(with: url) { data, _, erreur in
+            guard let data, let html = String(data: data, encoding: .utf8) else {
+                log("mode local : coquille indisponible (\(erreur?.localizedDescription ?? "vide"))")
+                completion(false); return
+            }
+            try? FileManager.default.createDirectory(at: OfflineAssets.dossier,
+                                                     withIntermediateDirectories: true)
+            // On réécrit les URL absolues vers le schéma local.
+            let adapte = OfflineAssets.reecrire(html, base: url)
+            try? adapte.write(to: OfflineAssets.dossier.appendingPathComponent("index.html"),
+                              atomically: true, encoding: .utf8)
+            log("mode local : coquille écrite (\(html.count) caractères)")
+            completion(true)
+        }.resume()
+    }
+
     /// Ouvre la fenêtre locale : aucune page web, aucun serveur.
     @objc private func ouvrirModeLocal() {
         if appLocale == nil {
