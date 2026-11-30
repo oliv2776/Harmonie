@@ -505,10 +505,13 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
                 // synchro. Si elle est bloquée sur l'écran de reconnexion alors
                 // que la télécommande est présente, on simule un bref
                 // débranchement pour déclencher cet événement.
-                // Désactivé : la page met 10 à 20 s à ré-identifier la
-                // télécommande après un redémarrage ; forcer un débranchement
-                // toutes les 12 s interrompait sa propre reprise.
-                if false && s.contains("RECONNECT") && !(self?.nudgeInFlight ?? false) {
+                // La page attend un « unité initialisée » pour reprendre la
+                // synchro après un redémarrage. Si elle reste bloquée sur son
+                // écran de reconnexion alors que la télécommande est présente,
+                // on simule un bref débranchement pour déclencher cet événement.
+                // Les réénumérations automatiques étant désormais désactivées,
+                // cette relance ne se dispute plus avec elles.
+                if s.contains("RECONNECT") && !(self?.nudgeInFlight ?? false) {
                     self?.nudgeInFlight = true
                     self?.hid.nudgeReconnect()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 12) {

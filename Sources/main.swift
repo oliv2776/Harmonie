@@ -128,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actionsMenu.addItem(withTitle: "Ouvrir le journal", action: #selector(openLog), keyEquivalent: "l")
         actionsMenu.addItem(.separator())
         actionsMenu.addItem(withTitle: "Sauvegarder la configuration de la télécommande", action: #selector(backupRemote), keyEquivalent: "s")
+        actionsMenu.addItem(withTitle: "Réarmer la télécommande (débranchement logiciel)", action: #selector(reArm), keyEquivalent: "d")
         actionsItem.submenu = actionsMenu
 
         NSApp.mainMenu = mainMenu
@@ -168,6 +169,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 log("  \(path) : \(data.count) octets sauvegardés")
             }
         }
+    }
+
+    /// Réarmement explicite : équivalent logiciel d'un débranchement, à utiliser
+    /// quand la télécommande est réellement muette (pas pendant une synchro).
+    @objc private func reArm() {
+        log("réarmement demandé par l'utilisateur")
+        hid.reArmDevice()
     }
 
     @objc private func openLog() {

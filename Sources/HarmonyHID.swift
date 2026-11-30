@@ -112,24 +112,29 @@ final class HarmonyHID {
     /// une session interrompue accepte souvent l'écriture au second essai.
     @discardableResult
     private func writeReport(_ dev: Device, _ report: [UInt8]) -> IOReturn {
-        var kr = report.withUnsafeBufferPointer { buf in
-            IOHIDDeviceSetReport(dev.device, kIOHIDReportTypeOutput, 0, buf.baseAddress!, buf.count)
-        }
-        if kr == kIOReturnSuccess {
-            writeFailures = 0
-            return kr
+        // Une écriture peut échouer momentanément (0xE00002D6) quand la
+        // télécommande est occupée. On reprend quelques fois avant d'abandonner :
+        // abandonner au premier échec laissait la requête à moitié envoyée et
+        // désynchronisait la page et le matériel.
+        var kr = kIOReturnError
+        for attempt in 0..<4 {
+            kr = report.withUnsafeBufferPointer { buf in
+                IOHIDDeviceSetReport(dev.device, kIOHIDReportTypeOutput, 0, buf.baseAddress!, buf.count)
+            }
+            if kr == kIOReturnSuccess {
+                writeFailures = 0
+                if attempt > 0 { log("écriture acceptée après \(attempt + 1) essais") }
+                return kr
+            }
+            if attempt < 3 { usleep(20_000) }
         }
 
         writeFailures += 1
-        // Les pipes USB peuvent rester bloqués après une session interrompue :
-        // on referme et rouvre tout le gestionnaire pour les réarmer.
-        if writeFailures % 3 == 0, Date().timeIntervalSince(lastReset) > 20 {
-            lastReset = Date()
-            log("réinitialisation du gestionnaire HID (pipes bloqués)")
-            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-            let krOpen = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-            log("gestionnaire HID rouvert: 0x\(String(krOpen, radix: 16))")
-        }
+        // Volontairement, on ne referme plus le gestionnaire ici : pendant une
+        // synchronisation, la télécommande redémarre et un silence est NORMAL.
+        // Réouvrir le gestionnaire à ce moment coupe la reprise de la page.
+        // Le réarmement reste disponible explicitement (menu Session).
+        log("écriture refusée après 4 essais (0x\(String(kr, radix: 16)))")
         return kr
     }
 
@@ -274,6 +279,11 @@ final class HarmonyHID {
         ready.insert(deviceId)
         onDevicesChanged?("\(devicesByPtr.count) périphérique(s)")
         onDeviceReady?()
+    }
+
+    /// Réarmement explicite, déclenché par l'utilisateur (menu Session).
+    func reArmDevice() {
+        forceReEnumerate(ignoreCooldown: true)
     }
 
     /// Force la réénumération du périphérique (débranchement logiciel).
@@ -460,15 +470,11 @@ final class HarmonyHID {
             let hex = out.map { String(format: "%02x", $0) }.joined()
             if out.isEmpty {
                 emptyResponses += 1
-                log("EXEC \(deviceId): rien reçu (\(emptyResponses) d'affilée)")
-                // Deux réponses vides d'affilée : la session est perdue.
-                // On réénumère pour rendre la télécommande utilisable aussitôt
-                // (sinon elle reste muette jusqu'au prochain rebranchement).
-                if emptyResponses >= 2 {
-                    emptyResponses = 0
-                    log("session perdue → réénumération pour réarmer la télécommande")
-                    forceReEnumerate(ignoreCooldown: true)
-                }
+                // Un silence n'est pas une panne : pendant une synchro, la
+                // télécommande redémarre et ne répond plus pendant quelques
+                // secondes. On se contente de le noter ; le réarmement est
+                // désormais explicite (menu Session → Réarmer la télécommande).
+                log("EXEC \(deviceId): rien reçu (\(emptyResponses) d'affilée, silence toléré)")
             } else {
                 emptyResponses = 0
                 if out.count >= 6 && out[0] == 0xFF && out[1] == 0x01 {
