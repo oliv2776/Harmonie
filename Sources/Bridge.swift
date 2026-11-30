@@ -39,6 +39,9 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             var hex = String(request||"").toLowerCase();
             if (hex.indexOf("ff03") === 0 || hex.indexOf("ff01") === 0) {
               send({dbg:"FRAME", kind:(hex.indexOf("ff03")===0?"write-ack":"open"), hex:hex.slice(0,240)});
+              // Les trames d'écriture ne sont pas envoyées : la télécommande les
+              // refuse et se fige. On observe sans toucher au matériel.
+              if (hex.indexOf("ff03") === 0) return "";
             }
           } catch(e) {}
           var r = op.apply(this, arguments);
@@ -127,6 +130,23 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
           return XS.apply(this, arguments);
         };
       } catch(e) {}
+      // Journalise les variables que la page extrait des réponses
+      // (handle de fichier, taille, attributs d'unité…).
+      (function patchSetActions(){
+        var A;
+        try { A = require("desktopapplibs/ds/actions"); } catch(e) { return setTimeout(patchSetActions, 250); }
+        if (!A || !A.SetAction || !A.SetAction.prototype) return setTimeout(patchSetActions, 250);
+        var proto = A.SetAction.prototype;
+        if (proto.__harmonySetPatched) return;
+        proto.__harmonySetPatched = true;
+        var original = proto.doAction;
+        proto.doAction = function(a){
+          var r = original.apply(this, arguments);
+          try { send({dbg:"SET", key:String(this.key), value:String(this.value).slice(0,60)}); } catch(e) {}
+          return r;
+        };
+      })();
+
       // Le numéro de série lu nativement est réinjecté dans l'unité avant que
       // la page ne l'utilise pour rechercher le compte associé.
       (function patchRemoteCommunicator(){
