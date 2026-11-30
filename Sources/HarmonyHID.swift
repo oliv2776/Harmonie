@@ -393,6 +393,20 @@ final class HarmonyHID {
             // Le handle doit être celui que la télécommande a réellement attribué
             // dans sa réponse d'ouverture (octet 5). La page en utilise parfois un
             // périmé (0), ce qui fait refuser l'accusé d'écriture (`ff 03 ff`).
+            // Fermeture : l'application officielle envoie SIX octets
+            //   FF 07 <seq> 01 01 <handle>
+            // alors que la page en produit cinq
+            //   FF 07 <seq> 01 <handle>
+            // Le handle est donc en position 5 et non 4 : sans cet octet
+            // supplémentaire, la télécommande refuse la fermeture (ff 07 ff).
+            if request.count > 5 && request[0] == 0xFF && request[1] == 0x07 && request[5] == 0x00 {
+                let handle = request[4]
+                var expanded = request
+                expanded[4] = 0x01
+                expanded[5] = handle
+                request = expanded
+                log("fermeture complétée: octet 01 ajouté, handle=\(handle)")
+            }
             let patched = Self.patchHandle(request, handle: lastHandle)
             if patched.changed {
                 log("handle aligné sur la télécommande: \(lastHandle) (page: \(patched.previous))")
@@ -630,9 +644,11 @@ final class HarmonyHID {
             out[5] = handle
             return (out, true, previous)
         case 0x07:
-            let previous = out[4]
+            // Format officiel : FF 07 <seq> 01 01 <handle> → handle en position 5.
+            let index = raw.count > 5 && out[4] == 0x01 ? 5 : 4
+            let previous = out[index]
             guard previous != handle else { return (raw, false, previous) }
-            out[4] = handle
+            out[index] = handle
             return (out, true, previous)
         default:
             return (raw, false, 0)
