@@ -1,582 +1,801 @@
-import Cocoa
+import SwiftUI
+import AppKit
 
-/// **Application locale Harmony** — reproduit les fonctions essentielles de
-/// Harmony Desktop **sans page web ni serveur Logitech**.
-///
-/// Sections :
-///   • Télécommande  — détection USB, état lu par le protocole, sauvegarde.
-///   • Appareils     — liste éditable (renommer, supprimer).
-///   • Activités     — liste éditable (renommer, supprimer).
-///   • Configuration — chargement, enregistrement, écriture vers la télécommande.
-///
-/// Une configuration se charge depuis les fichiers capturés lors d'une
-/// synchronisation (`~/Library/Application Support/HarmonyNative/configuration`),
-/// puis se modifie et s'écrit localement.
-final class LocalApp: NSObject, NSWindowDelegate {
+// MARK: - Modèle
+
+/// Un appareil tel qu'affiché dans la liste.
+struct Appareil: Identifiable {
+    let id = UUID()
+    var index: Int
+    var nom: String
+    var fabricant: String
+    var modele: String
+    var nbCommandes: Int
+}
+
+/// Une activité telle qu'affichée dans la liste.
+struct Activite: Identifiable {
+    let id = UUID()
+    var index: Int
+    var nom: String
+    var ordre: Int
+}
+
+/// Protocole infrarouge disponible dans la configuration.
+struct Protocole: Identifiable, Hashable {
+    let id: Int
+    let nom: String
+}
+
+/// État complet de l'application locale.
+@MainActor
+final class LocalModel: ObservableObject {
+    @Published var appareils: [Appareil] = []
+    @Published var activites: [Activite] = []
+    @Published var protocoles: [Protocole] = []
+    @Published var nomConfiguration: String?
+    @Published var statut: String = "Recherche de la télécommande…"
+    @Published var detectee: Bool = false
+    @Published var journal: String = ""
+    @Published var sauvegardes: [String] = []
+    @Published var configurations: [URL] = []
 
     private let hid: HarmonyHID
-
-    private var window: NSWindow?
-    private var sideBar: NSTableView?
-    private var tableau: NSTableView?
-    private var texte: NSTextView?
-    private var statut: NSTextField?
-    private var barreActions: NSStackView?
-    private var timer: Timer?
-
-    private let sections = ["Télécommande", "Appareils", "Activités", "Configuration"]
-    private var selection = 0
-
-    /// Éléments affichés dans la section courante (appareils ou activités).
-    private var elements: [[String: Any]] = []
     private var configuration: [String: Any]?
-    private var cheminConfiguration: URL?
+    private var chemin: URL?
 
     init(hid: HarmonyHID) {
         self.hid = hid
-        super.init()
+        rafraichirDisque()
+        mettreAJourDetection()
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.mettreAJourDetection() }
+        }
     }
 
-    // MARK: - Fenêtre
+    // MARK: Détection
 
-    func show() {
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            rafraichir()
+    func mettreAJourDetection() {
+        detectee = hid.firstReadyDeviceId() != nil
+        statut = detectee
+            ? "Télécommande détectée · mode local, sans serveur"
+            : "Aucune télécommande détectée · mode local, sans serveur"
+    }
+
+    // MARK: Disque
+
+    func rafraichirDisque() {
+        let fm = FileManager.default
+        sauvegardes = ((try? fm.contentsOfDirectory(atPath: Self.dossierSauvegardes.path)) ?? []).sorted()
+        configurations = Self.fichiersConfiguration
+    }
+
+    static var dossierSauvegardes: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyNative/sauvegardes")
+    }
+    static var dossierConfiguration: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyNative/configuration")
+    }
+    static var fichiersConfiguration: [URL] {
+        let noms = (try? FileManager.default.contentsOfDirectory(
+            atPath: dossierConfiguration.path)) ?? []
+        return noms.filter { $0.hasSuffix(".json") }.sorted()
+            .map { dossierConfiguration.appendingPathComponent($0) }
+    }
+
+    // MARK: Télécommande
+
+    func lireEtat() {
+        guard let deviceId = hid.firstReadyDeviceId() else {
+            journal = "Télécommande non détectée. Branchez-la en USB."
             return
         }
+        journal = "Lecture de l'état…"
+        hid.readRemoteFile(deviceId: deviceId, path: "/sys/sysinfo") { [weak self] data in
+            Task { @MainActor in
+                guard let self else { return }
+                guard let data, !data.isEmpty else {
+                    self.journal = "Aucune réponse de la télécommande.\n"
+                        + "Menu Session → Réarmer la télécommande, puis réessayez."
+                    return
+                }
+                self.journal = String(decoding: data, as: UTF8.self)
+            }
+        }
+    }
 
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 680),
+    func sauvegarder() {
+        guard let deviceId = hid.firstReadyDeviceId() else {
+            journal = "Télécommande non détectée : sauvegarde impossible."
+            return
+        }
+        let horodatage = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let destination = Self.dossierSauvegardes.appendingPathComponent(horodatage)
+        try? FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        hid.readRemoteFile(deviceId: deviceId, path: "/sys/sysinfo") { data in
+            if let data, !data.isEmpty {
+                try? data.write(to: destination.appendingPathComponent("sysinfo"))
+            }
+        }
+        journal = "Sauvegarde archivée :\n\(destination.lastPathComponent)"
+        rafraichirDisque()
+    }
+
+    // MARK: Configuration
+
+    func charger(_ url: URL) {
+        guard let data = try? Data(contentsOf: url),
+              let objet = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            journal = "Fichier illisible : ce n'est pas une configuration Harmony."
+            return
+        }
+        configuration = objet
+        chemin = url
+        nomConfiguration = url.lastPathComponent
+        extraireListes()
+        journal = "Configuration chargée : \(url.lastPathComponent)\n"
+            + "\(appareils.count) appareil(s), \(activites.count) activité(s), "
+            + "\(protocoles.count) protocole(s)."
+    }
+
+    func chargerDerniere() {
+        if let derniere = Self.fichiersConfiguration.last { charger(derniere) }
+        else { journal = "Aucune configuration capturée pour l'instant." }
+    }
+
+    private func extraireListes() {
+        appareils = []; activites = []; protocoles = []
+        guard let ressources = configuration?["responses"] as? [[String: Any]] else { return }
+        for r in ressources {
+            guard let uri = r["uri"] as? String,
+                  let res = r["resource"] as? [String: Any] else { continue }
+            if uri.contains("DeviceList"), let liste = res["DevicesWithFeatures"] as? [[String: Any]] {
+                appareils = liste.enumerated().map { i, dwf in
+                    let d = dwf["Device"] as? [String: Any] ?? [:]
+                    return Appareil(index: i,
+                                    nom: (d["Name"] as? String)
+                                        ?? ((d["Manufacturer"] as? String ?? "")
+                                            + " " + (d["ModelNumber"] as? String ?? ""))
+                                            .trimmingCharacters(in: .whitespaces),
+                                    fabricant: d["Manufacturer"] as? String ?? "—",
+                                    modele: d["ModelNumber"] as? String ?? "—",
+                                    nbCommandes: (dwf["Commands"] as? [Any])?.count ?? 0)
+                }
+            }
+            if uri.contains("ActivityList"), let liste = res["Activities"] as? [[String: Any]] {
+                activites = liste.enumerated().map { i, a in
+                    Activite(index: i,
+                             nom: (a["ActivityDisplayName"] as? String) ?? "Activité \(i + 1)",
+                             ordre: a["ActivityOrder"] as? Int ?? 0)
+                }
+            }
+            if uri.contains("ProtocolList"), let liste = res["Protocols"] as? [[String: Any]] {
+                protocoles = liste.compactMap { p in
+                    guard let id = p["Id-"] as? Int, let nom = p["Name"] as? String else { return nil }
+                    return Protocole(id: id, nom: nom)
+                }
+            }
+        }
+    }
+
+    // MARK: Édition
+
+    func renommerAppareil(_ index: Int, _ nom: String) {
+        modifier(cible: "DeviceList", cle: "DevicesWithFeatures", index: index) { dwf in
+            var d = dwf["Device"] as? [String: Any] ?? [:]
+            d["Name"] = nom
+            dwf["Device"] = d
+        }
+        extraireListes()
+    }
+
+    func renommerActivite(_ index: Int, _ nom: String) {
+        modifier(cible: "ActivityList", cle: "Activities", index: index) { a in
+            a["ActivityDisplayName"] = nom
+        }
+        extraireListes()
+    }
+
+    func supprimerAppareil(_ index: Int) { supprimer(cible: "DeviceList", cle: "DevicesWithFeatures", index: index) }
+    func supprimerActivite(_ index: Int) { supprimer(cible: "ActivityList", cle: "Activities", index: index) }
+
+    /// Ajoute un appareil avec une commande d'alimentation construite à partir
+    /// d'un protocole présent dans la configuration.
+    func ajouterAppareil(fabricant: String, modele: String, protocole: Protocole,
+                         codeHex: String, repetitions: Int) {
+        guard let ressources = configuration?["responses"] as? [[String: Any]] else {
+            journal = "Chargez d'abord une configuration."; return
+        }
+        let keyCode = "G:\(protocole.nom):()(0x\(codeHex.uppercased()))():\(repetitions)"
+        let commande: [String: Any] = [
+            "Name": "PowerToggle",
+            "KeyCode": keyCode,
+            "ProtocolId": protocole.id,
+            "Parameters": NSNull(),
+            "IsLearned": false,
+            "CommandTypeId": "Power",
+            "FunctionGroupId": 0,
+        ]
+        let nouvelAppareil: [String: Any] = [
+            "Commands": [commande],
+            "Device": [
+                "Name": modele.isEmpty ? fabricant : "\(fabricant) \(modele)",
+                "Manufacturer": fabricant,
+                "ModelNumber": modele,
+            ],
+            "DeviceFeatures": [],
+        ]
+        for (i, r) in ressources.enumerated() {
+            guard let uri = r["uri"] as? String, uri.contains("DeviceList"),
+                  var res = r["resource"] as? [String: Any] else { continue }
+            var liste = res["DevicesWithFeatures"] as? [[String: Any]] ?? []
+            liste.append(nouvelAppareil)
+            res["DevicesWithFeatures"] = liste
+            var nouvelle = ressources
+            nouvelle[i]["resource"] = res
+            configuration?["responses"] = nouvelle
+            extraireListes()
+            journal = "Appareil ajouté : \(fabricant) \(modele)\nCode : \(keyCode)"
+            return
+        }
+    }
+
+    func ajouterActivite(nom: String) {
+        guard let ressources = configuration?["responses"] as? [[String: Any]] else {
+            journal = "Chargez d'abord une configuration."; return
+        }
+        for (i, r) in ressources.enumerated() {
+            guard let uri = r["uri"] as? String, uri.contains("ActivityList"),
+                  var res = r["resource"] as? [String: Any] else { continue }
+            var liste = res["Activities"] as? [[String: Any]] ?? []
+            let prochain = (liste.compactMap { $0["ActivityOrder"] as? Int }.max() ?? 0) + 1
+            liste.append([
+                "ActivityDisplayName": nom,
+                "ActivityOrder": prochain,
+                "Activities": [],
+            ])
+            res["Activities"] = liste
+            var nouvelle = ressources
+            nouvelle[i]["resource"] = res
+            configuration?["responses"] = nouvelle
+            extraireListes()
+            journal = "Activité ajoutée : \(nom)"
+            return
+        }
+    }
+
+    private func modifier(cible: String, cle: String, index: Int,
+                          _ modification: (inout [String: Any]) -> Void) {
+        guard let ressources = configuration?["responses"] as? [[String: Any]] else { return }
+        for (i, r) in ressources.enumerated() {
+            guard let uri = r["uri"] as? String, uri.contains(cible),
+                  var res = r["resource"] as? [String: Any],
+                  var liste = res[cle] as? [[String: Any]], index < liste.count else { continue }
+            modification(&liste[index])
+            res[cle] = liste
+            var nouvelle = ressources
+            nouvelle[i]["resource"] = res
+            configuration?["responses"] = nouvelle
+            return
+        }
+    }
+
+    private func supprimer(cible: String, cle: String, index: Int) {
+        guard let ressources = configuration?["responses"] as? [[String: Any]] else { return }
+        for (i, r) in ressources.enumerated() {
+            guard let uri = r["uri"] as? String, uri.contains(cible),
+                  var res = r["resource"] as? [String: Any],
+                  var liste = res[cle] as? [[String: Any]], index < liste.count else { continue }
+            liste.remove(at: index)
+            res[cle] = liste
+            var nouvelle = ressources
+            nouvelle[i]["resource"] = res
+            configuration?["responses"] = nouvelle
+            extraireListes()
+            return
+        }
+    }
+
+    // MARK: Enregistrement / écriture
+
+    func enregistrer(_ url: URL) -> Bool {
+        guard let configuration,
+              let data = try? JSONSerialization.data(withJSONObject: configuration,
+                                                     options: [.prettyPrinted, .sortedKeys]) else {
+            journal = "Enregistrement impossible."
+            return false
+        }
+        do {
+            try data.write(to: url)
+            chemin = url
+            nomConfiguration = url.lastPathComponent
+            journal = "Configuration enregistrée : \(url.lastPathComponent)"
+            rafraichirDisque()
+            return true
+        } catch {
+            journal = "Enregistrement impossible : \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func ecrireDansLaTelecommande() {
+        guard let chemin,
+              let deviceId = hid.firstReadyDeviceId(),
+              let data = try? Data(contentsOf: chemin),
+              let contenu = String(data: data, encoding: .utf8) else {
+            journal = "Écriture impossible : configuration ou télécommande indisponible."
+            return
+        }
+        let encode = contenu.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? contenu
+        journal = "Écriture en cours (\(encode.utf8.count) octets)…"
+        let session = UUID().uuidString
+        hid.writeHLAPI(deviceId: deviceId, texte: "Content-Length: \(encode.utf8.count)") { [weak self] ok in
+            Task { @MainActor in
+                guard let self else { return }
+                guard ok else { self.journal = "La télécommande a refusé l'annonce de taille."; return }
+                let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
+                    + session + "&responses=" + encode
+                self.hid.writeHLAPI(deviceId: deviceId, texte: charge) { ok2 in
+                    Task { @MainActor in
+                        self.journal = ok2
+                            ? "Écriture transmise (\(charge.utf8.count) octets).\n"
+                              + "Vérifiez la télécommande ; en cas de problème, restaurez une sauvegarde."
+                            : "Écriture refusée. Réarmez la télécommande puis réessayez."
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Interface
+
+struct LocalRootView: View {
+    @ObservedObject var model: LocalModel
+    @State private var selection = 0
+    @State private var appareilEnEdition: Appareil?
+    @State private var nouveauNom = ""
+    @State private var afficherAjout = false
+    @State private var afficherAjoutActivite = false
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                Label("Télécommande", systemImage: "av.remote").tag(0)
+                Label("Appareils", systemImage: "hifispeaker.2").tag(1)
+                Label("Activités", systemImage: "play.circle").tag(2)
+                Label("Configuration", systemImage: "doc.text").tag(3)
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 240)
+            .listStyle(.sidebar)
+        } detail: {
+            VStack(spacing: 0) {
+                Group {
+                    switch selection {
+                    case 0: VueTelecommande(model: model)
+                    case 1: VueAppareils(model: model, afficherAjout: $afficherAjout)
+                    case 2: VueActivites(model: model, afficherAjout: $afficherAjoutActivite)
+                    default: VueConfiguration(model: model)
+                    }
+                }
+                Divider()
+                HStack(spacing: 8) {
+                    Circle().fill(model.detectee ? Color.green : Color.secondary)
+                        .frame(width: 8, height: 8)
+                    Text(model.statut).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 14).padding(.vertical, 6)
+            }
+        }
+        .sheet(isPresented: $afficherAjout) {
+            AjoutAppareilView(model: model, ouvert: $afficherAjout)
+        }
+        .sheet(isPresented: $afficherAjoutActivite) {
+            AjoutActiviteView(model: model, ouvert: $afficherAjoutActivite)
+        }
+        .onAppear { model.chargerDerniere() }
+    }
+}
+
+// MARK: Sections
+
+struct VueTelecommande: View {
+    @ObservedObject var model: LocalModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                EnTete(titre: "Télécommande",
+                       sousTitre: "Détection et état, lus par le protocole USB — sans serveur.")
+
+                HStack(spacing: 12) {
+                    Carte(titre: "État", valeur: model.detectee ? "Détectée" : "Absente",
+                          symbole: model.detectee ? "checkmark.seal.fill" : "exclamationmark.triangle",
+                          couleur: model.detectee ? .green : .orange)
+                    Carte(titre: "Sauvegardes", valeur: "\(model.sauvegardes.count)",
+                          symbole: "archivebox", couleur: .blue)
+                    Carte(titre: "Configurations", valeur: "\(model.configurations.count)",
+                          symbole: "doc.on.doc", couleur: .purple)
+                }
+
+                HStack(spacing: 10) {
+                    Button(action: model.lireEtat) { Label("Lire l'état", systemImage: "eye") }
+                        .buttonStyle(.borderedProminent)
+                    Button(action: model.sauvegarder) { Label("Sauvegarder", systemImage: "square.and.arrow.down") }
+                        .buttonStyle(.bordered)
+                }
+
+                if !model.journal.isEmpty {
+                    BlocJournal(texte: model.journal)
+                }
+                if !model.sauvegardes.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Dernières sauvegardes").font(.headline)
+                        ForEach(model.sauvegardes.suffix(8).reversed(), id: \.self) { nom in
+                            Label(nom, systemImage: "archivebox").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .padding(24)
+        }
+    }
+}
+
+struct VueAppareils: View {
+    @ObservedObject var model: LocalModel
+    @Binding var afficherAjout: Bool
+    @State private var selection: Appareil.ID?
+    @State private var renommage: Appareil?
+    @State private var nouveauNom = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            EnTete(titre: "Appareils",
+                   sousTitre: "\(model.appareils.count) appareil(s) dans la configuration chargée.")
+                .padding([.horizontal, .top], 24).padding(.bottom, 12)
+
+            List(selection: $selection) {
+                ForEach(model.appareils) { a in
+                    HStack(spacing: 12) {
+                        Image(systemName: "hifispeaker").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(a.nom).font(.body.weight(.medium))
+                            Text("\(a.fabricant) · \(a.modele) · \(a.nbCommandes) commandes")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 4)
+                    .tag(a.id)
+                    .contextMenu {
+                        Button("Renommer…") { renommage = a; nouveauNom = a.nom }
+                        Button("Supprimer", role: .destructive) { model.supprimerAppareil(a.index) }
+                    }
+                }
+            }
+            .listStyle(.inset)
+
+            BarreActions {
+                Button { afficherAjout = true } label: { Label("Ajouter un appareil", systemImage: "plus") }
+                Button {
+                    if let a = model.appareils.first(where: { $0.id == selection }) {
+                        renommage = a; nouveauNom = a.nom
+                    }
+                } label: { Label("Renommer…", systemImage: "pencil") }
+                    .disabled(selection == nil)
+                Button(role: .destructive) {
+                    if let a = model.appareils.first(where: { $0.id == selection }) {
+                        model.supprimerAppareil(a.index)
+                    }
+                } label: { Label("Supprimer", systemImage: "trash") }
+                    .disabled(selection == nil)
+            }
+        }
+        .alert("Renommer l'appareil", isPresented: Binding(
+            get: { renommage != nil }, set: { if !$0 { renommage = nil } })) {
+            TextField("Nom", text: $nouveauNom)
+            Button("Renommer") {
+                if let a = renommage { model.renommerAppareil(a.index, nouveauNom) }
+                renommage = nil
+            }
+            Button("Annuler", role: .cancel) { renommage = nil }
+        }
+    }
+}
+
+struct VueActivites: View {
+    @ObservedObject var model: LocalModel
+    @Binding var afficherAjout: Bool
+    @State private var selection: Activite.ID?
+    @State private var renommage: Activite?
+    @State private var nouveauNom = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            EnTete(titre: "Activités",
+                   sousTitre: "\(model.activites.count) activité(s) dans la configuration chargée.")
+                .padding([.horizontal, .top], 24).padding(.bottom, 12)
+
+            List(selection: $selection) {
+                ForEach(model.activites) { a in
+                    HStack(spacing: 12) {
+                        Image(systemName: "play.rectangle").foregroundStyle(.secondary)
+                        Text(a.nom).font(.body.weight(.medium))
+                        Spacer()
+                        Text("ordre \(a.ordre)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                    .tag(a.id)
+                    .contextMenu {
+                        Button("Renommer…") { renommage = a; nouveauNom = a.nom }
+                        Button("Supprimer", role: .destructive) { model.supprimerActivite(a.index) }
+                    }
+                }
+            }
+            .listStyle(.inset)
+
+            BarreActions {
+                Button { afficherAjout = true } label: { Label("Créer une activité", systemImage: "plus") }
+                Button {
+                    if let a = model.activites.first(where: { $0.id == selection }) {
+                        renommage = a; nouveauNom = a.nom
+                    }
+                } label: { Label("Renommer…", systemImage: "pencil") }
+                    .disabled(selection == nil)
+                Button(role: .destructive) {
+                    if let a = model.activites.first(where: { $0.id == selection }) {
+                        model.supprimerActivite(a.index)
+                    }
+                } label: { Label("Supprimer", systemImage: "trash") }
+                    .disabled(selection == nil)
+            }
+        }
+        .alert("Renommer l'activité", isPresented: Binding(
+            get: { renommage != nil }, set: { if !$0 { renommage = nil } })) {
+            TextField("Nom", text: $nouveauNom)
+            Button("Renommer") {
+                if let a = renommage { model.renommerActivite(a.index, nouveauNom) }
+                renommage = nil
+            }
+            Button("Annuler", role: .cancel) { renommage = nil }
+        }
+    }
+}
+
+struct VueConfiguration: View {
+    @ObservedObject var model: LocalModel
+    @State private var confirmationEcriture = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                EnTete(titre: "Configuration",
+                       sousTitre: model.nomConfiguration ?? "Aucune configuration chargée.")
+
+                HStack(spacing: 10) {
+                    Button(action: model.chargerDerniere) {
+                        Label("Charger la dernière", systemImage: "arrow.down.doc")
+                    }.buttonStyle(.borderedProminent)
+
+                    Button(action: { enregistrerSous() }) {
+                        Label("Enregistrer sous…", systemImage: "square.and.arrow.down")
+                    }.buttonStyle(.bordered)
+                        .disabled(model.nomConfiguration == nil)
+
+                    Button { confirmationEcriture = true } label: {
+                        Label("Écrire dans la télécommande", systemImage: "arrow.up.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.orange)
+                    .disabled(model.nomConfiguration == nil || !model.detectee)
+                }
+
+                if !model.configurations.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Configurations capturées").font(.headline)
+                        ForEach(model.configurations.reversed(), id: \.self) { url in
+                            Button {
+                                model.charger(url)
+                            } label: {
+                                Label(url.lastPathComponent, systemImage: "doc.text")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.link)
+                        }
+                    }
+                }
+
+                BlocJournal(texte: model.journal)
+                Spacer()
+            }
+            .padding(24)
+        }
+        .alert("Écrire dans la télécommande ?", isPresented: $confirmationEcriture) {
+            Button("Écrire", role: .destructive) { model.ecrireDansLaTelecommande() }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("La configuration sera envoyée au matériel, sans serveur Logitech. "
+               + "Une configuration inadaptée peut désactiver la télécommande : "
+               + "sauvegardez avant.")
+        }
+    }
+
+    private func enregistrerSous() {
+        let panneau = NSSavePanel()
+        panneau.nameFieldStringValue = "configuration-modifiee.json"
+        panneau.directoryURL = LocalModel.dossierConfiguration
+        if panneau.runModal() == .OK, let url = panneau.url {
+            _ = model.enregistrer(url)
+        }
+    }
+}
+
+// MARK: Composants
+
+struct EnTete: View {
+    let titre: String
+    let sousTitre: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(titre).font(.largeTitle.weight(.semibold))
+            Text(sousTitre).font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct Carte: View {
+    let titre: String
+    let valeur: String
+    let symbole: String
+    let couleur: Color
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: symbole).font(.title2).foregroundStyle(couleur)
+            Text(valeur).font(.title2.weight(.semibold))
+            Text(titre).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(minWidth: 130, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.15)))
+    }
+}
+
+struct BlocJournal: View {
+    let texte: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Journal de l'application").font(.headline)
+            ScrollView {
+                Text(texte.isEmpty ? "—" : texte)
+                    .font(.system(.caption, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(height: 150)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.2)))
+        }
+    }
+}
+
+struct BarreActions<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        Divider()
+        HStack(spacing: 10) { content; Spacer() }
+            .padding(.horizontal, 24).padding(.vertical, 10)
+    }
+}
+
+// MARK: Feuilles
+
+struct AjoutAppareilView: View {
+    @ObservedObject var model: LocalModel
+    @Binding var ouvert: Bool
+    @State private var fabricant = ""
+    @State private var modele = ""
+    @State private var protocole: Protocole?
+    @State private var code = "0"
+    @State private var repetitions = 3
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Ajouter un appareil").font(.title2.weight(.semibold))
+            Text("Une commande d'alimentation est créée à partir d'un protocole "
+               + "présent dans la configuration.")
+                .font(.caption).foregroundStyle(.secondary)
+
+            Form {
+                TextField("Fabricant", text: $fabricant)
+                TextField("Modèle", text: $modele)
+                Picker("Protocole", selection: $protocole) {
+                    Text("—").tag(Protocole?.none)
+                    ForEach(model.protocoles) { p in Text(p.nom).tag(Protocole?.some(p)) }
+                }
+                TextField("Code (hexadécimal, ex. 0x68114 sans le 0x)", text: $code)
+                Stepper("Répétitions : \(repetitions)", value: $repetitions, in: 1...10)
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Spacer()
+                Button("Annuler") { ouvert = false }
+                Button("Ajouter") {
+                    if let p = protocole {
+                        model.ajouterAppareil(fabricant: fabricant, modele: modele,
+                                              protocole: p, codeHex: code,
+                                              repetitions: repetitions)
+                    }
+                    ouvert = false
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(fabricant.isEmpty || protocole == nil || code.isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 480)
+    }
+}
+
+struct AjoutActiviteView: View {
+    @ObservedObject var model: LocalModel
+    @Binding var ouvert: Bool
+    @State private var nom = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Créer une activité").font(.title2.weight(.semibold))
+            TextField("Nom de l'activité", text: $nom)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Annuler") { ouvert = false }
+                Button("Créer") { model.ajouterActivite(nom: nom); ouvert = false }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(nom.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+    }
+}
+
+// MARK: - Fenêtre native
+
+/// Héberge l'interface SwiftUI dans une fenêtre AppKit.
+@MainActor
+final class LocalApp: NSObject, NSWindowDelegate {
+    private let hid: HarmonyHID
+    private var window: NSWindow?
+    private var model: LocalModel?
+
+    init(hid: HarmonyHID) { self.hid = hid; super.init() }
+
+    func show() {
+        if let window { window.makeKeyAndOrderFront(nil); return }
+        let modele = LocalModel(hid: hid)
+        model = modele
+
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 700),
                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
         w.title = "Harmony local"
         w.center()
         w.delegate = self
         w.isReleasedWhenClosed = false
-
-        let racine = NSView(frame: w.contentView!.bounds)
-        racine.autoresizingMask = [.width, .height]
-
-        // Barre latérale
-        let liste = NSTableView()
-        liste.headerView = nil
-        liste.rowSizeStyle = .medium
-        let colonne = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("section"))
-        colonne.width = 170
-        liste.addTableColumn(colonne)
-        liste.dataSource = self
-        liste.delegate = self
-        liste.tag = 1
-        liste.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        sideBar = liste
-
-        let defilementLateral = NSScrollView()
-        defilementLateral.translatesAutoresizingMaskIntoConstraints = false
-        defilementLateral.hasVerticalScroller = true
-        defilementLateral.drawsBackground = false
-        defilementLateral.documentView = liste
-
-        // Zone centrale : texte d'un côté, tableau de l'autre (même emplacement)
-        let defilement = NSScrollView()
-        defilement.translatesAutoresizingMaskIntoConstraints = false
-        defilement.hasVerticalScroller = true
-        defilement.borderType = .bezelBorder
-
-        let tv = NSTextView()
-        tv.isEditable = false
-        tv.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        tv.textContainerInset = NSSize(width: 12, height: 12)
-        texte = tv
-
-        let tab = NSTableView()
-        tab.usesAlternatingRowBackgroundColors = true
-        tab.rowSizeStyle = .medium
-        tab.allowsMultipleSelection = false
-        tab.dataSource = self
-        tab.delegate = self
-        tab.tag = 2
-        tab.doubleAction = #selector(actionRenommer)
-        tab.target = self
-        let colNom = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("nom"))
-        colNom.title = "Nom"; colNom.width = 430
-        let colDetail = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("detail"))
-        colDetail.title = "Détail"; colDetail.width = 380
-        tab.addTableColumn(colNom); tab.addTableColumn(colDetail)
-        tableau = tab
-
-        defilement.documentView = tv
-
-        // Barre d'actions
-        let barre = NSStackView()
-        barre.orientation = .horizontal
-        barre.spacing = 8
-        barre.translatesAutoresizingMaskIntoConstraints = false
-        barreActions = barre
-
-        let pied = NSTextField(labelWithString: "")
-        pied.translatesAutoresizingMaskIntoConstraints = false
-        pied.font = NSFont.systemFont(ofSize: 11)
-        pied.textColor = .secondaryLabelColor
-        statut = pied
-
-        racine.addSubview(defilementLateral)
-        racine.addSubview(defilement)
-        racine.addSubview(barre)
-        racine.addSubview(pied)
-
-        NSLayoutConstraint.activate([
-            defilementLateral.topAnchor.constraint(equalTo: racine.topAnchor, constant: 10),
-            defilementLateral.leadingAnchor.constraint(equalTo: racine.leadingAnchor, constant: 10),
-            defilementLateral.bottomAnchor.constraint(equalTo: pied.topAnchor, constant: -10),
-            defilementLateral.widthAnchor.constraint(equalToConstant: 180),
-
-            defilement.topAnchor.constraint(equalTo: racine.topAnchor, constant: 10),
-            defilement.leadingAnchor.constraint(equalTo: defilementLateral.trailingAnchor, constant: 10),
-            defilement.trailingAnchor.constraint(equalTo: racine.trailingAnchor, constant: -10),
-            defilement.bottomAnchor.constraint(equalTo: barre.topAnchor, constant: -10),
-
-            barre.leadingAnchor.constraint(equalTo: defilement.leadingAnchor),
-            barre.bottomAnchor.constraint(equalTo: pied.topAnchor, constant: -8),
-
-            pied.leadingAnchor.constraint(equalTo: defilement.leadingAnchor),
-            pied.trailingAnchor.constraint(equalTo: defilement.trailingAnchor),
-            pied.bottomAnchor.constraint(equalTo: racine.bottomAnchor, constant: -8),
-        ])
-
-        w.contentView = racine
+        w.titlebarAppearsTransparent = false
+        w.contentView = NSHostingView(rootView: LocalRootView(model: modele))
         window = w
         w.makeKeyAndOrderFront(nil)
-        // garde une référence au défilement pour permuter documentView
-        defilementCentral = defilement
-
-        rafraichir()
-        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            self?.majStatut()
-        }
     }
 
-    private var defilementCentral: NSScrollView?
-
-    func windowWillClose(_ notification: Notification) {
-        timer?.invalidate(); timer = nil
-        window = nil
-    }
-
-    // MARK: - Construction des barres d'action
-
-    private func bouton(_ titre: String, _ action: Selector) -> NSButton {
-        NSButton(title: titre, target: self, action: action)
-    }
-
-    private func installerActions() {
-        guard let barre = barreActions else { return }
-        barre.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        switch selection {
-        case 0:
-            barre.addArrangedSubview(bouton("Lire l'état", #selector(actionEtat)))
-            barre.addArrangedSubview(bouton("Sauvegarder", #selector(actionSauvegarde)))
-        case 1:
-            barre.addArrangedSubview(bouton("Renommer", #selector(actionRenommer)))
-            barre.addArrangedSubview(bouton("Supprimer", #selector(actionSupprimer)))
-            barre.addArrangedSubview(bouton("Enregistrer la configuration", #selector(actionEnregistrer)))
-        case 2:
-            barre.addArrangedSubview(bouton("Renommer", #selector(actionRenommer)))
-            barre.addArrangedSubview(bouton("Supprimer", #selector(actionSupprimer)))
-            barre.addArrangedSubview(bouton("Enregistrer la configuration", #selector(actionEnregistrer)))
-        default:
-            barre.addArrangedSubview(bouton("Charger…", #selector(actionCharger)))
-            barre.addArrangedSubview(bouton("Enregistrer", #selector(actionEnregistrer)))
-            let ecrire = bouton("Écrire dans la télécommande", #selector(actionEcrire))
-            ecrire.bezelColor = .systemOrange
-            barre.addArrangedSubview(ecrire)
-        }
-    }
-
-    // MARK: - Actions
-
-    @objc private func actionEtat() {
-        guard let deviceId = hid.firstReadyDeviceId() else {
-            afficherTexte("Télécommande non détectée.\nBranchez-la en USB, puis réessayez.")
-            return
-        }
-        afficherTexte("Lecture de l'état…")
-        hid.readRemoteFile(deviceId: deviceId, path: "/sys/sysinfo") { [weak self] data in
-            guard let self else { return }
-            guard let data, !data.isEmpty else {
-                self.afficherTexte("Aucune réponse de la télécommande.\n"
-                                 + "Session → Réarmer la télécommande, puis réessayez.")
-                return
-            }
-            self.afficherTexte("ÉTAT DE LA TÉLÉCOMMANDE\n" + String(repeating: "─", count: 44)
-                             + "\n" + String(decoding: data, as: UTF8.self))
-        }
-    }
-
-    @objc private func actionSauvegarde() {
-        guard let deviceId = hid.firstReadyDeviceId() else {
-            afficherTexte("Télécommande non détectée : sauvegarde impossible.")
-            return
-        }
-        let horodatage = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let destination = LocalApp.dossierSauvegardes.appendingPathComponent(horodatage)
-        try? FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        hid.readRemoteFile(deviceId: deviceId, path: "/sys/sysinfo") { data in
-            if let data, !data.isEmpty { try? data.write(to: destination.appendingPathComponent("sysinfo")) }
-        }
-        log("sauvegarde locale: \(destination.path)")
-        afficherTexte("SAUVEGARDE LANCÉE\n" + String(repeating: "─", count: 44) + "\n\(destination.path)")
-    }
-
-    @objc private func actionCharger() {
-        let panneau = NSOpenPanel()
-        panneau.canChooseFiles = true
-        panneau.allowsMultipleSelection = false
-        panneau.message = "Choisissez une configuration capturée (configuration-*.json)"
-        if FileManager.default.fileExists(atPath: LocalApp.dossierConfiguration.path) {
-            panneau.directoryURL = LocalApp.dossierConfiguration
-        }
-        guard panneau.runModal() == .OK, let url = panneau.url else { return }
-        charger(url)
-    }
-
-    @objc private func actionEnregistrer() {
-        guard let configuration else {
-            alerte("Aucune configuration", "Chargez d'abord une configuration capturée.")
-            return
-        }
-        let panneau = NSSavePanel()
-        panneau.nameFieldStringValue = "configuration-modifiee.json"
-        panneau.directoryURL = LocalApp.dossierConfiguration
-        guard panneau.runModal() == .OK, let url = panneau.url else { return }
-        guard let data = try? JSONSerialization.data(withJSONObject: configuration,
-                                                     options: [.prettyPrinted, .sortedKeys]) else {
-            alerte("Enregistrement impossible", "La configuration n'a pas pu être convertie.")
-            return
-        }
-        do {
-            try data.write(to: url)
-            cheminConfiguration = url
-            alerte("Enregistré", "Configuration écrite dans\n\(url.lastPathComponent)")
-            rafraichir()
-        } catch {
-            alerte("Enregistrement impossible", error.localizedDescription)
-        }
-    }
-
-    @objc private func actionRenommer() {
-        guard let element = elementSelectionne() else { return }
-        let cle = selection == 1 ? "Name" : "ActivityDisplayName"
-        let actuel = (element[cle] as? String) ?? ""
-        guard let nouveau = demandeTexte("Nouveau nom", actuel) else { return }
-        modifierElement { e in e[cle] = nouveau }
-        rafraichir()
-    }
-
-    @objc private func actionSupprimer() {
-        guard let index = tableau?.selectedRow, index >= 0, index < elements.count else { return }
-        let nom = selection == 1
-            ? (elements[index]["Name"] as? String ?? "cet appareil")
-            : (elements[index]["ActivityDisplayName"] as? String ?? "cette activité")
-        let a = NSAlert()
-        a.messageText = "Supprimer « \(nom) » ?"
-        a.informativeText = "La suppression est locale : rien n'est envoyé avant « Écrire dans la télécommande »."
-        a.alertStyle = .warning
-        a.addButton(withTitle: "Supprimer")
-        a.addButton(withTitle: "Annuler")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        supprimerElement(index)
-        rafraichir()
-    }
-
-    @objc private func actionEcrire() {
-        guard let chemin = cheminConfiguration else {
-            alerte("Aucune configuration", "Chargez une configuration avant d'écrire.")
-            return
-        }
-        guard hid.firstReadyDeviceId() != nil else {
-            alerte("Télécommande non détectée", "Branchez la télécommande en USB.")
-            return
-        }
-        let a = NSAlert()
-        a.messageText = "Écrire dans la télécommande ?"
-        a.informativeText = "La configuration de\n\(chemin.lastPathComponent)\nsera envoyée dans la "
-            + "télécommande, sans serveur Logitech.\n\n"
-            + "⚠️ Une configuration inadaptée peut désactiver la télécommande.\n"
-            + "Une sauvegarde préalable est recommandée."
-        a.alertStyle = .critical
-        a.addButton(withTitle: "Écrire")
-        a.addButton(withTitle: "Annuler")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        ecrireConfiguration(chemin)
-    }
-
-    // MARK: - Écriture
-
-    private func ecrireConfiguration(_ fichier: URL) {
-        guard let deviceId = hid.firstReadyDeviceId(),
-              let donnees = try? Data(contentsOf: fichier),
-              let contenu = String(data: donnees, encoding: .utf8) else {
-            alerte("Écriture impossible", "Configuration ou télécommande indisponible."); return
-        }
-        let encode = contenu.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? contenu
-        let session = UUID().uuidString
-        hid.writeHLAPI(deviceId: deviceId, texte: "Content-Length: \(encode.utf8.count)") { [weak self] ok in
-            guard let self else { return }
-            guard ok else { self.alerte("Refusé", "La télécommande a refusé l'annonce de taille."); return }
-            let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId=\(session)&responses=" + encode
-            self.hid.writeHLAPI(deviceId: deviceId, texte: charge) { ok2 in
-                self.afficherTexte(ok2
-                    ? "ÉCRITURE ENVOYÉE\n" + String(repeating: "─", count: 44)
-                      + "\n\(charge.utf8.count) octets transmis.\n\nVérifiez la télécommande ; "
-                      + "en cas de problème, restaurez une sauvegarde antérieure."
-                    : "ÉCRITURE REFUSÉE\nRéarmez la télécommande (Session → Réarmer) puis réessayez.")
-            }
-        }
-    }
-
-    // MARK: - Sections
-
-    private func rafraichir() {
-        installerActions()
-        let montreTableau = (selection == 1 || selection == 2)
-        defilementCentral?.documentView = montreTableau ? tableau : texte
-        tableau?.isHidden = !montreTableau
-        switch selection {
-        case 0: contenuTelecommande()
-        case 1: contenuListe(appareils: true)
-        case 2: contenuListe(appareils: false)
-        default: contenuConfiguration()
-        }
-        majStatut()
-    }
-
-    private func contenuTelecommande() {
-        var t = ["TÉLÉCOMMANDE", String(repeating: "═", count: 44), ""]
-        t.append(hid.firstReadyDeviceId().map { "État : DÉTECTÉE (\($0))" } ?? "État : NON DÉTECTÉE")
-        t.append("")
-        t.append("Sauvegardes d'état :")
-        let s = (try? FileManager.default.contentsOfDirectory(atPath: LocalApp.dossierSauvegardes.path)) ?? []
-        t.append(s.isEmpty ? "  (aucune)" : s.sorted().suffix(6).map { "  • \($0)" }.joined(separator: "\n"))
-        t.append("")
-        t.append("« Lire l'état » interroge la télécommande par le protocole USB.")
-        t.append("« Sauvegarder » archive cet état sur le Mac.")
-        afficherTexte(t.joined(separator: "\n"))
-    }
-
-    private func contenuListe(appareils: Bool) {
-        elements = appareils ? (listeAppareils() ?? []) : (listeActivites() ?? [])
-        tableau?.reloadData()
-        if elements.isEmpty {
-            afficherTexte(configuration == nil
-                ? "Chargez une configuration (section Configuration) pour voir \(appareils ? "les appareils" : "les activités")."
-                : "Aucun élément.")
-        }
-    }
-
-    private func contenuConfiguration() {
-        var t = ["CONFIGURATION", String(repeating: "═", count: 44), ""]
-        if let config = configuration, let chemin = cheminConfiguration {
-            let ressources = (config["responses"] as? [[String: Any]]) ?? []
-            t.append("Fichier : \(chemin.lastPathComponent)")
-            t.append("Ressources : \(ressources.count)")
-            t.append("")
-            for r in ressources {
-                let uri = (r["uri"] as? String ?? "?").replacingOccurrences(of: "harmony://", with: "")
-                t.append("  • \(uri)")
-            }
-        } else {
-            t.append("Aucune configuration chargée.")
-            t.append("")
-            t.append("Capturées :")
-            let f = LocalApp.fichiersConfiguration
-            t.append(f.isEmpty ? "  (aucune)" :
-                     f.suffix(8).map { "  • \($0.lastPathComponent)" }.joined(separator: "\n"))
-        }
-        afficherTexte(t.joined(separator: "\n"))
-    }
-
-    private func afficherTexte(_ t: String) {
-        texte?.string = t
-        if selection == 1 || selection == 2 { defilementCentral?.documentView = texte }
-    }
-
-    private func majStatut() {
-        statut?.stringValue = hid.firstReadyDeviceId().map {
-            "Télécommande détectée — \($0) · mode local, sans serveur"
-        } ?? "Aucune télécommande détectée · mode local, sans serveur"
-    }
-
-    // MARK: - Modèle
-
-    private func charger(_ url: URL) {
-        guard let data = try? Data(contentsOf: url),
-              let objet = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            alerte("Fichier illisible", "Ce fichier n'est pas une configuration Harmony valide.")
-            return
-        }
-        configuration = objet
-        cheminConfiguration = url
-        rafraichir()
-    }
-
-    private func elementSelectionne() -> [String: Any]? {
-        guard let i = tableau?.selectedRow, i >= 0, i < elements.count else { return nil }
-        return elements[i]
-    }
-
-    /// Applique une modification à la ressource correspondante du JSON.
-    private func modifierElement(_ modification: (inout [String: Any]) -> Void) {
-        guard let index = tableau?.selectedRow, index >= 0, index < elements.count,
-              let ressources = configuration?["responses"] as? [[String: Any]] else { return }
-        let cible = selection == 1 ? "DeviceList" : "ActivityList"
-        for (i, r) in ressources.enumerated() {
-            guard let uri = r["uri"] as? String, uri.contains(cible),
-                  var res = r["resource"] as? [String: Any] else { continue }
-            let cle = selection == 1 ? "DevicesWithFeatures" : "Activities"
-            guard var liste = res[cle] as? [[String: Any]], index < liste.count else { continue }
-            if selection == 1 {
-                var appareil = liste[index]["Device"] as? [String: Any] ?? [:]
-                modification(&appareil)
-                liste[index]["Device"] = appareil
-            } else {
-                modification(&liste[index])
-            }
-            res[cle] = liste
-            var nouvelle = ressources
-            nouvelle[i]["resource"] = res
-            configuration?["responses"] = nouvelle
-            return
-        }
-    }
-
-    private func supprimerElement(_ index: Int) {
-        guard let ressources = configuration?["responses"] as? [[String: Any]] else { return }
-        let cible = selection == 1 ? "DeviceList" : "ActivityList"
-        for (i, r) in ressources.enumerated() {
-            guard let uri = r["uri"] as? String, uri.contains(cible),
-                  var res = r["resource"] as? [String: Any] else { continue }
-            let cle = selection == 1 ? "DevicesWithFeatures" : "Activities"
-            guard var liste = res[cle] as? [[String: Any]], index < liste.count else { continue }
-            liste.remove(at: index)
-            res[cle] = liste
-            var nouvelle = ressources
-            nouvelle[i]["resource"] = res
-            configuration?["responses"] = nouvelle
-            return
-        }
-    }
-
-    private func listeAppareils() -> [[String: Any]]? {
-        guard let ressources = configuration?["responses"] as? [[String: Any]] else { return nil }
-        for r in ressources {
-            guard let uri = r["uri"] as? String, uri.contains("DeviceList") else { continue }
-            let res = r["resource"] as? [String: Any] ?? [:]
-            return res["DevicesWithFeatures"] as? [[String: Any]] ?? []
-        }
-        return nil
-    }
-
-    private func listeActivites() -> [[String: Any]]? {
-        guard let ressources = configuration?["responses"] as? [[String: Any]] else { return nil }
-        for r in ressources {
-            guard let uri = r["uri"] as? String, uri.contains("ActivityList") else { continue }
-            let res = r["resource"] as? [String: Any] ?? [:]
-            return res["Activities"] as? [[String: Any]] ?? []
-        }
-        return nil
-    }
-
-    // MARK: - Utilitaires
-
-    static var dossierConfiguration: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyNative/configuration")
-    }
-    static var dossierSauvegardes: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyNative/sauvegardes")
-    }
-    static var fichiersConfiguration: [URL] {
-        let noms = (try? FileManager.default.contentsOfDirectory(atPath: dossierConfiguration.path)) ?? []
-        return noms.filter { $0.hasSuffix(".json") }.sorted()
-            .map { dossierConfiguration.appendingPathComponent($0) }
-    }
-
-    private func demandeTexte(_ titre: String, _ valeur: String) -> String? {
-        let a = NSAlert()
-        a.messageText = titre
-        let champ = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        champ.stringValue = valeur
-        a.accessoryView = champ
-        a.addButton(withTitle: "Valider")
-        a.addButton(withTitle: "Annuler")
-        guard a.runModal() == .alertFirstButtonReturn else { return nil }
-        let t = champ.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? nil : t
-    }
-
-    private func alerte(_ titre: String, _ texte: String) {
-        let a = NSAlert(); a.messageText = titre; a.informativeText = texte
-        a.alertStyle = .warning; a.addButton(withTitle: "OK"); a.runModal()
-    }
-}
-
-// MARK: - TableView
-
-extension LocalApp: NSTableViewDataSource, NSTableViewDelegate {
-    func numberOfRows(in tableView: NSTableView) -> Int {
-        tableView.tag == 1 ? sections.count : elements.count
-    }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let identifiant = NSUserInterfaceItemIdentifier("cellule\(tableView.tag)")
-        let cellule = tableView.makeView(withIdentifier: identifiant, owner: self) as? NSTableCellView
-            ?? NSTableCellView()
-        if cellule.textField == nil {
-            let champ = NSTextField(labelWithString: "")
-            champ.translatesAutoresizingMaskIntoConstraints = false
-            cellule.addSubview(champ)
-            NSLayoutConstraint.activate([
-                champ.leadingAnchor.constraint(equalTo: cellule.leadingAnchor, constant: 6),
-                champ.trailingAnchor.constraint(equalTo: cellule.trailingAnchor, constant: -6),
-                champ.centerYAnchor.constraint(equalTo: cellule.centerYAnchor),
-            ])
-            cellule.textField = champ
-        }
-        if tableView.tag == 1 {
-            cellule.textField?.stringValue = sections[row]
-            return cellule
-        }
-        guard row < elements.count else { return cellule }
-        let e = elements[row]
-        if tableColumn?.identifier.rawValue == "nom" {
-            if selection == 1 {
-                let d = e["Device"] as? [String: Any] ?? [:]
-                cellule.textField?.stringValue = (d["Name"] as? String)
-                    ?? "\(d["Manufacturer"] as? String ?? "") \(d["ModelNumber"] as? String ?? "")"
-                        .trimmingCharacters(in: .whitespaces)
-            } else {
-                cellule.textField?.stringValue = (e["ActivityDisplayName"] as? String)
-                    ?? (e["Name"] as? String) ?? "sans nom"
-            }
-        } else {
-            if selection == 1 {
-                let d = e["Device"] as? [String: Any] ?? [:]
-                let cmds = (e["Commands"] as? [Any])?.count ?? 0
-                cellule.textField?.stringValue = "\(d["Manufacturer"] as? String ?? "?") · "
-                    + "\(d["ModelNumber"] as? String ?? "?") · \(cmds) commandes"
-            } else {
-                cellule.textField?.stringValue = "ordre \(e["ActivityOrder"] as? Int ?? 0)"
-            }
-        }
-        return cellule
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        guard let table = notification.object as? NSTableView else { return }
-        if table.tag == 1 {
-            selection = max(0, table.selectedRow)
-            rafraichir()
-        }
-    }
+    func windowWillClose(_ notification: Notification) { window = nil }
 }
