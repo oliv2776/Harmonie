@@ -22,11 +22,17 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+clang -O2 -c Sources/usbreset.c -o .cache/usbreset.o \
+  -framework IOKit -framework CoreFoundation 2>/dev/null || \
+clang -O2 -c Sources/usbreset.c -o .cache/usbreset.o
+
 TMPDIR="$PWD/.tmp" swiftc -O -swift-version 5 \
   -target arm64-apple-macos14.0 \
   -module-cache-path .cache \
-  -framework Cocoa -framework SwiftUI -framework Foundation \
+  -import-objc-header Sources/HarmonyUSBReset.h \
+  -framework Cocoa -framework SwiftUI -framework Foundation -framework IOKit \
   -o "$APP/Contents/MacOS/HarmonyFull" \
-  SourcesFull/*.swift
+  SourcesFull/*.swift Sources/HarmonyHID.swift Sources/HarmonyIdentify.swift \
+  .cache/usbreset.o
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 echo "OK → $APP"

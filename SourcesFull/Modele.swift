@@ -43,6 +43,44 @@ struct Configuration: Codable {
     var version = 1
 }
 
+// MARK: - Envoi vers la télécommande
+
+extension Modele {
+    /// Écrit la configuration capturée dans la télécommande, par le protocole.
+    ///
+    /// Le format attendu par le matériel est la réponse proxy de Logitech :
+    /// en-tête `vnd.logitech.proxy/vnd.logitech.response?write&sessionId=…`
+    /// puis le corps encodé en URL, précédé de `Content-Length`.
+    func ecrireDansLaTelecommande(_ telecommande: Telecommande) {
+        guard let url = Self.captures.last else {
+            journal = "Aucune configuration capturée à écrire."
+            return
+        }
+        guard let donnees = try? Data(contentsOf: url),
+              let contenu = String(data: donnees, encoding: .utf8) else {
+            journal = "Lecture impossible : \(url.lastPathComponent)"
+            return
+        }
+        let encode = contenu.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? contenu
+        let session = UUID().uuidString
+        statut = "Écriture en cours…"
+        journal = "Envoi de \(encode.utf8.count) octets vers la télécommande…"
+        telecommande.ecrire("Content-Length: \(encode.utf8.count)") { ok1, message1 in
+            guard ok1 else {
+                self.statut = "Écriture refusée"
+                self.journal = message1
+                return
+            }
+            let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
+                + session + "&responses=" + encode
+            telecommande.ecrire(charge) { ok2, message2 in
+                self.statut = ok2 ? "Configuration écrite" : "Écriture refusée"
+                self.journal = message2 + "\n\n\(encode.utf8.count) octets."
+            }
+        }
+    }
+}
+
 // MARK: - État de l'application
 
 @MainActor

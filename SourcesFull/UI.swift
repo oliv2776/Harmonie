@@ -5,6 +5,7 @@ import AppKit
 
 struct VuePrincipale: View {
     @ObservedObject var modele: Modele
+    @ObservedObject var telecommande: Telecommande
     @State private var section = 0
     @State private var ajoutAppareil = false
     @State private var ajoutActivite = false
@@ -20,12 +21,12 @@ struct VuePrincipale: View {
         } detail: {
             VStack(spacing: 0) {
                 if section == 0 {
-                    VueAppareils(modele: modele, ajout: $ajoutAppareil)
+                    VueAppareils(modele: modele, telecommande: telecommande, ajout: $ajoutAppareil)
                 } else {
-                    VueActivites(modele: modele, ajout: $ajoutActivite)
+                    VueActivites(modele: modele, telecommande: telecommande, ajout: $ajoutActivite)
                 }
                 Divider()
-                BarreStatut(modele: modele)
+                BarreStatut(modele: modele, telecommande: telecommande)
             }
         }
         .sheet(isPresented: $ajoutAppareil) {
@@ -39,11 +40,14 @@ struct VuePrincipale: View {
 
 struct BarreStatut: View {
     @ObservedObject var modele: Modele
+    @ObservedObject var telecommande: Telecommande
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "internaldrive").foregroundStyle(.secondary).font(.caption)
+            Circle().fill(telecommande.presente ? Color.green : Color.secondary)
+                .frame(width: 8, height: 8)
             Text(modele.statut).font(.caption).foregroundStyle(.secondary)
             Spacer()
+            Text(telecommande.etat).font(.caption2).foregroundStyle(.tertiary)
             Text("local · sans serveur").font(.caption2).foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 14).padding(.vertical, 7)
@@ -55,6 +59,7 @@ struct BarreStatut: View {
 
 struct VueAppareils: View {
     @ObservedObject var modele: Modele
+    @ObservedObject var telecommande: Telecommande
     @Binding var ajout: Bool
     @State private var selection: Appareil.ID?
 
@@ -114,6 +119,13 @@ struct VueAppareils: View {
                 }
                 .buttonStyle(.bordered)
                 .help("Enregistre la configuration locale (⌘S)")
+                Button { modele.ecrireDansLaTelecommande(telecommande) } label: {
+                    Label("Écrire dans la télécommande", systemImage: "arrow.up.circle")
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+                .disabled(!telecommande.presente)
+                .help("Envoie la configuration capturée au matériel, sans serveur")
             }
             .padding(.horizontal, 24).padding(.vertical, 10)
         }
@@ -163,6 +175,7 @@ struct CarteAppareil: View {
 
 struct VueActivites: View {
     @ObservedObject var modele: Modele
+    @ObservedObject var telecommande: Telecommande
     @Binding var ajout: Bool
 
     var body: some View {

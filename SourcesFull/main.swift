@@ -10,6 +10,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
 
     var fenetre: NSWindow?
     let modele = Modele()
+    let telecommande = Telecommande()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installerMenu()
@@ -24,7 +25,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         fenetre.titleVisibility = .hidden
         fenetre.center()
         fenetre.isReleasedWhenClosed = false
-        fenetre.contentView = NSHostingView(rootView: VuePrincipale(modele: modele))
+        fenetre.contentView = NSHostingView(rootView: VuePrincipale(modele: modele, telecommande: telecommande))
         fenetre.makeKeyAndOrderFront(nil)
         self.fenetre = fenetre
 
