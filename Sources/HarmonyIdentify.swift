@@ -12,6 +12,61 @@ import Foundation
 ///   Close : FF 07 05 01 <handle>
 extension HarmonyHID {
 
+    /// Lit un fichier de la télécommande et renvoie son contenu brut.
+    /// Réutilise la séquence du template `identifyremote` (Open / crédit / Close).
+    func readRemoteFile(deviceId: String,
+                        path: String,
+                        completion: @escaping (Data?) -> Void) {
+        var openPacket: [UInt8] = [0xFF, 0x01, 0x03, 0x02, 0x80]
+        openPacket += Array(path.utf8)
+        openPacket += [0x00, 0x80, 0x52, 0x00]
+
+        performOperation(deviceId: deviceId,
+                         requestHex: Self.hexString(openPacket),
+                         responsePackets: 1,
+                         endPacketHex: "",
+                         timeoutMs: 4000) { [weak self] ackHex in
+            guard let self else { completion(nil); return }
+            let ack = Self.bytes(fromHex: ackHex ?? "")
+            guard ack.count >= 11, ack[1] == 0x01, ack[2] != 0xFF else {
+                log("lecture \(path): ouverture refusée")
+                completion(nil); return
+            }
+            let handle = ack[5]
+            let size = (UInt32(ack[7]) << 24) | (UInt32(ack[8]) << 16)
+                     | (UInt32(ack[9]) << 8) | UInt32(ack[10])
+            let packets = size == 0 ? 1 : min(Int(size / 62) + 2, 0x33)
+
+            let credit: [UInt8] = [0xFF, 0x04, 0x00, 0x02, 0x01, handle, 0x01, UInt8(packets)]
+            self.performOperation(deviceId: deviceId,
+                                  requestHex: Self.hexString(credit),
+                                  responsePackets: packets,
+                                  endPacketHex: "fe",
+                                  timeoutMs: 8000) { payloadHex in
+                let payload = Self.bytes(fromHex: payloadHex ?? "")
+                let close: [UInt8] = [0xFF, 0x07, 0x05, 0x01, handle]
+                self.performOperation(deviceId: deviceId,
+                                      requestHex: Self.hexString(close),
+                                      responsePackets: 1,
+                                      endPacketHex: "",
+                                      timeoutMs: 3000) { _ in }
+
+                var data = Data()
+                var index = 0
+                while index + 64 <= payload.count {
+                    let packet = Array(payload[index..<(index + 64)])
+                    index += 64
+                    if packet[0] == 0xFF { continue }
+                    if packet[0] == 0xFE { break }
+                    data.append(contentsOf: packet[2...])
+                    if size > 0 && data.count >= Int(size) { break }
+                }
+                if size > 0 && data.count > Int(size) { data = data.prefix(Int(size)) }
+                completion(data)
+            }
+        }
+    }
+
     /// Lance la lecture et renvoie le dictionnaire des propriétés du système.
     func readSystemProperties(deviceId: String, completion: @escaping ([String: String]?) -> Void) {
         var openPacket: [UInt8] = [0xFF, 0x01, 0x03, 0x02, 0x80]

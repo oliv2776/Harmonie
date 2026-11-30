@@ -440,6 +440,13 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             if let last = lastDate, date <= last { return }
             lastDate = date
             guard let script = try? String(contentsOf: file, encoding: .utf8) else { return }
+            if script.trimmingCharacters(in: .whitespacesAndNewlines) == "__sauvegarde__" {
+                // Déclencheur de test pour l'action « Sauvegarder la configuration ».
+                NotificationCenter.default.post(name: Notification.Name("HarmonyBackupRequested"), object: nil)
+                try? "sauvegarde demandée".write(to: Self.controlDir.appendingPathComponent("command.out"),
+                                                 atomically: true, encoding: .utf8)
+                return
+            }
             log("canal de pilotage: exécution d'un script (\(script.count) car.)")
             self?.webView?.evaluateJavaScript(script) { result, error in
                 let out = Self.controlDir.appendingPathComponent("command.out")

@@ -68,6 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installerMenu()
 
         bridge.startControlChannel()
+        NotificationCenter.default.addObserver(forName: Notification.Name("HarmonyBackupRequested"),
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.backupRemote()
+        }
 
         hid.onDevicesChanged = { [weak self] summary in
             self?.window.title = "Harmony (natif arm64) — \(summary)"
@@ -122,6 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actionsMenu.addItem(withTitle: "Connexion par la télécommande", action: #selector(loginWithRemote), keyEquivalent: "t")
         actionsMenu.addItem(.separator())
         actionsMenu.addItem(withTitle: "Ouvrir le journal", action: #selector(openLog), keyEquivalent: "l")
+        actionsMenu.addItem(.separator())
+        actionsMenu.addItem(withTitle: "Sauvegarder la configuration de la télécommande", action: #selector(backupRemote), keyEquivalent: "s")
         actionsItem.submenu = actionsMenu
 
         NSApp.mainMenu = mainMenu
@@ -134,6 +140,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func loginWithRemote() {
         bridge?.triggerLoginWithRemote()
+    }
+
+    /// Sauvegarde locale : lit les fichiers d'état de la télécommande et les
+    /// archive horodatés. C'est la première brique d'une configuration locale
+    /// (aucune donnée n'est écrite sur la télécommande).
+    @objc private func backupRemote() {
+        guard let deviceId = hid.firstReadyDeviceId() else {
+            log("sauvegarde impossible : aucune télécommande disponible")
+            return
+        }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let dir = Bridge.controlDir.appendingPathComponent("sauvegardes/\(stamp)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let paths = ["/sys/sysinfo", "/sys/hlapi"]
+        log("sauvegarde de la configuration vers \(dir.path)")
+        for path in paths {
+            hid.readRemoteFile(deviceId: deviceId, path: path) { data in
+                guard let data, !data.isEmpty else {
+                    log("  \(path) : rien à sauvegarder")
+                    return
+                }
+                let name = path.replacingOccurrences(of: "/", with: "_")
+                let file = dir.appendingPathComponent(name)
+                try? data.write(to: file)
+                log("  \(path) : \(data.count) octets sauvegardés")
+            }
+        }
     }
 
     @objc private func openLog() {

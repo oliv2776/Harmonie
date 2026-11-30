@@ -246,6 +246,11 @@ final class HarmonyHID {
         }
     }
 
+    /// Identifiant du premier périphérique disponible (pour les actions locales).
+    func firstReadyDeviceId() -> String? {
+        ready.first
+    }
+
     private func markReady(_ deviceId: String) {
         ready.insert(deviceId)
         onDevicesChanged?("\(devicesByPtr.count) périphérique(s)")
