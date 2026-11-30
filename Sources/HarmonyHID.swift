@@ -390,10 +390,12 @@ final class HarmonyHID {
                 seqCounter = 0
                 lastHandle = 0
             }
-            // Correction du handle et, pour les accusés d'écriture, de la séquence.
-            var patched = Self.patchHandle(request, handle: lastHandle)
+            // Le handle doit être celui que la télécommande a réellement attribué
+            // dans sa réponse d'ouverture (octet 5). La page en utilise parfois un
+            // périmé (0), ce qui fait refuser l'accusé d'écriture (`ff 03 ff`).
+            let patched = Self.patchHandle(request, handle: lastHandle)
             if patched.changed {
-                log("handle corrigé sur la trame sortante: \(lastHandle) (page: \(patched.previous))")
+                log("handle aligné sur la télécommande: \(lastHandle) (page: \(patched.previous))")
                 request = patched.data
                 requestHex = Self.hexString(request)
             }
@@ -415,6 +417,18 @@ final class HarmonyHID {
                 requestHex = Self.hexString(request)
             }
             log("EXEC \(deviceId) req=\(request.count)o -> \(requestHex.prefix(44)) att=\(responsePackets) timeout=\(timeoutMs)")
+            // Trace native des trames d'écriture : permet de comparer octet par
+            // octet avec la référence de l'application officielle (aucune
+            // injection JavaScript, donc sans risque pour la page).
+            if request.count >= 64 && request[0] == 0xFF && request[1] == 0x03 {
+                log("TRAME W1 \(Self.hexString(Array(request.prefix(64))))")
+                if request.count >= 128 {
+                    log("TRAME W2 \(Self.hexString(Array(request[64..<min(request.count,128)])))")
+                }
+            }
+            if request.count >= 64 && request[0] == 0xFF && request[1] == 0x01 {
+                log("TRAME OUV \(Self.hexString(Array(request.prefix(64))))")
+            }
             if responsePackets > 0 {
                 // Purge des reliquats : un paquet resté en tampon de la requête
                 // précédente serait servi comme réponse à celle-ci, décalant tout
@@ -644,8 +658,12 @@ final class HarmonyHID {
 
         var out = raw
         out[2] = counter
-        counter = counter &+ 1
-        if counter > 0x3F { counter = 0 }
+        // Trace de l'application officielle :
+        //   ouverture 0 → accusé 2 → données 3 → fermeture 4
+        // Seule l'OUVERTURE saute un numéro ; l'accusé est suivi immédiatement
+        // par son paquet de données, puis vient la fermeture.
+        let pas: UInt8 = (command == 0x01) ? 2 : 1
+        counter = (counter &+ pas) & 0x3F
 
         var index = 64
         while index < out.count {
