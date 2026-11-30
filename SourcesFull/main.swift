@@ -33,7 +33,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         if ProcessInfo.processInfo.environment["HARMONY_TEST_PROXY"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 self.telecommande.rafraichir()
-                self.telecommande.synchroniser { resultat in
+                self.telecommande.surveillerPendantSync { resultat in
                     log("TEST_SYNC: \(resultat.prefix(400))")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
                 }

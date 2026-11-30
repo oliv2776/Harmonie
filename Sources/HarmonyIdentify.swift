@@ -97,6 +97,78 @@ extension HarmonyHID {
         lireFichier(deviceId: deviceId, path: path, sequences: suite, completion: completion)
     }
 
+    /// Ouvre un fichier **une seule fois** et enchaîne les lectures par crédits
+    /// successifs sur le même handle : c'est ainsi que le dialogue officiel
+    /// récolte les demandes de la télécommande pendant une synchronisation.
+    func surveiller(deviceId: String, path: String, tours: Int, intervalMs: Int,
+                    completion: @escaping ([String]) -> Void) {
+        var open: [UInt8] = [0xFF, 0x01, 0x03, 0x02, 0x80]
+        open += Array(path.utf8)
+        open += [0x00, 0x80, 0x52, 0x00]
+        var collecte: [String] = []
+
+        performOperation(deviceId: deviceId, requestHex: Self.hexString(open),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 4000, brut: true) { ackHex in
+            let ack = Self.bytes(fromHex: ackHex ?? "")
+            guard ack.count >= 11, ack[2] != 0xFF else {
+                log("surveiller \(path): ouverture refusée"); completion([]); return
+            }
+            let handle = ack[5]
+            let taille = (UInt32(ack[7]) << 24) | (UInt32(ack[8]) << 16)
+                       | (UInt32(ack[9]) << 8) | UInt32(ack[10])
+            // On lit au maximum par crédit pour capter tout le tampon.
+            let paquets = 0x33
+            log("surveiller \(path): handle=\(handle) taille=\(taille)")
+
+            var tour = 0
+            func suivant() {
+                guard tour < tours else {
+                    let fermeture: [UInt8] = [0xFF, 0x07, 0x05, 0x01, handle]
+                    self.performOperation(deviceId: deviceId, requestHex: Self.hexString(fermeture),
+                                          responsePackets: 1, endPacketHex: "",
+                                          timeoutMs: 2000, brut: true) { _ in
+                        completion(collecte)
+                    }
+                    return
+                }
+                tour += 1
+                let credit: [UInt8] = [0xFF, 0x04, 0x00, 0x02, 0x01, handle, 0x01, UInt8(paquets)]
+                self.performOperation(deviceId: deviceId, requestHex: Self.hexString(credit),
+                                      responsePackets: paquets, endPacketHex: "fe",
+                                      timeoutMs: 1500, brut: true) { payloadHex in
+                    let brut = Self.bytes(fromHex: payloadHex ?? "")
+                    var donnees = Data()
+                    var i = 0
+                    while i + 64 <= brut.count {
+                        let p = Array(brut[i..<(i + 64)]); i += 64
+                        if p[0] == 0xFF { continue }
+                        if p[0] == 0xFE { break }
+                        donnees.append(contentsOf: p[2...])
+                    }
+                    let texte = String(decoding: donnees, as: UTF8.self)
+                    if !texte.isEmpty {
+                        collecte.append(texte)
+                        // Sauvegarde brute pour analyse hors ligne.
+                        let journal = FileManager.default.homeDirectoryForCurrentUser
+                            .appendingPathComponent("Library/Application Support/HarmonyFull/hlapi-brut.txt")
+                        if let f = try? FileHandle(forWritingTo: journal) {
+                            f.seekToEndOfFile(); f.write(Data(("\n=== tour \(tour) ===\n" + texte).utf8))
+                            try? f.close()
+                        } else {
+                            try? ("=== tour \(tour) ===\n" + texte).write(to: journal,
+                                                                        atomically: true, encoding: .utf8)
+                        }
+                        log("surveiller[\(tour)]: \(texte.prefix(200))")
+                    }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(intervalMs)) {
+                        suivant()
+                    }
+                }
+            }
+            suivant()
+        }
+    }
+
     private func lireFichier(deviceId: String, path: String, sequences: [UInt8],
                              completion: @escaping (Data?) -> Void) {
         guard let seq = sequences.first else {

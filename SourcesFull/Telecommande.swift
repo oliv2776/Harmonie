@@ -90,6 +90,22 @@ final class Telecommande: ObservableObject {
         }
     }
 
+    /// Déclenche la synchronisation puis surveille le tampon d'échanges de la
+    /// télécommande pour récolter ses demandes.
+    func surveillerPendantSync(completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else { completion("Télécommande absente."); return }
+        hid.writeHLAPI(deviceId: id, texte: "vnd.logitech.setup/vnd.logitech.sync") { ok in
+            log("sync: commande \(ok ? "acceptée" : "refusée")")
+            sleep(1)
+            self.hid.surveiller(deviceId: id, path: "/sys/hlapi", tours: 12, intervalMs: 500) { textes in
+                Task { @MainActor in
+                    completion(textes.isEmpty ? "Aucune demande captée."
+                                              : textes.joined(separator: " ⏎ "))
+                }
+            }
+        }
+    }
+
     /// Envoie la commande de synchronisation et lit ce que la télécommande demande.
     func synchroniser(completion: @escaping (String) -> Void) {
         guard let id = hid.firstReadyDeviceId() else { completion("Télécommande absente."); return }
