@@ -181,7 +181,9 @@ struct VueActivites: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             EnTete(titre: "Activités", icone: "play.rectangle.on.rectangle",
-                   sousTitre: "\(modele.activites.count) activité(s)")
+                   sousTitre: modele.sourceCapture == nil
+                       ? "\(modele.activites.count) activité(s)"
+                       : "\(modele.activites.count) activité(s) · source : \(modele.sourceCapture ?? "")")
                 .padding([.horizontal, .top], 24).padding(.bottom, 14)
 
             if modele.activites.isEmpty {

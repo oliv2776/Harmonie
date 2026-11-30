@@ -29,6 +29,18 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         fenetre.makeKeyAndOrderFront(nil)
         self.fenetre = fenetre
 
+        // Vérification automatique du chemin d'écriture (usage : test).
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_WRITE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                self.telecommande.rafraichir()
+                log("TEST: télécommande présente = \(self.telecommande.presente)")
+                self.modele.ecrireDansLaTelecommande(self.telecommande)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                    log("TEST: statut = \(self.modele.statut) | \(self.modele.journal.prefix(120))")
+                    NSApp.terminate(nil)
+                }
+            }
+        }
         NSApp.activate(ignoringOtherApps: true)
         log("Harmony Full démarré — configuration locale : \(Modele.fichier.path)")
     }

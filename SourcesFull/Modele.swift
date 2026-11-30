@@ -90,6 +90,7 @@ final class Modele: ObservableObject {
     @Published var statut = "Prêt"
     @Published var journal = ""
 
+    @Published var sourceCapture: String?
     private var chargementTermine = false
 
     static var fichier: URL {
@@ -182,9 +183,14 @@ final class Modele: ObservableObject {
 
             if uri.contains("ActivityList"),
                let liste = ressource["Activities"] as? [[String: Any]] {
-                for a in liste {
-                    let nom = a["ActivityDisplayName"] as? String
-                        ?? (a["Name"] as? String) ?? "Activité"
+                for (i, a) in liste.enumerated() {
+                    // La capture contient parfois « ActivityDisplayName: null » :
+                    // on construit alors un nom lisible à partir de l'ordre.
+                    var nom = (a["ActivityDisplayName"] as? String)
+                        ?? (a["Name"] as? String) ?? ""
+                    if nom.trimmingCharacters(in: .whitespaces).isEmpty {
+                        nom = "Activité \(i + 1)"
+                    }
                     nouvellesActivites.append(Activite(nom: nom, etapes: []))
                 }
             }
@@ -205,8 +211,21 @@ final class Modele: ObservableObject {
             }
             return copie
         }
-        journal = "Configuration importée depuis \(url.lastPathComponent) : "
-            + "\(appareils.count) appareil(s), \(activites.count) activité(s)."
+        sourceCapture = url.lastPathComponent
+        // Contrôle de cohérence : ce que contient réellement le fichier.
+        let activitesFichier = reponses.reduce(0) { total, r in
+            guard let uri = r["uri"] as? String, uri.contains("ActivityList"),
+                  let res = r["resource"] as? [String: Any] else { return total }
+            return total + ((res["Activities"] as? [Any])?.count ?? 0)
+        }
+        journal = "Configuration importée depuis \(url.lastPathComponent) :\n"
+            + "\(appareils.count) appareil(s), \(activites.count) activité(s) "
+            + "(le fichier en contient \(activitesFichier))."
+        if activitesFichier < 2 {
+            journal += "\n\n⚠️ Cette capture ne contient qu'une activité. "
+                + "Relancez une synchronisation avec l'application Harmony pour "
+                + "enregistrer la liste complète, puis « Importer »."
+        }
     }
 
     /// Retrouve le protocole à partir d'un KeyCode « G:Sony 12 Bit:()(0x95)():3 ».

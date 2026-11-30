@@ -31,16 +31,27 @@ extension HarmonyHID {
                       UInt8((taille >> 24) & 0xFF), UInt8((taille >> 16) & 0xFF),
                       UInt8((taille >> 8) & 0xFF), UInt8(taille & 0xFF)]
 
-        performOperation(deviceId: deviceId, requestHex: Self.hexString(ouverture),
-                         responsePackets: 1, endPacketHex: "", timeoutMs: 5000) { [weak self] ackHex in
+        // Remise à zéro du compteur de séquence, comme le fait l'application
+        // officielle avant chaque cycle : sans elle la télécommande refuse
+        // l'ouverture (ff .. ff ..).
+        let poignee: [UInt8] = [0xFF, 0xFF, 0x01, 0x01, 0x01, 0x66]
+        performOperation(deviceId: deviceId, requestHex: Self.hexString(poignee),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 3000, brut: true) { _ in
+        self.performOperation(deviceId: deviceId, requestHex: Self.hexString([0xFF, 0x00, 0x02] as [UInt8]),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 3000, brut: true) { _ in
+        self.performOperation(deviceId: deviceId, requestHex: Self.hexString(ouverture),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 5000, brut: true) { [weak self] ackHex in
             guard let self else { completion(false); return }
             let ack = Self.bytes(fromHex: ackHex ?? "")
+            log("writeHLAPI: ouverture -> \(ackHex ?? "(vide)")")
             guard ack.count >= 6, ack[2] != 0xFF else {
                 log("écriture hlapi: ouverture refusée"); completion(false); return
             }
             let handle = ack[5]
+            // Le nombre de paquets annoncé compte l'accusé lui-même
+            // (référence : un paquet de données -> … 01 02).
             var trame: [UInt8] = [0xFF, 0x03, 0x02, 0x02, 0x01, handle, 0x01,
-                                  UInt8(nbPaquets & 0xFF)]
+                                  UInt8((nbPaquets + 1) & 0xFF)]
             trame += [UInt8](repeating: 0, count: 64 - trame.count)
             var reste = octets
             var sequence: UInt8 = 0x03
@@ -53,17 +64,19 @@ extension HarmonyHID {
                 sequence = (sequence &+ 1) & 0x3F
             }
             self.performOperation(deviceId: deviceId, requestHex: Self.hexString(trame),
-                                  responsePackets: 1, endPacketHex: "", timeoutMs: 30000) { reponse in
+                                  responsePackets: 1, endPacketHex: "", timeoutMs: 30000, brut: true) { reponse in
                 let r = Self.bytes(fromHex: reponse ?? "")
                 let accepte = r.count >= 3 && r[0] == 0xFF && r[2] != 0xFF
                 log("écriture hlapi: \(taille) octets / \(nbPaquets) paquets -> "
                     + (accepte ? "acceptée" : "refusée"))
                 let fermeture: [UInt8] = [0xFF, 0x07, 0x04, 0x01, 0x01, handle]
                 self.performOperation(deviceId: deviceId, requestHex: Self.hexString(fermeture),
-                                      responsePackets: 1, endPacketHex: "", timeoutMs: 5000) { _ in
+                                      responsePackets: 1, endPacketHex: "", timeoutMs: 5000, brut: true) { _ in
                     completion(accepte)
                 }
             }
+        }
+        }
         }
     }
 

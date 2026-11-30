@@ -355,7 +355,7 @@ final class HarmonyHID {
     // MARK: Écriture / lecture
 
     func performOperation(deviceId: String, requestHex requestHexIn: String, responsePackets: Int,
-                          endPacketHex: String, timeoutMs: Int,
+                          endPacketHex: String, timeoutMs: Int, brut: Bool = false,
                           completion: @escaping (String?) -> Void) {
         var requestHex = requestHexIn
         guard let dev = deviceById(deviceId) else {
@@ -382,7 +382,7 @@ final class HarmonyHID {
             // Ouverture en écriture : la taille à écrire est portée par la
             // REQUÊTE (`57 00 04 <taille BE32>`), pas par la réponse — celle-ci
             // donne la taille DÉJÀ présente sur la télécommande.
-            if let size = Self.writeSizeInOpen(request) {
+            if !brut, let size = Self.writeSizeInOpen(request) {
                 declaredWriteSize = size
             }
             if request.count > 2 && request[0] == 0xFF && request[1] == 0xFF {
@@ -407,7 +407,8 @@ final class HarmonyHID {
                 request = expanded
                 log("fermeture complétée: octet 01 ajouté, handle=\(handle)")
             }
-            let patched = Self.patchHandle(request, handle: lastHandle)
+            let patched = brut ? (data: request, changed: false, previous: 0)
+                               : Self.patchHandle(request, handle: lastHandle)
             if patched.changed {
                 log("handle aligné sur la télécommande: \(lastHandle) (page: \(patched.previous))")
                 request = patched.data
