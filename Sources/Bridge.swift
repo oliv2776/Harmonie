@@ -48,6 +48,18 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
           return r;
         };
       }
+      // Exceptions non interceptées : la page ne les journalise pas elle-même.
+      try {
+        window.addEventListener('error', function(e){
+          send({dbg:"JSERR", msg:String(e.message||'').slice(0,200),
+                where:String(e.filename||'').slice(-50)+':'+e.lineno+':'+e.colno,
+                stack:((e.error&&e.error.stack)||'').slice(0,500)});
+        });
+        window.addEventListener('unhandledrejection', function(e){
+          send({dbg:"JSREJ", msg:String((e.reason&&e.reason.message)||e.reason||'').slice(0,300)});
+        });
+      } catch(e) {}
+
       // Console de la page → journal natif : la page diagnostique elle-même
       // ses échecs de protocole (séquences, vérifications, parseurs).
       try {
@@ -126,6 +138,23 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
           } catch(e) {}
           return original.apply(this, arguments);
         };
+      })();
+
+      // La journalisation analytique lève une exception dans notre contexte
+      // (données de consentement absentes) et fait échouer toute la navigation.
+      // On la rend non bloquante.
+      (function patchAnalytics(){
+        var app = window.app;
+        if (!app || !app.userFlow) return setTimeout(patchAnalytics, 250);
+        if (app.userFlow.__harmonyPatched) return;
+        app.userFlow.__harmonyPatched = true;
+        var original = app.userFlow.postAnalyticLog;
+        if (typeof original === 'function') {
+          app.userFlow.postAnalyticLog = function(){
+            try { return original.apply(this, arguments); }
+            catch(e) { send({dbg:"JSERR", msg:"postAnalyticLog neutralisé: "+String(e).slice(0,150)}); }
+          };
+        }
       })();
 
       boot();
@@ -365,6 +394,47 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             } else {
                 log("numéro de série publié dans la page: \(serial)")
             }
+        }
+    }
+
+    // MARK: - Canal de pilotage local (diagnostic / automatisation)
+
+    /// Répertoire d'échange avec l'extérieur.
+    static let controlDir = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/HarmonyNative")
+
+    /// Surveille `command.js` : si le fichier change, son contenu est évalué
+    /// dans la page et le résultat écrit dans `command.out`.
+    /// Permet de piloter l'interface pas à pas et de vérifier chaque écran.
+    func startControlChannel() {
+        try? FileManager.default.createDirectory(at: Self.controlDir, withIntermediateDirectories: true)
+        var lastDate: Date? = nil
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            let file = Self.controlDir.appendingPathComponent("command.js")
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+                  let date = attrs[.modificationDate] as? Date else { return }
+            if let last = lastDate, date <= last { return }
+            lastDate = date
+            guard let script = try? String(contentsOf: file, encoding: .utf8) else { return }
+            log("canal de pilotage: exécution d'un script (\(script.count) car.)")
+            self?.webView?.evaluateJavaScript(script) { result, error in
+                let out = Self.controlDir.appendingPathComponent("command.out")
+                let text: String
+                if let error { text = "ERROR: \(error.localizedDescription)" }
+                else { text = String(describing: result ?? "nil") }
+                try? text.write(to: out, atomically: true, encoding: .utf8)
+            }
+            // Capture d'écran simultanée pour vérification.
+            self?.snapshotScreen()
+        }
+    }
+
+    /// Écrit le texte visible de la page dans `screen.txt`.
+    func snapshotScreen() {
+        let js = "(function(){try{return JSON.stringify({url:location.href,text:(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,1500)})}catch(e){return String(e)}})()"
+        webView?.evaluateJavaScript(js) { result, _ in
+            let out = Self.controlDir.appendingPathComponent("screen.txt")
+            try? String(describing: result ?? "").write(to: out, atomically: true, encoding: .utf8)
         }
     }
 

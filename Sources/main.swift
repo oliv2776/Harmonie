@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // démarrage (InitiateLogin en 400 → E1400).
         // En développement, on efface les données de site à chaque lancement
         // pour repartir d'une session propre (aucun jeton résiduel).
-        let clearWebData = ProcessInfo.processInfo.environment["HARMONY_KEEP_DATA"] == nil
+        let clearWebData = ProcessInfo.processInfo.environment["HARMONY_CLEAR_DATA"] == "1"
         if clearWebData {
             let store = WKWebsiteDataStore.default()
             store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
@@ -66,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         bridge = Bridge(hid: hid, webView: webView)
         installerMenu()
+
+        bridge.startControlChannel()
 
         hid.onDevicesChanged = { [weak self] summary in
             self?.window.title = "Harmony (natif arm64) — \(summary)"
