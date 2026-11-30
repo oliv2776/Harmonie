@@ -442,3 +442,50 @@ Chaîne vérifiée après correction : `ff 01 83` → `ff 04 81` → `ff 07 82` 
 
 Reste ouvert : la fermeture qui suit une écriture n'obtient pas de réponse
 (`ff 07 …` sans retour), donc la synchro ne dépasse pas 1 %.
+
+---
+
+## Harmony Full — application autonome (branche `full-natif`)
+
+Application native **sans page web et sans serveur Logitech**. Elle remplace le
+service de synchronisation : la télécommande lui demande ses ressources, elle
+répond avec la configuration locale.
+
+### Construire et lancer
+
+```bash
+./build-full.sh
+open "build/Harmony Full.app"
+```
+
+### Ce que fait l'application
+
+| Fonction | Détail |
+|---|---|
+| Appareils | ajout par recherche constructeur + modèle, suppression, renommage |
+| Activités | création, suppression, séquence d'allumage |
+| Codes infrarouges | conversion automatique depuis les bases publiques |
+| Synchronisation | répond aux six demandes de la télécommande |
+| Enregistrement | `~/Library/Application Support/HarmonyFull/configuration.json` |
+
+### Vérifié sur le matériel
+
+```
+Content-Length: 197965          → accepté
+50 morceaux de 4 000 octets     → 50 acceptés, 0 refusé
+
+Synchronisation native :
+  ActivityList  → servie    (2 084 car.)
+  DeviceList    → servie   (85 770 car.)
+  Context       → servie    (1 593 car.)
+  Settings      → servie    (2 937 car.)
+  ProtocolList  → servie   (10 518 car.)
+```
+
+### Limite du matériel
+
+La configuration **ne peut pas être relue** depuis la télécommande : elle la
+réclame à chaque synchronisation et ne la fournit jamais. Toute configuration
+doit donc naître dans l'application.
+
+Détail complet du protocole : **[PROTOCOLE-SYNCHRONISATION.md](PROTOCOLE-SYNCHRONISATION.md)**.
