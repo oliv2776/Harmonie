@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var bridge: Bridge!
     /// Mode local : fenêtre native qui n'ouvre aucune page et ne contacte
     /// aucun serveur Logitech.
-    private var consoleLocale: LocalConsole?
+    private var appLocale: LocalApp?
 
     static let setupURL = "https://sl.dhg.myharmony.com/desktop/2/production"
     static let clientVersion = "1.0.303"
@@ -233,11 +233,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// quand la télécommande est réellement muette (pas pendant une synchro).
     /// Ouvre la fenêtre locale : aucune page web, aucun serveur.
     @objc private func ouvrirModeLocal() {
-        if consoleLocale == nil {
-            consoleLocale = LocalConsole(hid: hid)
+        if appLocale == nil {
+            appLocale = LocalApp(hid: hid)
         }
         log("ouverture du mode local (hors ligne)")
-        consoleLocale?.show()
+        appLocale?.show()
     }
 
     @objc private func reArm() {
