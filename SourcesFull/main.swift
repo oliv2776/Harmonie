@@ -29,6 +29,17 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         fenetre.makeKeyAndOrderFront(nil)
         self.fenetre = fenetre
 
+        // Vérification de la lecture par la couche USB de l'application.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_READ"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.telecommande.rafraichir()
+                log("TEST_READ: présente = \(self.telecommande.presente)")
+                self.telecommande.lireEtat { texte in
+                    log("TEST_READ: résultat = \(texte.prefix(300))")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+                }
+            }
+        }
         // Vérification automatique du chemin d'écriture (usage : test).
         if ProcessInfo.processInfo.environment["HARMONY_TEST_WRITE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {

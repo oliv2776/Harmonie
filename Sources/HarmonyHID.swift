@@ -507,7 +507,7 @@ final class HarmonyHID {
         // pas. Elle rend immédiatement ce qui est déjà disponible (l'accusé),
         // puis la page récolte les données par deux interrogations successives
         // portant le même numberOfResponsePackets.
-        if !request.isEmpty {
+        if !request.isEmpty && !brut {
             // Une commande rend une chaîne VIDE et ne consomme aucun paquet :
             // ce sont les interrogations qui suivent qui récoltent la réponse
             // (trace de l'officielle : COMMANDE puis DEUX QUERY de même att).

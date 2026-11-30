@@ -28,6 +28,22 @@ final class Telecommande: ObservableObject {
             : "Aucune télécommande détectée · branchez-la en USB"
     }
 
+    /// Lit `/sys/sysinfo` par le protocole natif.
+    func lireEtat(completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else {
+            completion("Télécommande absente."); return
+        }
+        // Une tentative de lecture peut echouer juste apres l'enumeration :
+        // on laisse a la telecommande le temps de s'initialiser.
+        usleep(1_500_000)
+        hid.readRemoteFile(deviceId: id, path: "/sys/sysinfo") { data in
+            Task { @MainActor in
+                guard let data, !data.isEmpty else { completion("Lecture vide."); return }
+                completion(String(decoding: data, as: UTF8.self))
+            }
+        }
+    }
+
     /// Écrit un texte dans la télécommande et rend le résultat.
     func ecrire(_ texte: String, completion: @escaping (Bool, String) -> Void) {
         guard let id = hid.firstReadyDeviceId() else {

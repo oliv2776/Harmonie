@@ -93,7 +93,7 @@ extension HarmonyHID {
                          requestHex: Self.hexString(openPacket),
                          responsePackets: 1,
                          endPacketHex: "",
-                         timeoutMs: 4000) { [weak self] ackHex in
+                         timeoutMs: 4000, brut: true) { [weak self] ackHex in
             guard let self else { completion(nil); return }
             let ack = Self.bytes(fromHex: ackHex ?? "")
             guard ack.count >= 11, ack[1] == 0x01, ack[2] != 0xFF else {
@@ -110,7 +110,7 @@ extension HarmonyHID {
                                   requestHex: Self.hexString(credit),
                                   responsePackets: packets,
                                   endPacketHex: "fe",
-                                  timeoutMs: 8000) { payloadHex in
+                                  timeoutMs: 8000, brut: true) { payloadHex in
                 let payload = Self.bytes(fromHex: payloadHex ?? "")
                 let close: [UInt8] = [0xFF, 0x07, 0x05, 0x01, handle]
                 self.performOperation(deviceId: deviceId,
@@ -145,7 +145,7 @@ extension HarmonyHID {
                          requestHex: Self.hexString(openPacket),
                          responsePackets: 1,
                          endPacketHex: "",
-                         timeoutMs: 4000) { [weak self] ackHex in
+                         timeoutMs: 4000, brut: true) { [weak self] ackHex in
             guard let self else { completion(nil); return }
             let ack = Self.bytes(fromHex: ackHex ?? "")
             guard ack.count >= 11 else {
