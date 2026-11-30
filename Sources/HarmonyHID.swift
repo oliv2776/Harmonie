@@ -190,9 +190,21 @@ final class HarmonyHID {
             return
         }
 
+        // La page ne sonde la liste des périphériques que toutes les 10 s. Si la
+        // télécommande revient plus vite, elle ne voit JAMAIS la déconnexion :
+        // elle reste dans le flux de synchro, échoue, affiche son écran de
+        // reconnexion, mais l'événement « unité initialisée » est déjà passé.
+        // On la laisse donc absente plus longtemps qu'un cycle de sondage.
+        let isReattach = hasSeenDevice
+        hasSeenDevice = true
+        let delayBeforeExposure: Double = isReattach ? 13.0 : 0.25
+        if isReattach {
+            log("rattachement \(id) : absence simulée de 13 s (cycle de sondage de la page)")
+        }
+
         // Drainage : on absorbe ce qui traîne dans les tampons (reliquats d'une
         // session précédente interrompue) avant d'émettre la poignée de main.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delayBeforeExposure) { [weak self] in
             guard let self else { return }
             let stale = self.rxBuffer[id]?.count ?? 0
             self.rxBuffer[id] = []
