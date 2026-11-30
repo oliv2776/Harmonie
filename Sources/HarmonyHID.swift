@@ -32,6 +32,7 @@ final class HarmonyHID {
     private var attempts: [String: Int] = [:]
     /// Échecs d'écriture consécutifs, pour déclencher une remise à zéro des pipes.
     private var writeFailures = 0
+    private var emptyResponses = 0
     private var lastReset = Date.distantPast
     private var lastUSBReset = Date.distantPast
     /// La télécommande conserve un compteur de séquence entre les sessions.
@@ -375,8 +376,18 @@ final class HarmonyHID {
             expecting.remove(deviceId)
             let hex = out.map { String(format: "%02x", $0) }.joined()
             if out.isEmpty {
-                log("EXEC \(deviceId): rien reçu")
+                emptyResponses += 1
+                log("EXEC \(deviceId): rien reçu (\(emptyResponses) d'affilée)")
+                // Deux réponses vides d'affilée : la session est perdue.
+                // On réénumère pour rendre la télécommande utilisable aussitôt
+                // (sinon elle reste muette jusqu'au prochain rebranchement).
+                if emptyResponses >= 2 {
+                    emptyResponses = 0
+                    log("session perdue → réénumération pour réarmer la télécommande")
+                    forceReEnumerate(ignoreCooldown: true)
+                }
             } else {
+                emptyResponses = 0
                 log("EXEC \(deviceId): \(out.count)o -> \(hex.prefix(48))")
             }
             completion(hex)
