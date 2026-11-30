@@ -411,11 +411,13 @@ final class HarmonyHID {
             // directement le fichier. Aucun paquet de fin n'est envoyé.
             // Le paquet `FE 00 7E` que nous ajoutions n'était pas attendu par
             // la télécommande et la faisait se figer (écritures 0xE00002D6).
-            let renumbered = Self.renumberPackets(request, counter: &seqCounter)
-            if renumbered.changed {
-                request = renumbered.data
-                requestHex = Self.hexString(request)
-            }
+            // NE PAS renuméroter : la trace de l'application officielle montre
+            // que la page gère elle-même des séquences par opération
+            // (ouverture écriture = 0, accusé = 2, fermeture = 5 ; ouverture
+            // lecture = 1, crédit = 6…) qui repartent de zéro à chaque cycle.
+            // Notre compteur continu produisait des numéros que la télécommande
+            // n'attendait pas — c'était la cause des refus en série.
+            _ = seqCounter
             log("EXEC \(deviceId) req=\(request.count)o -> \(requestHex.prefix(44)) att=\(responsePackets) timeout=\(timeoutMs)")
             // Trace native des trames d'écriture : permet de comparer octet par
             // octet avec la référence de l'application officielle (aucune
@@ -463,6 +465,7 @@ final class HarmonyHID {
             let take = min(buffered.count, max(responsePackets, 1) * inLen)
             let out = Array(buffered.prefix(take))
             rxBuffer[deviceId] = Array(buffered.dropFirst(take))
+            lastProgressSize[deviceId] = 0
             expecting.remove(deviceId)
             let hex = out.map { String(format: "%02x", $0) }.joined()
             log("QUERY \(deviceId): \(out.count)o disponibles -> \(hex.prefix(40))")
@@ -499,6 +502,10 @@ final class HarmonyHID {
                      completion: completion)
     }
 
+    /// Dernière taille de tampon observée, pour prolonger le délai tant que le
+    /// matériel continue d'envoyer (lectures de plusieurs mégaoctets).
+    private var lastProgressSize: [String: Int] = [:]
+
     private func waitForBytes(deviceId: String, needed: Int, endPacket: [UInt8],
                               deadline: Date, isRetry: Bool,
                               skipAckPacket: Bool = false, skipSize: Int = 0,
@@ -510,13 +517,23 @@ final class HarmonyHID {
         // On attend le nombre de paquets demandé : c'est la sémantique du
         // protocole. Une coupure prématurée laisse la trame incomplète et la
         // télécommande refuse ensuite les écritures.
-        if enough || sawEnd || Date() >= deadline {
+        // Une lecture de 33 825 paquets (2 Mo) dure plus que le délai annoncé
+        // par la page. Tant que des octets arrivent, on prolonge : couper en
+        // plein transfert laissait la trame incomplète.
+        var effectiveDeadline = deadline
+        let previous = lastProgressSize[deviceId] ?? 0
+        if buffered.count > previous {
+            lastProgressSize[deviceId] = buffered.count
+            if Date() >= deadline { effectiveDeadline = Date().addingTimeInterval(10) }
+        }
+        if enough || sawEnd || Date() >= effectiveDeadline {
             let take = min(buffered.count, needed)
             var out = Array(buffered.prefix(take))
             if skipAckPacket && out.count > skipSize {
                 out = Array(out.dropFirst(skipSize))
             }
             rxBuffer[deviceId] = Array(buffered.dropFirst(take))
+            lastProgressSize[deviceId] = 0
             expecting.remove(deviceId)
             let hex = out.map { String(format: "%02x", $0) }.joined()
             if out.isEmpty {
@@ -530,6 +547,15 @@ final class HarmonyHID {
                 emptyResponses = 0
                 if out.count >= 6 && out[0] == 0xFF && out[1] == 0x01 {
                     lastHandle = out[5]
+                }
+                // Refus (octet 2 = 0xFF) sur une fermeture : la télécommande se
+                // fige ensuite et ne répond plus. Sans récupération, la page
+                // attend une réponse qui n'arrivera jamais : c'est le gel.
+                if out.count >= 3 && out[0] == 0xFF && out[2] == 0xFF {
+                    log("refus de commande (\(out.prefix(4).map { String(format: "%02x", $0) }.joined())) → télécommande figée, réinitialisation programmée")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        self?.reArmDevice()
+                    }
                 }
 
                 log("EXEC \(deviceId): \(out.count)o -> \(hex.prefix(48))")

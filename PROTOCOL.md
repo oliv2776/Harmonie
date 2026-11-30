@@ -190,3 +190,68 @@ charger en 200 : il pilote les modèles supportés et les templates ROM
 - Blocage restant : `POST svcs.myharmony.com/…/InitiateLogin` renvoie 400
   (`FromBase64_Decode`), donc une étape d'authentification — vraisemblablement
   liée à un jeton de compte absent ou invalide côté télécommande.
+
+---
+
+## Trace de référence — Harmony Desktop (30/11, firmware 4.15.330)
+
+Relevée en lançant l'application officielle depuis le terminal : elle journalise
+**tous** ses appels de pont sur la sortie standard.
+
+### Fonctions du pont réellement utilisées
+
+| Fonction | Appels observés |
+|---|---|
+| `execute` | ~6 800 |
+| `getDevicesInfo` | ~350 |
+| `addUsbDevice` | 69 |
+
+**`proxy` et `cancel` ne sont jamais appelées.** Le pont peut se limiter à ces trois-là.
+
+### La télécommande expose une API de type HTTP
+
+Les seuls fichiers utilisés sont `/sys/sysinfo` et `/sys/hlapi`. Sur `/sys/hlapi` :
+
+```
+écriture : FF 01 <seq> 02 80 "/sys/hlapi" 00 80 57 00 04 <taille BE32>
+lecture  : FF 01 <seq> 02 80 "/sys/hlapi" 00 80 52 00
+```
+
+On y écrit une URL, on lit la réponse (jusqu'à **33 825 paquets ≈ 2 Mo**).
+
+Commandes écrites par la page, dans l'ordre d'une synchronisation :
+
+```
+vnd.logitech.setup/vnd.logitech.account?getprovisioninfo
+vnd.logitech.setup/vnd.logitech.sync
+vnd.logitech.proxy/vnd.logitech.request?read&sessionId=…
+vnd.logitech.proxy/vnd.logitech.response?write&sessionId=…
+… (répété par session)
+vnd.logitech.setup/vnd.logitech.syncRemoteChanges
+```
+
+C'est **la page** qui fait le proxy : elle lit la requête de la télécommande, va
+chercher les données chez Logitech en HTTPS, puis les réécrit. Le pont natif n'a
+donc rien à interpréter — seulement à transmettre fidèlement.
+
+### Séquences : la page les gère, il ne faut PAS les renuméroter
+
+```
+écriture : OPEN 0x00 → WRITE 0x02 (+N paquets) → CLOSE (2+N+1)
+lecture  : OPEN 0x01 → CREDIT (suite) → CLOSE (+1)
+```
+
+Les ouvertures ont des séquences fixes (0 en écriture, 1 en lecture) et le reste
+suit un compteur remis à zéro à chaque cycle. **Un compteur global continu est la
+cause des refus en série (`ff 03 ff`, `ff 07 ff`).**
+
+### Handles
+
+Le handle est attribué par la télécommande et **croît** (0x0C → 0x0D → 0x0E…).
+Chaque fichier est refermé proprement. Un handle périmé envoyé par la page fait
+refuser la commande — d'où l'alignement sur l'octet 5 de la réponse d'ouverture.
+
+### En cas de refus, réinitialiser
+
+Après un refus (`FF .. FF`), la télécommande se fige et ne répond plus. Sans
+réénumération, la page attend indéfiniment : c'est le gel observé.
