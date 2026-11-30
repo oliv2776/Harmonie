@@ -284,7 +284,18 @@ final class HarmonyHID {
 
         if !request.isEmpty {
             log("EXEC \(deviceId) req=\(request.count)o -> \(requestHex.prefix(44)) att=\(responsePackets) timeout=\(timeoutMs)")
-            if responsePackets > 0 { expecting.insert(deviceId) }
+            if responsePackets > 0 {
+                // Purge des reliquats : un paquet resté en tampon de la requête
+                // précédente serait servi comme réponse à celle-ci, décalant tout
+                // le dialogue (c'est ce qui produisait des écritures invalides
+                // refusées par la télécommande : ff .. ff ..).
+                let stale = rxBuffer[deviceId]?.count ?? 0
+                if stale > 0 {
+                    rxBuffer[deviceId] = []
+                    log("EXEC \(deviceId): \(stale)o de reliquats purgés avant envoi")
+                }
+                expecting.insert(deviceId)
+            }
             var offset = 0
             while offset < request.count {
                 let end = min(offset + outLen, request.count)
