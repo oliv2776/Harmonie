@@ -61,22 +61,12 @@ extension Modele {
             journal = "Lecture impossible : \(url.lastPathComponent)"
             return
         }
-        let encode = contenu.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? contenu
-        let session = UUID().uuidString
         statut = "Écriture en cours…"
-        journal = "Envoi de \(encode.utf8.count) octets vers la télécommande…"
-        telecommande.ecrire("Content-Length: \(encode.utf8.count)") { ok1, message1 in
-            guard ok1 else {
-                self.statut = "Écriture refusée"
-                self.journal = message1
-                return
-            }
-            let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
-                + session + "&responses=" + encode
-            telecommande.ecrire(charge) { ok2, message2 in
-                self.statut = ok2 ? "Configuration écrite" : "Écriture refusée"
-                self.journal = message2 + "\n\n\(encode.utf8.count) octets."
-            }
+        journal = "Envoi de \(contenu.count) caractères vers la télécommande…"
+        telecommande.ecrireConfiguration(contenu) { rapport in
+            self.statut = rapport.contains("refusé") ? "Écriture incomplète"
+                                                     : "Configuration écrite"
+            self.journal = rapport + "\n\nSource : \(url.lastPathComponent)"
         }
     }
 }

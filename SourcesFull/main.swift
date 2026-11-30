@@ -29,6 +29,44 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         fenetre.makeKeyAndOrderFront(nil)
         self.fenetre = fenetre
 
+        // Mesure de la taille maximale acceptée par une écriture.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_SIZE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.telecommande.rafraichir()
+                let tailles = [200, 1000, 4000, 16000, 30000]
+                var index = 0
+                func suivant() {
+                    guard index < tailles.count else {
+                        log("TEST_SIZE: terminé"); NSApp.terminate(nil); return
+                    }
+                    let n = tailles[index]; index += 1
+                    let texte = String(repeating: "A", count: n)
+                    Task { @MainActor in
+                        self.telecommande.ecrireBrut(texte) { ok in
+                            log("TEST_SIZE: \(n) octets → \(ok ? "accepté" : "refusé")")
+                            usleep(400_000); suivant()
+                        }
+                    }
+                }
+                suivant()
+            }
+        }
+        // Test d'écriture d'une configuration complète.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_WRITE_CONF"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.telecommande.rafraichir()
+                let captures = Modele.captures
+                guard let fichier = captures.last,
+                      let contenu = try? String(contentsOf: fichier, encoding: .utf8) else {
+                    log("TEST_WRITE_CONF: aucune capture"); NSApp.terminate(nil); return
+                }
+                log("TEST_WRITE_CONF: envoi de \(fichier.lastPathComponent) (\(contenu.count) car.)")
+                self.telecommande.ecrireConfiguration(contenu) { rapport in
+                    log("TEST_WRITE_CONF: \(rapport)")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+                }
+            }
+        }
         // Test du dialogue proxy : demande d'une ressource à la télécommande.
         if ProcessInfo.processInfo.environment["HARMONY_TEST_PROXY"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {

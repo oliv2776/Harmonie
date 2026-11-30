@@ -52,13 +52,25 @@ extension HarmonyHID {
             }
             let handle = ack[5]
             // Le nombre de paquets annoncé compte l'accusé lui-même
-            // (référence : un paquet de données -> … 01 02).
-            var trame: [UInt8] = [0xFF, 0x03, 0x02, 0x02, 0x01, handle, 0x01,
-                                  UInt8((nbPaquets + 1) & 0xFF)]
+            // (référence : un paquet de données -> … 01 02). Au-delà de 255
+            // paquets il est codé sur DEUX octets (référence officielle :
+            // 0D AD = 3501 paquets pour l'envoi du firmware).
+            let total = nbPaquets + 1
+            var trame: [UInt8] = [0xFF, 0x03, 0x02, 0x02, 0x01, handle, 0x01]
+            if total > 0xFF {
+                trame += [UInt8((total >> 8) & 0xFF), UInt8(total & 0xFF)]
+            } else {
+                trame.append(UInt8(total & 0xFF))
+            }
             trame += [UInt8](repeating: 0, count: 64 - trame.count)
             var reste = octets
             var sequence: UInt8 = 0x03
+            var envoyes = 0
             while !reste.isEmpty {
+                envoyes += 1
+                if envoyes % 500 == 0 {
+                    log("writeHLAPI: \(envoyes)/\(nbPaquets) paquets préparés")
+                }
                 let morceau = Array(reste.prefix(62))
                 reste.removeFirst(morceau.count)
                 var paquet: [UInt8] = [sequence, UInt8(morceau.count)] + morceau
@@ -67,7 +79,7 @@ extension HarmonyHID {
                 sequence = (sequence &+ 1) & 0x3F
             }
             self.performOperation(deviceId: deviceId, requestHex: Self.hexString(trame),
-                                  responsePackets: 1, endPacketHex: "", timeoutMs: 30000, brut: true) { reponse in
+                                  responsePackets: 1, endPacketHex: "", timeoutMs: 90000, brut: true) { reponse in
                 let r = Self.bytes(fromHex: reponse ?? "")
                 let accepte = r.count >= 3 && r[0] == 0xFF && r[2] != 0xFF
                 log("écriture hlapi: \(taille) octets / \(nbPaquets) paquets -> "

@@ -28,6 +28,65 @@ final class Telecommande: ObservableObject {
             : "Aucune télécommande détectée · branchez-la en USB"
     }
 
+    /// Envoie une configuration complète à la télécommande :
+    ///   1. annonce de la taille (`Content-Length`)
+    ///   2. en-tête proxy + corps encodé en URL (respiration par paquets)
+    /// Retourne le détail de chaque étape.
+    func ecrireConfiguration(_ contenu: String, completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else {
+            completion("Télécommande absente."); return
+        }
+        let encode = contenu.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? contenu
+        let session = UUID().uuidString
+        var rapport: [String] = []
+
+        hid.writeHLAPI(deviceId: id, texte: "Content-Length: \(encode.utf8.count)") { ok1 in
+            rapport.append("Content-Length: \(encode.utf8.count) → \(ok1 ? "accepté" : "refusé")")
+            guard ok1 else {
+                Task { @MainActor in completion(rapport.joined(separator: "\n")) }
+                return
+            }
+            // L'application officielle écrit par morceaux de ~31 Ko : la
+            // télécommande refuse un envoi massif en une seule fois.
+            let entete = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
+                + session + "&responses="
+            let tailleMorceau = 4_000   // limite mesurée sur le matériel
+            var position = 0
+            var numero = 0
+            var acceptes = 0
+            var refuses = 0
+
+            func morceauSuivant() {
+                guard position < encode.utf8.count else {
+                    rapport.append("terminé : \(acceptes) morceau(x) accepté(s), "
+                                 + "\(refuses) refusé(s) sur \(numero)")
+                    Task { @MainActor in completion(rapport.joined(separator: "\n")) }
+                    return
+                }
+                let debut = encode.index(encode.startIndex, offsetBy: position)
+                let fin = encode.index(debut, offsetBy: min(tailleMorceau,
+                                        encode.count - position))
+                let morceau = String(encode[debut..<fin])
+                position += morceau.utf8.count
+                numero += 1
+                let texte = (numero == 1 ? entete : "") + morceau
+                self.hid.writeHLAPI(deviceId: id, texte: texte) { ok in
+                    if ok { acceptes += 1 } else { refuses += 1 }
+                    log("morceau \(numero): \(morceau.utf8.count) octets → \(ok ? "accepté" : "refusé")")
+                    usleep(200_000)
+                    morceauSuivant()
+                }
+            }
+            morceauSuivant()
+        }
+    }
+
+    /// Écriture brute (mesure de capacité).
+    func ecrireBrut(_ texte: String, completion: @escaping (Bool) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else { completion(false); return }
+        hid.writeHLAPI(deviceId: id, texte: texte, completion: completion)
+    }
+
     /// Lit `/sys/sysinfo` par le protocole natif.
     func lireEtat(completion: @escaping (String) -> Void) {
         guard let id = hid.firstReadyDeviceId() else {
