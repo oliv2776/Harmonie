@@ -218,6 +218,59 @@ protocoles.
 | Écrire une configuration | ✅ | 50 morceaux sur 50 |
 | Lire la configuration depuis la télécommande | ❌ **impossible** | elle la demande, ne la fournit pas |
 
+
+---
+
+## 9. Comment Logitech sait ce que contient la télécommande
+
+Réponse mesurée : **il ne la lit pas non plus.** Le mécanisme est plus simple,
+et il repose entièrement sur l'`etag`.
+
+### Les etags coïncident exactement
+
+Chaque ressource porte un `etag`. En comparant ceux servis par Logitech avec
+ceux que la télécommande réclame, on trouve **des valeurs identiques** :
+
+| Ressource | `etag` servi par Logitech | `etag` réclamé par la télécommande |
+|---|---|---|
+| `ActivityList` | `72e343ec-729c-41eb-f8ba-21135d85550b` | identique |
+| `DeviceList` | `da65f27c-80e8-a0eb-9ccb-a872bb11b369` | identique |
+| `MapList` | `216bf429-15f7-82-cb51-3af75a1541ed` | identique |
+| `Context` | `69b2283-a47a-e58c-310d-6b3376b5f2b` | identique |
+| `Settings` | `41855b10-b0ce-7824-2fac-e100e910aa13` | identique |
+| `ProtocolList` | `9fc7906a-bd54-f0bd-cc0b-eaaaa7d2f98` | identique |
+
+### Le mécanisme
+
+1. Logitech **crée** la configuration : c'est la source de vérité, dans sa base
+   de données.
+2. Chaque version porte un `etag` calculé par le service.
+3. La télécommande **mémorise** l'`etag` de la dernière version qu'elle a
+   appliquée, et le **renvoie** à chaque synchronisation :
+   « je détiens la version `72e343ec…` de ActivityList ».
+4. Le serveur compare cette valeur à celle de sa base :
+   - **identique** → rien à transmettre ;
+   - **différente** → il renvoie la ressource avec un nouvel `etag`.
+
+Logitech sait donc ce qu'il y a dans la télécommande **parce qu'il l'a écrit**,
+et il sait *quelle version* y est grâce à la valeur renvoyée. Il n'a jamais
+besoin d'extraire le contenu — et il ne le fait pas, puisque le matériel ne le
+permet pas.
+
+### Conséquences pour cette application
+
+Le même mécanisme suffit à être autonome :
+
+| Besoin | Moyen |
+|---|---|
+| Savoir ce que la télécommande détient | conserver la trace des `etag` servis |
+| Forcer une mise à jour | servir un `etag` **différent** |
+| Éviter un transfert inutile | servir le même `etag` |
+| Savoir de quelle télécommande il s'agit | `serial_number` de `/sys/sysinfo` |
+
+C'est exactement ce que fait le répondeur de `SourcesFull/Repondeur.swift` : il
+reprend l'`etag` demandé et renvoie la ressource correspondante.
+
 ---
 
 *Relevé le 30 novembre 2026. Documents liés : `PROTOCOL.md` (trames),
