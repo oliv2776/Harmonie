@@ -460,6 +460,15 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
         log("page chargée: \(webView.url?.absoluteString ?? "-")")
         startProbes()
         publishSerial()
+
+        // Au démarrage, la page affiche son écran « connectez votre
+        // télécommande » et attend un événement de branchement : sans cela elle
+        // y restait jusqu'à une minute avant d'atteindre la galerie. On simule
+        // donc un bref débranchement peu après le chargement, ce qui déclenche
+        // immédiatement l'initialisation de l'unité.
+        // Relance au démarrage DÉSACTIVÉE : elle masquait la télécommande et
+        // faisait osciller la page entre galerie et écran de connexion.
+        // L'unité s'initialise désormais correctement sans cela.
     }
 
     /// Rend le numéro de série disponible pour le script espion.
@@ -531,7 +540,9 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
 
     func startProbes() {
         guard probeTimer == nil else { return }
-        probeTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
+        // Toutes les 25 s suffit : chaque sonde évalue du JavaScript dans la
+        // page et vient s'intercaler dans le dialogue USB pendant une synchro.
+        probeTimer = Timer.scheduledTimer(withTimeInterval: 25, repeats: true) { [weak self] _ in
             self?.probe()
         }
     }
@@ -570,7 +581,7 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
                 let attenteBranchement = s.contains("RECONNECT")
                     || s.contains("Connect your Harmony remote")
                     || s.contains("Connectez votre télécommande")
-                if attenteBranchement && !(self?.nudgeInFlight ?? false) {
+                if false && attenteBranchement && !(self?.nudgeInFlight ?? false) {
                     self?.nudgeInFlight = true
                     self?.hid.nudgeReconnect()
                     // Le blocage doit couvrir les 13 s d'absence simulée,

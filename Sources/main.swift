@@ -144,6 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // pour détecter l'app de bureau.
         webView.evaluateJavaScript("navigator.userAgent") { ua, _ in
             let base = (ua as? String) ?? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+            // Le suffixe applicatif est NÉCESSAIRE : sans lui, la page affiche
+            // « version obsolète de Harmony Desktop » et bloque tout.
             self.webView.customUserAgent = "\(base) MHDesktopClient/\(Self.clientVersion)"
             log("User-Agent = \(self.webView.customUserAgent ?? "")")
             self.webView.load(URLRequest(url: URL(string: Self.setupURL)!))

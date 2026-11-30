@@ -168,7 +168,10 @@ final class HarmonyHID {
         let serial = (IOHIDDeviceGetProperty(device, kIOHIDSerialNumberKey as CFString) as? String) ?? ""
         let product = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String) ?? ""
 
-        let id = "dev\(nextId)"
+        // L'application officielle publie un identifiant NUMÉRIQUE
+        // (`device_id=17891328`). Un identifiant textuel (« dev0 ») n'est pas
+        // converti correctement par la page, qui ne crée alors pas son unité.
+        let id = String(0x1100000 + nextId * 0x1000)
         nextId += 1
         devicesByPtr[ptr] = Device(deviceId: id, device: device,
                                    inputReportLength: inLen, outputReportLength: outLen,
@@ -479,7 +482,13 @@ final class HarmonyHID {
         if request.isEmpty {
             expecting.insert(deviceId)
             let packets = max(responsePackets, 1)
-            let deadline = Date().addingTimeInterval(Double(max(timeoutMs, 50)) / 1000.0)
+            // Une interrogation ne doit pas bloquer longtemps : la page en
+            // enchaîne deux et revient. Attendre le délai complet (jusqu'à 30 s)
+            // rendait l'affichage poussif. On patiente au plus 600 ms, et le
+            // délai se prolonge automatiquement si des octets arrivent encore
+            // (lectures de plusieurs mégaoctets).
+            let attente = min(Double(max(timeoutMs, 50)) / 1000.0, 0.6)
+            let deadline = Date().addingTimeInterval(attente)
             waitForBytes(deviceId: deviceId, needed: packets * inLen,
                          endPacket: Self.bytes(fromHex: endPacketHex),
                          deadline: deadline, isRetry: false,
