@@ -1,0 +1,36 @@
+#!/bin/bash
+#
+# Compile Harmony Native — réimplémentation arm64 de Harmony Desktop (sans Rosetta).
+#
+set -euo pipefail
+cd "$(dirname "$0")"
+
+APP="build/Harmony Native.app"
+rm -rf build
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+
+echo "==> compilation (arm64)"
+mkdir -p .tmp .cache
+echo "==> compilation du module USB (C)"
+clang -O2 -c Sources/usbreset.c -o .cache/usbreset.o \
+  -framework IOKit -framework CoreFoundation
+
+echo "==> compilation (arm64)"
+TMPDIR="$PWD/.tmp" swiftc -O -swift-version 5 \
+  -target arm64-apple-macos14.0 \
+  -module-cache-path "$PWD/.cache" \
+  -import-objc-header Sources/HarmonyUSBReset.h \
+  -framework Cocoa -framework WebKit -framework IOKit \
+  -o "$APP/Contents/MacOS/HarmonyNative" \
+  Sources/*.swift .cache/usbreset.o
+
+cp Info.plist "$APP/Contents/Info.plist"
+/usr/bin/plutil -lint "$APP/Contents/Info.plist" >/dev/null
+
+echo "==> signature ad hoc"
+codesign --force --sign - "$APP" 2>&1 | tail -1
+
+echo "==> architecture"
+lipo -info "$APP/Contents/MacOS/HarmonyNative"
+
+echo "OK → $APP"
