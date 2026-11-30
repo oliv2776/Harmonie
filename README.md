@@ -420,3 +420,25 @@ suffit : le compte est déjà à jour avec la Sony et l'activité HDMI 3/ARC).
 Le verrou absolu — **écrire sur la télécommande** — est levé : handle, séquence, paquet de fin
 et gestion des redémarrages sont compris et implémentés. Il reste la mécanique de session de
 la page, pas la rétro-ingénierie du protocole.
+
+### Mise à jour du 30/11 — 20 h 25 : divergence de séquence corrigée
+
+**Cause du blocage trouvée.** La page refait sa poignée de main (`FF FF 01 01 01 66`)
+quand elle réinitialise l'unité ; la télécommande remet alors son compteur de séquence
+à zéro. Notre compteur natif continuait (0x0C), donc les trames suivantes portaient des
+numéros qu'elle n'attendait plus : refus, puis blocage définitif (`0xE00002D6` en boucle).
+
+Correctifs :
+
+- remise à zéro du compteur à la poignée de main ;
+- taille d'écriture lue dans la **requête** d'ouverture (`57 00 04 <BE32>`) et non dans la
+  réponse — celle-ci donne la taille **déjà présente** sur la télécommande (397 o contre
+  56 o à écrire), ce qui faussait la décision d'envoyer le paquet de fin ;
+- le paquet de fin `0xFE` n'est ajouté qu'une fois les données complètes ;
+- durée de la relance portée à 13 s (la page ne sonde que toutes les 10 s).
+
+Chaîne vérifiée après correction : `ff 01 83` → `ff 04 81` → `ff 07 82` → `ff 01 83`
+(ouverture écriture) → `ff 03 85` (accusé **accepté**).
+
+Reste ouvert : la fermeture qui suit une écriture n'obtient pas de réponse
+(`ff 07 …` sans retour), donc la synchro ne dépasse pas 1 %.

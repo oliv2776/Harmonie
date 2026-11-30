@@ -40,6 +40,8 @@ final class HarmonyHID {
     /// (octet 5 de la réponse d'ouverture). La page utilise une valeur périmée :
     /// on corrige le champ sur les trames sortantes.
     private var lastHandle: UInt8 = 0
+    /// Taille annoncée par la dernière ouverture en écriture (octets 7..10, BE).
+    private var declaredWriteSize = 0
     /// Compteur de séquence continu, incrémenté à chaque paquet émis.
     /// `libconcord` procède ainsi : la télécommande attend une suite continue.
     private var seqCounter: UInt8 = 0
@@ -310,8 +312,11 @@ final class HarmonyHID {
     func nudgeReconnect() {
         guard !suppressDevices else { return }
         suppressDevices = true
-        log("simulation d'un débranchement bref pour relancer la page")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        // La page ne sonde la liste des périphériques que toutes les 10 s :
+        // une absence plus courte passerait inaperçue et ne déclencherait
+        // aucun événement. On la masque donc plus longtemps qu'un cycle.
+        log("simulation d'un débranchement de 13 s pour relancer la page")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 13.0) { [weak self] in
             self?.suppressDevices = false
         }
     }
@@ -356,6 +361,21 @@ final class HarmonyHID {
             if request.count > 2 && request[0] == 0xFF && request[1] == 0x01 {
                 lastOpenSeq = request[2]        // ouverture : mémorise la séquence
             }
+            // Poignée de main (`FF FF … 66`) : la télécommande remet son compteur
+            // de séquence à zéro. Si on continue à incrémenter le nôtre, on lui
+            // envoie des numéros qu'elle n'attend plus : elle refuse, puis se
+            // fige (écritures 0xE00002D6 en boucle).
+            // Ouverture en écriture : la taille à écrire est portée par la
+            // REQUÊTE (`57 00 04 <taille BE32>`), pas par la réponse — celle-ci
+            // donne la taille DÉJÀ présente sur la télécommande.
+            if let size = Self.writeSizeInOpen(request) {
+                declaredWriteSize = size
+            }
+            if request.count > 2 && request[0] == 0xFF && request[1] == 0xFF {
+                log("poignée de main détectée : compteur de séquence remis à zéro")
+                seqCounter = 0
+                lastHandle = 0
+            }
             // Correction du handle et, pour les accusés d'écriture, de la séquence.
             var patched = Self.patchHandle(request, handle: lastHandle)
             if patched.changed {
@@ -366,7 +386,12 @@ final class HarmonyHID {
             // Le template `saveconfigchanged` termine toute écriture par un paquet
             // de fin `0x7E`. La page omet ce paquet : la télécommande attend sa
             // réception et refuse ensuite la fermeture (`ff 07 ff`).
-            let completed = Self.appendDonePacket(request, counter: seqCounter)
+            // Le paquet de fin n'est ajouté QUE si la trame contient déjà toutes
+            // les données annoncées à l'ouverture : l'insérer au milieu d'un
+            // transfert incomplet fait croire à la télécommande que l'écriture
+            // est terminée et la fige (écritures 0xE00002D6 ensuite).
+            let completed = Self.appendDonePacket(request, counter: seqCounter,
+                                                  declaredSize: declaredWriteSize)
             if completed.added {
                 log("paquet de fin 0x7E ajouté (marqueur 0xFE, sans consommation de séquence)")
                 request = completed.data
@@ -480,6 +505,7 @@ final class HarmonyHID {
                 if out.count >= 6 && out[0] == 0xFF && out[1] == 0x01 {
                     lastHandle = out[5]
                 }
+
                 log("EXEC \(deviceId): \(out.count)o -> \(hex.prefix(48))")
             }
             completion(hex)
@@ -524,6 +550,21 @@ final class HarmonyHID {
     /// Renumérote une trame d'écriture (`FF 03 …`) pour que sa séquence suive
     /// immédiatement celle de l'ouverture. La page l'avance d'un cran de trop,
     /// ce que la télécommande refuse (`ff 03 ff`).
+    /// Extrait la taille à écrire d'une requête d'ouverture
+    /// (`… 57 00 04 <taille BE32>`), ou nil si ce n'est pas une écriture.
+    static func writeSizeInOpen(_ raw: [UInt8]) -> Int? {
+        guard raw.count > 8, raw[0] == 0xFF, raw[1] == 0x01 else { return nil }
+        var index = 4
+        while index + 8 < raw.count {
+            if raw[index] == 0x57, raw[index + 1] == 0x00, raw[index + 2] == 0x04 {
+                return Int(UInt32(raw[index + 3]) << 24 | UInt32(raw[index + 4]) << 16
+                           | UInt32(raw[index + 5]) << 8 | UInt32(raw[index + 6]))
+            }
+            index += 1
+        }
+        return nil
+    }
+
     /// Remplace le handle d'une trame sortante par celui annoncé par la
     /// télécommande : octet 5 pour les crédits (`FF 04`) et accusés d'écriture
     /// (`FF 03`), octet 4 pour les fermetures (`FF 07`).
@@ -547,8 +588,16 @@ final class HarmonyHID {
     }
 
     /// Ajoute le paquet de fin `0x7E` manquant à une trame d'écriture (`FF 03`).
-    static func appendDonePacket(_ raw: [UInt8], counter: UInt8) -> (data: [UInt8], added: Bool, sequence: UInt8) {
+    static func appendDonePacket(_ raw: [UInt8], counter: UInt8,
+                                 declaredSize: Int) -> (data: [UInt8], added: Bool, sequence: UInt8) {
         guard raw.count >= 128, raw[0] == 0xFF, raw[1] == 0x03 else { return (raw, false, 0) }
+        // Paquets de données présents après le paquet de commande.
+        let dataPackets = max(raw.count / 64 - 1, 0)
+        let carried = dataPackets * 62
+        guard declaredSize <= 0 || carried >= declaredSize else {
+            log("paquet de fin NON ajouté : \(carried)/\(declaredSize) octets seulement — transfert incomplet")
+            return (raw, false, 0)
+        }
         // Déjà terminée par un paquet de fin ?
         var index = 64
         while index < raw.count {

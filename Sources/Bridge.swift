@@ -514,7 +514,9 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
                 if s.contains("RECONNECT") && !(self?.nudgeInFlight ?? false) {
                     self?.nudgeInFlight = true
                     self?.hid.nudgeReconnect()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                    // Le blocage doit couvrir les 13 s d'absence simulée,
+                    // sinon une seconde relance partirait pendant la première.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
                         self?.nudgeInFlight = false
                     }
                 }
