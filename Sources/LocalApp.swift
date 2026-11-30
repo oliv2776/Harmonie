@@ -1,31 +1,34 @@
 import Cocoa
 
-/// **Application locale Harmony** — fonctionne sans page web et sans serveur
-/// Logitech.
+/// **Application locale Harmony** — reproduit les fonctions essentielles de
+/// Harmony Desktop **sans page web ni serveur Logitech**.
 ///
-/// Quatre sections, accessibles par la barre latérale :
+/// Sections :
+///   • Télécommande  — détection USB, état lu par le protocole, sauvegarde.
+///   • Appareils     — liste éditable (renommer, supprimer).
+///   • Activités     — liste éditable (renommer, supprimer).
+///   • Configuration — chargement, enregistrement, écriture vers la télécommande.
 ///
-///   1. Télécommande  — détection USB, état lu par le protocole, sauvegarde.
-///   2. Configuration — chargement d'une configuration capturée, inventaire.
-///   3. Appareils     — appareils et commandes, édition du nom.
-///   4. Activités     — activités et édition du nom.
-///
-/// Le bouton « Écrire dans la télécommande » reste désactivé tant qu'une
-/// configuration n'est pas chargée ; il demande une confirmation explicite.
+/// Une configuration se charge depuis les fichiers capturés lors d'une
+/// synchronisation (`~/Library/Application Support/HarmonyNative/configuration`),
+/// puis se modifie et s'écrit localement.
 final class LocalApp: NSObject, NSWindowDelegate {
 
     private let hid: HarmonyHID
 
     private var window: NSWindow?
     private var sideBar: NSTableView?
-    private var contenu: NSTextView?
+    private var tableau: NSTableView?
+    private var texte: NSTextView?
     private var statut: NSTextField?
+    private var barreActions: NSStackView?
     private var timer: Timer?
 
-    private let sections = ["Télécommande", "Configuration", "Appareils", "Activités"]
+    private let sections = ["Télécommande", "Appareils", "Activités", "Configuration"]
     private var selection = 0
 
-    /// Configuration chargée (JSON décodé) et son chemin.
+    /// Éléments affichés dans la section courante (appareils ou activités).
+    private var elements: [[String: Any]] = []
     private var configuration: [String: Any]?
     private var cheminConfiguration: URL?
 
@@ -43,7 +46,7 @@ final class LocalApp: NSObject, NSWindowDelegate {
             return
         }
 
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 660),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 680),
                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
         w.title = "Harmony local"
@@ -54,7 +57,7 @@ final class LocalApp: NSObject, NSWindowDelegate {
         let racine = NSView(frame: w.contentView!.bounds)
         racine.autoresizingMask = [.width, .height]
 
-        // ── Barre latérale ───────────────────────────────────────────────
+        // Barre latérale
         let liste = NSTableView()
         liste.headerView = nil
         liste.rowSizeStyle = .medium
@@ -63,16 +66,17 @@ final class LocalApp: NSObject, NSWindowDelegate {
         liste.addTableColumn(colonne)
         liste.dataSource = self
         liste.delegate = self
+        liste.tag = 1
         liste.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-
-        let defilementLaterale = NSScrollView()
-        defilementLaterale.translatesAutoresizingMaskIntoConstraints = false
-        defilementLaterale.hasVerticalScroller = true
-        defilementLaterale.drawsBackground = false
-        defilementLaterale.documentView = liste
         sideBar = liste
 
-        // ── Contenu ──────────────────────────────────────────────────────
+        let defilementLateral = NSScrollView()
+        defilementLateral.translatesAutoresizingMaskIntoConstraints = false
+        defilementLateral.hasVerticalScroller = true
+        defilementLateral.drawsBackground = false
+        defilementLateral.documentView = liste
+
+        // Zone centrale : texte d'un côté, tableau de l'autre (même emplacement)
         let defilement = NSScrollView()
         defilement.translatesAutoresizingMaskIntoConstraints = false
         defilement.hasVerticalScroller = true
@@ -82,20 +86,32 @@ final class LocalApp: NSObject, NSWindowDelegate {
         tv.isEditable = false
         tv.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         tv.textContainerInset = NSSize(width: 12, height: 12)
-        defilement.documentView = tv
-        contenu = tv
+        texte = tv
 
-        // ── Barre d'actions ──────────────────────────────────────────────
+        let tab = NSTableView()
+        tab.usesAlternatingRowBackgroundColors = true
+        tab.rowSizeStyle = .medium
+        tab.allowsMultipleSelection = false
+        tab.dataSource = self
+        tab.delegate = self
+        tab.tag = 2
+        tab.doubleAction = #selector(actionRenommer)
+        tab.target = self
+        let colNom = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("nom"))
+        colNom.title = "Nom"; colNom.width = 430
+        let colDetail = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("detail"))
+        colDetail.title = "Détail"; colDetail.width = 380
+        tab.addTableColumn(colNom); tab.addTableColumn(colDetail)
+        tableau = tab
+
+        defilement.documentView = tv
+
+        // Barre d'actions
         let barre = NSStackView()
         barre.orientation = .horizontal
-        barre.spacing = 10
+        barre.spacing = 8
         barre.translatesAutoresizingMaskIntoConstraints = false
-        let bEtat = NSButton(title: "Lire l'état", target: self, action: #selector(actionEtat))
-        let bSauver = NSButton(title: "Sauvegarder", target: self, action: #selector(actionSauvegarde))
-        let bCharger = NSButton(title: "Charger une configuration…", target: self, action: #selector(actionCharger))
-        let bEcrire = NSButton(title: "Écrire dans la télécommande", target: self, action: #selector(actionEcrire))
-        bEcrire.bezelColor = .systemOrange
-        [bEtat, bSauver, bCharger, bEcrire].forEach { barre.addArrangedSubview($0) }
+        barreActions = barre
 
         let pied = NSTextField(labelWithString: "")
         pied.translatesAutoresizingMaskIntoConstraints = false
@@ -103,19 +119,19 @@ final class LocalApp: NSObject, NSWindowDelegate {
         pied.textColor = .secondaryLabelColor
         statut = pied
 
-        racine.addSubview(defilementLaterale)
+        racine.addSubview(defilementLateral)
         racine.addSubview(defilement)
         racine.addSubview(barre)
         racine.addSubview(pied)
 
         NSLayoutConstraint.activate([
-            defilementLaterale.topAnchor.constraint(equalTo: racine.topAnchor, constant: 10),
-            defilementLaterale.leadingAnchor.constraint(equalTo: racine.leadingAnchor, constant: 10),
-            defilementLaterale.bottomAnchor.constraint(equalTo: pied.topAnchor, constant: -10),
-            defilementLaterale.widthAnchor.constraint(equalToConstant: 180),
+            defilementLateral.topAnchor.constraint(equalTo: racine.topAnchor, constant: 10),
+            defilementLateral.leadingAnchor.constraint(equalTo: racine.leadingAnchor, constant: 10),
+            defilementLateral.bottomAnchor.constraint(equalTo: pied.topAnchor, constant: -10),
+            defilementLateral.widthAnchor.constraint(equalToConstant: 180),
 
             defilement.topAnchor.constraint(equalTo: racine.topAnchor, constant: 10),
-            defilement.leadingAnchor.constraint(equalTo: defilementLaterale.trailingAnchor, constant: 10),
+            defilement.leadingAnchor.constraint(equalTo: defilementLateral.trailingAnchor, constant: 10),
             defilement.trailingAnchor.constraint(equalTo: racine.trailingAnchor, constant: -10),
             defilement.bottomAnchor.constraint(equalTo: barre.topAnchor, constant: -10),
 
@@ -130,6 +146,8 @@ final class LocalApp: NSObject, NSWindowDelegate {
         w.contentView = racine
         window = w
         w.makeKeyAndOrderFront(nil)
+        // garde une référence au défilement pour permuter documentView
+        defilementCentral = defilement
 
         rafraichir()
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
@@ -137,234 +155,258 @@ final class LocalApp: NSObject, NSWindowDelegate {
         }
     }
 
+    private var defilementCentral: NSScrollView?
+
     func windowWillClose(_ notification: Notification) {
-        timer?.invalidate()
-        timer = nil
+        timer?.invalidate(); timer = nil
         window = nil
+    }
+
+    // MARK: - Construction des barres d'action
+
+    private func bouton(_ titre: String, _ action: Selector) -> NSButton {
+        NSButton(title: titre, target: self, action: action)
+    }
+
+    private func installerActions() {
+        guard let barre = barreActions else { return }
+        barre.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        switch selection {
+        case 0:
+            barre.addArrangedSubview(bouton("Lire l'état", #selector(actionEtat)))
+            barre.addArrangedSubview(bouton("Sauvegarder", #selector(actionSauvegarde)))
+        case 1:
+            barre.addArrangedSubview(bouton("Renommer", #selector(actionRenommer)))
+            barre.addArrangedSubview(bouton("Supprimer", #selector(actionSupprimer)))
+            barre.addArrangedSubview(bouton("Enregistrer la configuration", #selector(actionEnregistrer)))
+        case 2:
+            barre.addArrangedSubview(bouton("Renommer", #selector(actionRenommer)))
+            barre.addArrangedSubview(bouton("Supprimer", #selector(actionSupprimer)))
+            barre.addArrangedSubview(bouton("Enregistrer la configuration", #selector(actionEnregistrer)))
+        default:
+            barre.addArrangedSubview(bouton("Charger…", #selector(actionCharger)))
+            barre.addArrangedSubview(bouton("Enregistrer", #selector(actionEnregistrer)))
+            let ecrire = bouton("Écrire dans la télécommande", #selector(actionEcrire))
+            ecrire.bezelColor = .systemOrange
+            barre.addArrangedSubview(ecrire)
+        }
     }
 
     // MARK: - Actions
 
     @objc private func actionEtat() {
         guard let deviceId = hid.firstReadyDeviceId() else {
-            afficher("Télécommande non détectée.\nBranchez-la en USB, puis réessayez.")
+            afficherTexte("Télécommande non détectée.\nBranchez-la en USB, puis réessayez.")
             return
         }
-        afficher("Lecture de l'état…")
+        afficherTexte("Lecture de l'état…")
         hid.readRemoteFile(deviceId: deviceId, path: "/sys/sysinfo") { [weak self] data in
             guard let self else { return }
             guard let data, !data.isEmpty else {
-                self.afficher("Aucune réponse de la télécommande.\n"
-                            + "Utilisez Session → Réarmer la télécommande, puis réessayez.")
+                self.afficherTexte("Aucune réponse de la télécommande.\n"
+                                 + "Session → Réarmer la télécommande, puis réessayez.")
                 return
             }
-            self.afficher("ÉTAT DE LA TÉLÉCOMMANDE\n"
-                        + String(repeating: "─", count: 44) + "\n"
-                        + String(decoding: data, as: UTF8.self))
+            self.afficherTexte("ÉTAT DE LA TÉLÉCOMMANDE\n" + String(repeating: "─", count: 44)
+                             + "\n" + String(decoding: data, as: UTF8.self))
         }
     }
 
     @objc private func actionSauvegarde() {
         guard let deviceId = hid.firstReadyDeviceId() else {
-            afficher("Télécommande non détectée : sauvegarde impossible.")
+            afficherTexte("Télécommande non détectée : sauvegarde impossible.")
             return
         }
-        let dossier = LocalApp.dossierSauvegardes
-        let horodatage = ISO8601DateFormatter().string(from: Date())
-            .replacingOccurrences(of: ":", with: "-")
-        let destination = dossier.appendingPathComponent(horodatage)
+        let horodatage = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let destination = LocalApp.dossierSauvegardes.appendingPathComponent(horodatage)
         try? FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         hid.readRemoteFile(deviceId: deviceId, path: "/sys/sysinfo") { data in
-            if let data, !data.isEmpty {
-                try? data.write(to: destination.appendingPathComponent("sysinfo"))
-            }
+            if let data, !data.isEmpty { try? data.write(to: destination.appendingPathComponent("sysinfo")) }
         }
         log("sauvegarde locale: \(destination.path)")
-        afficher("SAUVEGARDE LANCÉE\n" + String(repeating: "─", count: 44)
-               + "\n\(destination.path)\n\nRelancez « Charger une configuration » pour voir le résultat.")
+        afficherTexte("SAUVEGARDE LANCÉE\n" + String(repeating: "─", count: 44) + "\n\(destination.path)")
     }
 
     @objc private func actionCharger() {
         let panneau = NSOpenPanel()
         panneau.canChooseFiles = true
-        panneau.canChooseDirectories = false
         panneau.allowsMultipleSelection = false
         panneau.message = "Choisissez une configuration capturée (configuration-*.json)"
-        if let dossier = Optional(LocalApp.dossierConfiguration), FileManager.default.fileExists(atPath: dossier.path) {
-            panneau.directoryURL = dossier
+        if FileManager.default.fileExists(atPath: LocalApp.dossierConfiguration.path) {
+            panneau.directoryURL = LocalApp.dossierConfiguration
         }
         guard panneau.runModal() == .OK, let url = panneau.url else { return }
         charger(url)
     }
 
+    @objc private func actionEnregistrer() {
+        guard let configuration else {
+            alerte("Aucune configuration", "Chargez d'abord une configuration capturée.")
+            return
+        }
+        let panneau = NSSavePanel()
+        panneau.nameFieldStringValue = "configuration-modifiee.json"
+        panneau.directoryURL = LocalApp.dossierConfiguration
+        guard panneau.runModal() == .OK, let url = panneau.url else { return }
+        guard let data = try? JSONSerialization.data(withJSONObject: configuration,
+                                                     options: [.prettyPrinted, .sortedKeys]) else {
+            alerte("Enregistrement impossible", "La configuration n'a pas pu être convertie.")
+            return
+        }
+        do {
+            try data.write(to: url)
+            cheminConfiguration = url
+            alerte("Enregistré", "Configuration écrite dans\n\(url.lastPathComponent)")
+            rafraichir()
+        } catch {
+            alerte("Enregistrement impossible", error.localizedDescription)
+        }
+    }
+
+    @objc private func actionRenommer() {
+        guard let element = elementSelectionne() else { return }
+        let cle = selection == 1 ? "Name" : "ActivityDisplayName"
+        let actuel = (element[cle] as? String) ?? ""
+        guard let nouveau = demandeTexte("Nouveau nom", actuel) else { return }
+        modifierElement { e in e[cle] = nouveau }
+        rafraichir()
+    }
+
+    @objc private func actionSupprimer() {
+        guard let index = tableau?.selectedRow, index >= 0, index < elements.count else { return }
+        let nom = selection == 1
+            ? (elements[index]["Name"] as? String ?? "cet appareil")
+            : (elements[index]["ActivityDisplayName"] as? String ?? "cette activité")
+        let a = NSAlert()
+        a.messageText = "Supprimer « \(nom) » ?"
+        a.informativeText = "La suppression est locale : rien n'est envoyé avant « Écrire dans la télécommande »."
+        a.alertStyle = .warning
+        a.addButton(withTitle: "Supprimer")
+        a.addButton(withTitle: "Annuler")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        supprimerElement(index)
+        rafraichir()
+    }
+
     @objc private func actionEcrire() {
-        guard let configuration, let chemin = cheminConfiguration else {
-            alerte("Aucune configuration chargée",
-                   "Chargez d'abord une configuration capturée lors d'une synchronisation.")
+        guard let chemin = cheminConfiguration else {
+            alerte("Aucune configuration", "Chargez une configuration avant d'écrire.")
             return
         }
         guard hid.firstReadyDeviceId() != nil else {
             alerte("Télécommande non détectée", "Branchez la télécommande en USB.")
             return
         }
-        let reponse = alerteAvecChoix(
-            "Écrire dans la télécommande ?",
-            "Cette opération envoie la configuration de\n\(chemin.lastPathComponent)\n\n"
-          + "dans la télécommande, sans passer par les serveurs Logitech.\n\n"
-          + "⚠️ Une configuration inadaptée peut désactiver la télécommande.\n"
-          + "Une sauvegarde préalable est recommandée.")
-        guard reponse else { return }
-        _ = configuration
+        let a = NSAlert()
+        a.messageText = "Écrire dans la télécommande ?"
+        a.informativeText = "La configuration de\n\(chemin.lastPathComponent)\nsera envoyée dans la "
+            + "télécommande, sans serveur Logitech.\n\n"
+            + "⚠️ Une configuration inadaptée peut désactiver la télécommande.\n"
+            + "Une sauvegarde préalable est recommandée."
+        a.alertStyle = .critical
+        a.addButton(withTitle: "Écrire")
+        a.addButton(withTitle: "Annuler")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
         ecrireConfiguration(chemin)
     }
 
-    // MARK: - Écriture (protocole local)
+    // MARK: - Écriture
 
-    /// Rejoue la configuration vers la télécommande par `/sys/hlapi`.
-    ///
-    /// Le format est celui observé sur l'application officielle : une écriture
-    /// `vnd.logitech.proxy/vnd.logitech.response?write&sessionId=…&responses=…`
-    /// suivie du corps encodé en URL, annoncé par `Content-Length`.
     private func ecrireConfiguration(_ fichier: URL) {
-        guard let deviceId = hid.firstReadyDeviceId() else { return }
-        guard let donnees = try? Data(contentsOf: fichier),
-              let texte = String(data: donnees, encoding: .utf8) else {
-            alerte("Lecture impossible", "Le fichier n'a pas pu être lu.")
-            return
+        guard let deviceId = hid.firstReadyDeviceId(),
+              let donnees = try? Data(contentsOf: fichier),
+              let contenu = String(data: donnees, encoding: .utf8) else {
+            alerte("Écriture impossible", "Configuration ou télécommande indisponible."); return
         }
-        let encode = texte.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? texte
+        let encode = contenu.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? contenu
         let session = UUID().uuidString
-
-        // 1) annonce de la taille
-        let annonce = "Content-Length: \(encode.utf8.count)"
-        hid.writeHLAPI(deviceId: deviceId, texte: annonce) { [weak self] ok1 in
+        hid.writeHLAPI(deviceId: deviceId, texte: "Content-Length: \(encode.utf8.count)") { [weak self] ok in
             guard let self else { return }
-            guard ok1 else {
-                self.alerte("Écriture refusée", "La télécommande n'a pas accepté l'annonce de taille.")
-                return
-            }
-            // 2) en-tête puis corps, par morceaux de 62 octets (taille d'un paquet)
-            let entete = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId=\(session)&responses="
-            let charge = entete + encode
+            guard ok else { self.alerte("Refusé", "La télécommande a refusé l'annonce de taille."); return }
+            let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId=\(session)&responses=" + encode
             self.hid.writeHLAPI(deviceId: deviceId, texte: charge) { ok2 in
-                if ok2 {
-                    self.afficher("ÉCRITURE ENVOYÉE\n" + String(repeating: "─", count: 44)
-                                + "\n\(charge.utf8.count) octets transmis.\n\n"
-                                + "Vérifiez le comportement de la télécommande ; "
-                                + "en cas de problème, restaurez une sauvegarde antérieure.")
-                } else {
-                    self.alerte("Écriture interrompue",
-                                "La télécommande a refusé le transfert. Réarmez-la puis réessayez.")
-                }
+                self.afficherTexte(ok2
+                    ? "ÉCRITURE ENVOYÉE\n" + String(repeating: "─", count: 44)
+                      + "\n\(charge.utf8.count) octets transmis.\n\nVérifiez la télécommande ; "
+                      + "en cas de problème, restaurez une sauvegarde antérieure."
+                    : "ÉCRITURE REFUSÉE\nRéarmez la télécommande (Session → Réarmer) puis réessayez.")
             }
         }
     }
 
-    // MARK: - Affichage
+    // MARK: - Sections
 
     private func rafraichir() {
+        installerActions()
+        let montreTableau = (selection == 1 || selection == 2)
+        defilementCentral?.documentView = montreTableau ? tableau : texte
+        tableau?.isHidden = !montreTableau
         switch selection {
         case 0: contenuTelecommande()
-        case 1: contenuConfiguration()
-        case 2: contenuAppareils()
-        default: contenuActivites()
+        case 1: contenuListe(appareils: true)
+        case 2: contenuListe(appareils: false)
+        default: contenuConfiguration()
         }
         majStatut()
     }
 
     private func contenuTelecommande() {
         var t = ["TÉLÉCOMMANDE", String(repeating: "═", count: 44), ""]
-        if let id = hid.firstReadyDeviceId() {
-            t.append("État : DÉTECTÉE (\(id))")
-        } else {
-            t.append("État : NON DÉTECTÉE")
-        }
+        t.append(hid.firstReadyDeviceId().map { "État : DÉTECTÉE (\($0))" } ?? "État : NON DÉTECTÉE")
         t.append("")
         t.append("Sauvegardes d'état :")
-        let sauvegardes = (try? FileManager.default
-            .contentsOfDirectory(atPath: LocalApp.dossierSauvegardes.path)) ?? []
-        t.append(sauvegardes.isEmpty ? "  (aucune)" :
-                 sauvegardes.sorted().suffix(6).map { "  • \($0)" }.joined(separator: "\n"))
+        let s = (try? FileManager.default.contentsOfDirectory(atPath: LocalApp.dossierSauvegardes.path)) ?? []
+        t.append(s.isEmpty ? "  (aucune)" : s.sorted().suffix(6).map { "  • \($0)" }.joined(separator: "\n"))
         t.append("")
         t.append("« Lire l'état » interroge la télécommande par le protocole USB.")
         t.append("« Sauvegarder » archive cet état sur le Mac.")
-        afficher(t.joined(separator: "\n"))
+        afficherTexte(t.joined(separator: "\n"))
+    }
+
+    private func contenuListe(appareils: Bool) {
+        elements = appareils ? (listeAppareils() ?? []) : (listeActivites() ?? [])
+        tableau?.reloadData()
+        if elements.isEmpty {
+            afficherTexte(configuration == nil
+                ? "Chargez une configuration (section Configuration) pour voir \(appareils ? "les appareils" : "les activités")."
+                : "Aucun élément.")
+        }
     }
 
     private func contenuConfiguration() {
         var t = ["CONFIGURATION", String(repeating: "═", count: 44), ""]
-        if let chemin = cheminConfiguration, let config = configuration {
+        if let config = configuration, let chemin = cheminConfiguration {
             let ressources = (config["responses"] as? [[String: Any]]) ?? []
             t.append("Fichier : \(chemin.lastPathComponent)")
             t.append("Ressources : \(ressources.count)")
             t.append("")
             for r in ressources {
                 let uri = (r["uri"] as? String ?? "?").replacingOccurrences(of: "harmony://", with: "")
-                let res = (r["resource"] as? [String: Any]) ?? [:]
-                let volumes = res.map { "\($0.key)=\(($0.value as? [Any])?.count ?? 0)" }
                 t.append("  • \(uri)")
-                if !volumes.isEmpty { t.append("      \(volumes.joined(separator: "  "))") }
             }
         } else {
             t.append("Aucune configuration chargée.")
             t.append("")
-            t.append("Configurations capturées :")
-            let fichiers = LocalApp.fichiersConfiguration
-            t.append(fichiers.isEmpty ? "  (aucune)" :
-                     fichiers.suffix(8).map { "  • \($0.lastPathComponent)" }.joined(separator: "\n"))
-            t.append("")
-            t.append("Utilisez « Charger une configuration… » pour en ouvrir une.")
+            t.append("Capturées :")
+            let f = LocalApp.fichiersConfiguration
+            t.append(f.isEmpty ? "  (aucune)" :
+                     f.suffix(8).map { "  • \($0.lastPathComponent)" }.joined(separator: "\n"))
         }
-        afficher(t.joined(separator: "\n"))
+        afficherTexte(t.joined(separator: "\n"))
     }
 
-    private func contenuAppareils() {
-        var t = ["APPAREILS", String(repeating: "═", count: 44), ""]
-        guard let appareils = appareils() , !appareils.isEmpty else {
-            t.append(configuration == nil
-                     ? "Chargez une configuration pour voir les appareils."
-                     : "Aucun appareil dans cette configuration.")
-            afficher(t.joined(separator: "\n")); return
-        }
-        for (i, a) in appareils.enumerated() {
-            let nom = a["Name"] as? String ?? a["ModelNumber"] as? String ?? "appareil \(i + 1)"
-            let fab = a["Manufacturer"] as? String ?? ""
-            let cmds = (a["Commands"] as? [Any])?.count ?? 0
-            t.append("  \(i + 1). \(fab) \(nom)  —  \(cmds) commandes")
-        }
-        afficher(t.joined(separator: "\n"))
-    }
-
-    private func contenuActivites() {
-        var t = ["ACTIVITÉS", String(repeating: "═", count: 44), ""]
-        guard let activites = activites(), !activites.isEmpty else {
-            t.append(configuration == nil
-                     ? "Chargez une configuration pour voir les activités."
-                     : "Aucune activité dans cette configuration.")
-            afficher(t.joined(separator: "\n")); return
-        }
-        for (i, a) in activites.enumerated() {
-            let nom = a["ActivityDisplayName"] as? String
-                   ?? a["Name"] as? String ?? "activité \(i + 1)"
-            let ordre = a["ActivityOrder"] as? Int ?? 0
-            t.append("  \(i + 1). \(nom)  (ordre \(ordre))")
-        }
-        afficher(t.joined(separator: "\n"))
-    }
-
-    private func afficher(_ texte: String) {
-        contenu?.string = texte
+    private func afficherTexte(_ t: String) {
+        texte?.string = t
+        if selection == 1 || selection == 2 { defilementCentral?.documentView = texte }
     }
 
     private func majStatut() {
-        if let id = hid.firstReadyDeviceId() {
-            statut?.stringValue = "Télécommande détectée — \(id) · mode local, sans serveur"
-        } else {
-            statut?.stringValue = "Aucune télécommande détectée · mode local, sans serveur"
-        }
+        statut?.stringValue = hid.firstReadyDeviceId().map {
+            "Télécommande détectée — \($0) · mode local, sans serveur"
+        } ?? "Aucune télécommande détectée · mode local, sans serveur"
     }
 
-    // MARK: - Données
+    // MARK: - Modèle
 
     private func charger(_ url: URL) {
         guard let data = try? Data(contentsOf: url),
@@ -377,18 +419,64 @@ final class LocalApp: NSObject, NSWindowDelegate {
         rafraichir()
     }
 
-    private func appareils() -> [[String: Any]]? {
+    private func elementSelectionne() -> [String: Any]? {
+        guard let i = tableau?.selectedRow, i >= 0, i < elements.count else { return nil }
+        return elements[i]
+    }
+
+    /// Applique une modification à la ressource correspondante du JSON.
+    private func modifierElement(_ modification: (inout [String: Any]) -> Void) {
+        guard let index = tableau?.selectedRow, index >= 0, index < elements.count,
+              let ressources = configuration?["responses"] as? [[String: Any]] else { return }
+        let cible = selection == 1 ? "DeviceList" : "ActivityList"
+        for (i, r) in ressources.enumerated() {
+            guard let uri = r["uri"] as? String, uri.contains(cible),
+                  var res = r["resource"] as? [String: Any] else { continue }
+            let cle = selection == 1 ? "DevicesWithFeatures" : "Activities"
+            guard var liste = res[cle] as? [[String: Any]], index < liste.count else { continue }
+            if selection == 1 {
+                var appareil = liste[index]["Device"] as? [String: Any] ?? [:]
+                modification(&appareil)
+                liste[index]["Device"] = appareil
+            } else {
+                modification(&liste[index])
+            }
+            res[cle] = liste
+            var nouvelle = ressources
+            nouvelle[i]["resource"] = res
+            configuration?["responses"] = nouvelle
+            return
+        }
+    }
+
+    private func supprimerElement(_ index: Int) {
+        guard let ressources = configuration?["responses"] as? [[String: Any]] else { return }
+        let cible = selection == 1 ? "DeviceList" : "ActivityList"
+        for (i, r) in ressources.enumerated() {
+            guard let uri = r["uri"] as? String, uri.contains(cible),
+                  var res = r["resource"] as? [String: Any] else { continue }
+            let cle = selection == 1 ? "DevicesWithFeatures" : "Activities"
+            guard var liste = res[cle] as? [[String: Any]], index < liste.count else { continue }
+            liste.remove(at: index)
+            res[cle] = liste
+            var nouvelle = ressources
+            nouvelle[i]["resource"] = res
+            configuration?["responses"] = nouvelle
+            return
+        }
+    }
+
+    private func listeAppareils() -> [[String: Any]]? {
         guard let ressources = configuration?["responses"] as? [[String: Any]] else { return nil }
         for r in ressources {
             guard let uri = r["uri"] as? String, uri.contains("DeviceList") else { continue }
             let res = r["resource"] as? [String: Any] ?? [:]
-            let liste = res["DevicesWithFeatures"] as? [[String: Any]] ?? []
-            return liste.compactMap { $0["Device"] as? [String: Any] }
+            return res["DevicesWithFeatures"] as? [[String: Any]] ?? []
         }
         return nil
     }
 
-    private func activites() -> [[String: Any]]? {
+    private func listeActivites() -> [[String: Any]]? {
         guard let ressources = configuration?["responses"] as? [[String: Any]] else { return nil }
         for r in ressources {
             guard let uri = r["uri"] as? String, uri.contains("ActivityList") else { continue }
@@ -404,45 +492,44 @@ final class LocalApp: NSObject, NSWindowDelegate {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/HarmonyNative/configuration")
     }
-
     static var dossierSauvegardes: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/HarmonyNative/sauvegardes")
     }
-
     static var fichiersConfiguration: [URL] {
         let noms = (try? FileManager.default.contentsOfDirectory(atPath: dossierConfiguration.path)) ?? []
         return noms.filter { $0.hasSuffix(".json") }.sorted()
             .map { dossierConfiguration.appendingPathComponent($0) }
     }
 
-    private func alerte(_ titre: String, _ texte: String) {
+    private func demandeTexte(_ titre: String, _ valeur: String) -> String? {
         let a = NSAlert()
         a.messageText = titre
-        a.informativeText = texte
-        a.alertStyle = .warning
-        a.addButton(withTitle: "OK")
-        a.runModal()
+        let champ = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        champ.stringValue = valeur
+        a.accessoryView = champ
+        a.addButton(withTitle: "Valider")
+        a.addButton(withTitle: "Annuler")
+        guard a.runModal() == .alertFirstButtonReturn else { return nil }
+        let t = champ.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
-    private func alerteAvecChoix(_ titre: String, _ texte: String) -> Bool {
-        let a = NSAlert()
-        a.messageText = titre
-        a.informativeText = texte
-        a.alertStyle = .critical
-        a.addButton(withTitle: "Écrire")
-        a.addButton(withTitle: "Annuler")
-        return a.runModal() == .alertFirstButtonReturn
+    private func alerte(_ titre: String, _ texte: String) {
+        let a = NSAlert(); a.messageText = titre; a.informativeText = texte
+        a.alertStyle = .warning; a.addButton(withTitle: "OK"); a.runModal()
     }
 }
 
 // MARK: - TableView
 
 extension LocalApp: NSTableViewDataSource, NSTableViewDelegate {
-    func numberOfRows(in tableView: NSTableView) -> Int { sections.count }
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        tableView.tag == 1 ? sections.count : elements.count
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let identifiant = NSUserInterfaceItemIdentifier("cellule")
+        let identifiant = NSUserInterfaceItemIdentifier("cellule\(tableView.tag)")
         let cellule = tableView.makeView(withIdentifier: identifiant, owner: self) as? NSTableCellView
             ?? NSTableCellView()
         if cellule.textField == nil {
@@ -450,17 +537,46 @@ extension LocalApp: NSTableViewDataSource, NSTableViewDelegate {
             champ.translatesAutoresizingMaskIntoConstraints = false
             cellule.addSubview(champ)
             NSLayoutConstraint.activate([
-                champ.leadingAnchor.constraint(equalTo: cellule.leadingAnchor, constant: 8),
+                champ.leadingAnchor.constraint(equalTo: cellule.leadingAnchor, constant: 6),
+                champ.trailingAnchor.constraint(equalTo: cellule.trailingAnchor, constant: -6),
                 champ.centerYAnchor.constraint(equalTo: cellule.centerYAnchor),
             ])
             cellule.textField = champ
         }
-        cellule.textField?.stringValue = sections[row]
+        if tableView.tag == 1 {
+            cellule.textField?.stringValue = sections[row]
+            return cellule
+        }
+        guard row < elements.count else { return cellule }
+        let e = elements[row]
+        if tableColumn?.identifier.rawValue == "nom" {
+            if selection == 1 {
+                let d = e["Device"] as? [String: Any] ?? [:]
+                cellule.textField?.stringValue = (d["Name"] as? String)
+                    ?? "\(d["Manufacturer"] as? String ?? "") \(d["ModelNumber"] as? String ?? "")"
+                        .trimmingCharacters(in: .whitespaces)
+            } else {
+                cellule.textField?.stringValue = (e["ActivityDisplayName"] as? String)
+                    ?? (e["Name"] as? String) ?? "sans nom"
+            }
+        } else {
+            if selection == 1 {
+                let d = e["Device"] as? [String: Any] ?? [:]
+                let cmds = (e["Commands"] as? [Any])?.count ?? 0
+                cellule.textField?.stringValue = "\(d["Manufacturer"] as? String ?? "?") · "
+                    + "\(d["ModelNumber"] as? String ?? "?") · \(cmds) commandes"
+            } else {
+                cellule.textField?.stringValue = "ordre \(e["ActivityOrder"] as? Int ?? 0)"
+            }
+        }
         return cellule
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        selection = max(0, sideBar?.selectedRow ?? 0)
-        rafraichir()
+        guard let table = notification.object as? NSTableView else { return }
+        if table.tag == 1 {
+            selection = max(0, table.selectedRow)
+            rafraichir()
+        }
     }
 }
