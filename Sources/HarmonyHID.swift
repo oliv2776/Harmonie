@@ -319,11 +319,10 @@ final class HarmonyHID {
             // Le template `saveconfigchanged` termine toute écriture par un paquet
             // de fin `0x7E`. La page omet ce paquet : la télécommande attend sa
             // réception et refuse ensuite la fermeture (`ff 07 ff`).
-            var completed = Self.appendDonePacket(request, counter: seqCounter)
+            let completed = Self.appendDonePacket(request, counter: seqCounter)
             if completed.added {
-                log("paquet de fin 0x7E ajouté (séquence \(completed.sequence))")
+                log("paquet de fin 0x7E ajouté (marqueur 0xFE, sans consommation de séquence)")
                 request = completed.data
-                seqCounter = (completed.sequence &+ 1) & 0x3F
                 requestHex = Self.hexString(request)
             }
             let renumbered = Self.renumberPackets(request, counter: &seqCounter)
@@ -515,10 +514,12 @@ final class HarmonyHID {
             }
             index += 64
         }
+        // Le paquet de fin porte le marqueur 0xFE (sequence.done=254 dans le
+        // code de la page) : il ne consomme donc PAS de numéro de séquence.
         let lastPacketIndex = ((raw.count - 1) / 64) * 64
-        let sequence = (raw[lastPacketIndex] &+ 1) & 0x3F
+        let sequence = raw[lastPacketIndex]
         var packet = [UInt8](repeating: 0, count: 64)
-        packet[0] = sequence
+        packet[0] = 0xFE
         packet[1] = 0x00
         packet[2] = 0x7E
         return (raw + packet, true, sequence)
