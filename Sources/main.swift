@@ -66,6 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var webView: WKWebView!
     let hid = HarmonyHID()
     var bridge: Bridge!
+    /// Mode local : fenêtre native qui n'ouvre aucune page et ne contacte
+    /// aucun serveur Logitech.
+    private var consoleLocale: LocalConsole?
 
     static let setupURL = "https://sl.dhg.myharmony.com/desktop/2/production"
     static let clientVersion = "1.0.303"
@@ -148,6 +151,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // « version obsolète de Harmony Desktop » et bloque tout.
             self.webView.customUserAgent = "\(base) MHDesktopClient/\(Self.clientVersion)"
             log("User-Agent = \(self.webView.customUserAgent ?? "")")
+            // Mode local : on n'ouvre AUCUNE page et on ne contacte aucun
+            // serveur Logitech. Seule la fenêtre native est affichée.
+            if ProcessInfo.processInfo.environment["HARMONY_LOCAL"] == "1" {
+                log("mode local demandé : aucune page web ne sera chargée")
+                self.window?.orderOut(nil)      // on masque la fenêtre web vide
+                self.ouvrirModeLocal()
+                return
+            }
             self.webView.load(URLRequest(url: URL(string: Self.setupURL)!))
         }
     }
@@ -174,6 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actionsMenu.addItem(.separator())
         actionsMenu.addItem(withTitle: "Sauvegarder la configuration de la télécommande", action: #selector(backupRemote), keyEquivalent: "s")
         actionsMenu.addItem(withTitle: "Réarmer la télécommande (débranchement logiciel)", action: #selector(reArm), keyEquivalent: "d")
+        actionsMenu.addItem(.separator())
+        actionsMenu.addItem(withTitle: "Mode local (hors ligne, sans Logitech)", action: #selector(ouvrirModeLocal), keyEquivalent: "L")
         actionsItem.submenu = actionsMenu
 
         NSApp.mainMenu = mainMenu
@@ -218,6 +231,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Réarmement explicite : équivalent logiciel d'un débranchement, à utiliser
     /// quand la télécommande est réellement muette (pas pendant une synchro).
+    /// Ouvre la fenêtre locale : aucune page web, aucun serveur.
+    @objc private func ouvrirModeLocal() {
+        if consoleLocale == nil {
+            consoleLocale = LocalConsole(hid: hid)
+        }
+        log("ouverture du mode local (hors ligne)")
+        consoleLocale?.show()
+    }
+
     @objc private func reArm() {
         log("réarmement demandé par l'utilisateur")
         hid.reArmDevice()
