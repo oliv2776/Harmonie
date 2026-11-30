@@ -43,6 +43,13 @@ final class HarmonyHID {
     /// Compteur de séquence continu, incrémenté à chaque paquet émis.
     /// `libconcord` procède ainsi : la télécommande attend une suite continue.
     private var seqCounter: UInt8 = 0
+    /// Vrai dès qu'un périphérique a déjà été vu : sert à distinguer un
+    /// rattachement (la page doit basculer sur son écran de reconnexion et
+    /// s'abonner à l'événement) du tout premier attachement.
+    private var hasSeenDevice = false
+    /// Quand vrai, la liste des périphériques est annoncée vide : sert à simuler
+    /// un débranchement bref pour que la page émette ses événements unité.
+    private var suppressDevices = false
     private var lastReset = Date.distantPast
     private var lastUSBReset = Date.distantPast
     /// La télécommande conserve un compteur de séquence entre les sessions.
@@ -275,7 +282,20 @@ final class HarmonyHID {
     }
 
     /// Format attendu par la page : `clé=valeur;;…`, périphériques séparés par `||`.
+    /// Simule un débranchement/rebranchement logique : la liste est annoncée
+    /// vide un court instant, ce qui force la page à émettre « unité déconnectée »
+    /// puis « unité détectée » à la publication suivante.
+    func nudgeReconnect() {
+        guard !suppressDevices else { return }
+        suppressDevices = true
+        log("simulation d'un débranchement bref pour relancer la page")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.suppressDevices = false
+        }
+    }
+
     func devicesInfoString() -> String {
+        if suppressDevices { return "" }
         let list = devicesByPtr.values.filter { dev in
             ready.contains(dev.deviceId) &&
             (allowed.isEmpty || allowed.contains { $0.0 == dev.vendorId && $0.1 == dev.productId })

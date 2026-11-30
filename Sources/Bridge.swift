@@ -342,6 +342,7 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
     /// on déclenche le même gestionnaire que le clic de l'utilisateur.
     private var loginAttempts = 0
     private var configReady = false
+    private var nudgeInFlight = false
 
     /// Réessaie jusqu'à ce que la vue de connexion soit rendue : au démarrage
     /// la page n'a pas encore construit son DOM.
@@ -481,7 +482,16 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
     }
 
     private func probe() {
-        let js = "(function(){try{return JSON.stringify({url:location.href,text:(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,320)})}catch(e){return 'ERR '+e}})()"
+        // Signale les ressources nouvellement chargées (scripts, fragments) :
+        // permet de repérer un module récupéré au moment de la synchronisation.
+        let seen = "window.__harmonySeen = window.__harmonySeen || {};"
+        let js = "(function(){try{"
+            + seen
+            + "var fresh=[];performance.getEntriesByType('resource').forEach(function(r){"
+            + "if(!window.__harmonySeen[r.name]){window.__harmonySeen[r.name]=1;fresh.push(r.name);}});"
+            + "if(fresh.length){try{window.webkit.messageHandlers.jsHandler.postMessage({dbg:'NEWRES',urls:fresh.slice(0,8)});}catch(e){}}"
+            + "return JSON.stringify({url:location.href,text:(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,320)})"
+            + "}catch(e){return 'ERR '+e}})()"
         webView?.evaluateJavaScript(js) { [weak self] result, error in
             if let s = result as? String {
                 log("PROBE \(s)")
@@ -490,6 +500,17 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
                 // de connexion, où l'utilisateur peut saisir ses identifiants.
                 if s.contains("ERREUR") || s.contains("ERROR") {
                     self?.dismissErrorPage()
+                }
+                // La page attend un « unité initialisée » pour reprendre la
+                // synchro. Si elle est bloquée sur l'écran de reconnexion alors
+                // que la télécommande est présente, on simule un bref
+                // débranchement pour déclencher cet événement.
+                if s.contains("RECONNECT") && !(self?.nudgeInFlight ?? false) {
+                    self?.nudgeInFlight = true
+                    self?.hid.nudgeReconnect()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                        self?.nudgeInFlight = false
+                    }
                 }
             } else if let error {
                 log("PROBE erreur: \(error.localizedDescription)")
