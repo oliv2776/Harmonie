@@ -105,10 +105,15 @@ struct VueAppareils: View {
                 .disabled(selection == nil)
                 Spacer()
                 Button { modele.importerDerniereCapture() } label: {
-                    Label("Importer la configuration", systemImage: "arrow.down.doc")
+                    Label("Importer", systemImage: "arrow.down.doc")
                 }
                 .buttonStyle(.bordered)
                 .help("Relit la dernière configuration capturée lors d'une synchronisation")
+                Button { modele.enregistrer() } label: {
+                    Label("Enregistrer", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+                .help("Enregistre la configuration locale (⌘S)")
             }
             .padding(.horizontal, 24).padding(.vertical, 10)
         }

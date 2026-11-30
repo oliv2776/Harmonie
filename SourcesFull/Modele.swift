@@ -195,7 +195,44 @@ final class Modele: ObservableObject {
         guard chargementTermine else { return }
         let config = Configuration(appareils: appareils, activites: activites)
         guard let data = try? JSONEncoder().encode(config) else { return }
-        try? data.write(to: Self.fichier)
+        do {
+            try data.write(to: Self.fichier)
+        } catch {
+            journal = "Échec de l'enregistrement : \(error.localizedDescription)"
+        }
+    }
+
+    /// Enregistrement explicite, avec retour visible.
+    func enregistrer() {
+        let config = Configuration(appareils: appareils, activites: activites)
+        guard let data = try? JSONEncoder().encode(config) else {
+            journal = "Enregistrement impossible : encodage de la configuration."
+            return
+        }
+        do {
+            try data.write(to: Self.fichier)
+            statut = "Configuration enregistrée · \(appareils.count) appareil(s), "
+                + "\(activites.count) activité(s)"
+            journal = "Enregistré dans\n\(Self.fichier.path)\n\n"
+                + "\(appareils.count) appareil(s), \(activites.count) activité(s)."
+        } catch {
+            statut = "Échec de l'enregistrement"
+            journal = "Échec : \(error.localizedDescription)\n\(Self.fichier.path)"
+        }
+    }
+
+    /// Enregistrement vers un fichier choisi par l'utilisateur.
+    func exporterVers(_ url: URL) {
+        let config = Configuration(appareils: appareils, activites: activites)
+        guard let data = try? JSONEncoder().encode(config) else { return }
+        do {
+            try data.write(to: url)
+            statut = "Exporté vers \(url.lastPathComponent)"
+            journal = "Configuration exportée :\n\(url.path)"
+        } catch {
+            statut = "Échec de l'export"
+            journal = "Échec : \(error.localizedDescription)"
+        }
     }
 
     // MARK: Appareils

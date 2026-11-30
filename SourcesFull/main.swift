@@ -50,11 +50,29 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         let fichier = NSMenuItem()
         principal.addItem(fichier)
         let menuFichier = NSMenu(title: "Fichier")
+        menuFichier.addItem(withTitle: "Enregistrer la configuration",
+                            action: #selector(enregistrerAction), keyEquivalent: "s")
+        let sous = NSMenuItem(title: "Enregistrer sous…",
+                              action: #selector(enregistrerSousAction), keyEquivalent: "S")
+        sous.keyEquivalentModifierMask = [.command, .shift]
+        menuFichier.addItem(sous)
+        menuFichier.addItem(.separator())
         menuFichier.addItem(withTitle: "Ouvrir le dossier de configuration",
                             action: #selector(ouvrirDossier), keyEquivalent: "o")
+        menuFichier.items.forEach { $0.target = self }
         fichier.submenu = menuFichier
 
         NSApp.mainMenu = principal
+    }
+
+    @objc private func enregistrerAction() { modele.enregistrer() }
+
+    @objc private func enregistrerSousAction() {
+        let panneau = NSSavePanel()
+        panneau.nameFieldStringValue = "configuration-harmony.json"
+        if panneau.runModal() == .OK, let url = panneau.url {
+            modele.exporterVers(url)
+        }
     }
 
     @objc private func ouvrirDossier() {
