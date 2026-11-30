@@ -44,9 +44,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         let ucc = WKUserContentController()
         config.userContentController = ucc
-        ucc.addUserScript(WKUserScript(source: Bridge.spyScript,
+        ucc.addUserScript(WKUserScript(source: Bridge.essentialScript,
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true))
+        // Sondes de diagnostic : uniquement sur demande explicite (HARMONY_TRACE=1).
+        // Injectées en permanence, elles faisaient échouer la page
+        // (« Callback was already called ») et empêchaient la synchro.
+        let trace = ProcessInfo.processInfo.environment["HARMONY_TRACE"] == "1"
+        if trace {
+            log("mode diagnostic actif (HARMONY_TRACE=1)")
+            ucc.addUserScript(WKUserScript(source: Bridge.diagnosticScript,
+                                           injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true))
+        }
 
         webView = WKWebView(frame: .zero, configuration: config)
         if #available(macOS 13.3, *) { webView.isInspectable = true }

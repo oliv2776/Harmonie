@@ -25,7 +25,55 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
 
     /// Espion injecté dans la page : rend visible la vue JavaScript du protocole.
     /// Il n'intervient pas dans le fonctionnement, il ne fait que rapporter.
-    static let spyScript = """
+    /// Injections strictement indispensables : elles ne modifient que deux
+    /// points précis, sans toucher au reste de la page.
+    ///
+    ///  1. Le numéro de série lu nativement est replacé dans l'unité avant que
+    ///     la page ne s'en serve pour retrouver le compte associé.
+    ///  2. La journalisation analytique, qui lève une exception dans notre
+    ///     contexte (données de consentement absentes), est rendue non bloquante.
+    ///
+    /// Toutes les sondes de diagnostic sont dans `diagnosticScript`, activées
+    /// uniquement avec `HARMONY_TRACE=1`. Elles étaient injectées en permanence
+    /// et faisaient échouer la page (« Callback was already called »).
+    static let essentialScript = """
+    (function(){
+      function send(o){ try{ window.webkit.messageHandlers.jsHandler.postMessage(o) }catch(e){} }
+
+      (function patchRemoteCommunicator(){
+        var RC;
+        try { RC = require("desktopapplibs/remote-communicator"); } catch(e) { return setTimeout(patchRemoteCommunicator, 250); }
+        if (!RC || !RC.prototype || !RC.prototype.unitInitialized) return setTimeout(patchRemoteCommunicator, 250);
+        if (RC.prototype.__harmonyPatched) return;
+        RC.prototype.__harmonyPatched = true;
+        var original = RC.prototype.unitInitialized;
+        RC.prototype.unitInitialized = function(unit){
+          try {
+            if (unit && !unit.guid && window.__harmonySerial) {
+              unit.guid = window.__harmonySerial;
+            }
+          } catch(e) {}
+          return original.apply(this, arguments);
+        };
+      })();
+
+      (function patchAnalytics(){
+        var app = window.app;
+        if (!app || !app.userFlow) return setTimeout(patchAnalytics, 250);
+        if (app.userFlow.__harmonyPatched) return;
+        app.userFlow.__harmonyPatched = true;
+        var original = app.userFlow.postAnalyticLog;
+        if (typeof original === 'function') {
+          app.userFlow.postAnalyticLog = function(){
+            try { return original.apply(this, arguments); }
+            catch(e) {}
+          };
+        }
+      })();
+    })();
+    """
+
+    static let diagnosticScript = """
     (function(){
       function send(o){ try{ window.webkit.messageHandlers.jsHandler.postMessage(o) }catch(e){} }
       function boot(){

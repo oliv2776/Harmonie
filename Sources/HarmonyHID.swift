@@ -321,15 +321,29 @@ final class HarmonyHID {
         }
     }
 
+    /// Jeton numérique stable dérivé du numéro de série (même forme que l'app
+    /// officielle : 14 à 15 chiffres).
+    static func numericToken(for serial: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325     // FNV-1a
+        for byte in serial.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(140_000_000_000_000 + hash % 9_999_999_999_999)
+    }
+
     func devicesInfoString() -> String {
         if suppressDevices { return "" }
         let list = devicesByPtr.values.filter { dev in
             ready.contains(dev.deviceId) &&
             (allowed.isEmpty || allowed.contains { $0.0 == dev.vendorId && $0.1 == dev.productId })
         }
+        // La page officielle reçoit un jeton NUMÉRIQUE (relevé sur l'app Logitech :
+        // `token=140480494167808`). Un jeton vide ou textuel empêche la création
+        // de son « unité » : elle reste sur « connectez votre télécommande ».
         return list.map { dev in
             "device_id=\(dev.deviceId)" +
-            ";;token=\(dev.serial)" +
+            ";;token=\(Self.numericToken(for: dev.serial))" +
             ";;vendor_id=\(dev.vendorId)" +
             ";;product_id=\(dev.productId)" +
             ";;input_report_length=\(dev.inputReportLength)" +
@@ -390,13 +404,11 @@ final class HarmonyHID {
             // les données annoncées à l'ouverture : l'insérer au milieu d'un
             // transfert incomplet fait croire à la télécommande que l'écriture
             // est terminée et la fige (écritures 0xE00002D6 ensuite).
-            let completed = Self.appendDonePacket(request, counter: seqCounter,
-                                                  declaredSize: declaredWriteSize)
-            if completed.added {
-                log("paquet de fin 0x7E ajouté (marqueur 0xFE, sans consommation de séquence)")
-                request = completed.data
-                requestHex = Self.hexString(request)
-            }
+            // La trace de l'application officielle est sans ambiguïté : après
+            // l'accusé d'écriture et ses paquets de données, elle ferme
+            // directement le fichier. Aucun paquet de fin n'est envoyé.
+            // Le paquet `FE 00 7E` que nous ajoutions n'était pas attendu par
+            // la télécommande et la faisait se figer (écritures 0xE00002D6).
             let renumbered = Self.renumberPackets(request, counter: &seqCounter)
             if renumbered.changed {
                 request = renumbered.data
