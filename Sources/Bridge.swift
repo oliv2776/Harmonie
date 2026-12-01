@@ -345,8 +345,11 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             }
             if dbg == "CONFIG-READY" {
                 configReady = true
+                debutConfig = Date()
+                log("délai: page → configuration du service = "
+                    + String(format: "%.1f s", Date().timeIntervalSince(debutChargement)))
                 log("configuration du service de bureau chargée → prêt à connecter")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                     self?.triggerLoginWithRemote()
                 }
             }
@@ -404,6 +407,9 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
     /// La page affiche un lien « Connexion à l'aide de la télécommande »
     /// (`#loginWithRemoteLink`). Le client de bureau doit engager cette voie ;
     /// on déclenche le même gestionnaire que le clic de l'utilisateur.
+    /// Horodatages des étapes du démarrage, pour savoir où passe le temps.
+    private var debutChargement = Date()
+    private var debutConfig: Date?
     private var loginAttempts = 0
     private var configReady = false
     private var nudgeInFlight = false
@@ -435,10 +441,12 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             if let error {
                 log("connexion par télécommande: erreur \(error.localizedDescription)")
             } else if let outcome = result as? String, outcome.hasPrefix("clicked") {
-                log("connexion par télécommande: déclenchée (\(outcome))")
+                let depuis = debutConfig.map { Date().timeIntervalSince($0) } ?? 0
+                log("connexion par télécommande: déclenchée (\(outcome)) après "
+                    + String(format: "%.1f s", depuis))
             } else if retry {
                 log("connexion par télécommande: lien absent, nouvelle tentative")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     self.triggerLoginWithRemote(retry: true)
                 }
             }

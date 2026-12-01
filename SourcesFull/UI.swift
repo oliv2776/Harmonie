@@ -139,6 +139,8 @@ struct BarreHaute: View {
                 .background(Capsule().fill(Theme.avertissement.opacity(0.12)))
             }
             Menu {
+                Button("Choisir un fond d'écran…") { choisirFond() }
+                Divider()
                 Button("Réarmer la télécommande (USB)") {
                     resultat = "Réarmement…"
                     telecommande.rearmer { rapport in
@@ -194,6 +196,20 @@ struct BarreHaute: View {
         }
         .padding(.horizontal, 20).frame(height: 60)
         .background(.bar)
+    }
+
+    /// Sélection d'une image de fond : elle est copiée localement puis
+    /// transmise à la télécommande à la prochaine synchronisation, sans
+    /// passer par les serveurs Logitech.
+    private func choisirFond() {
+        let panneau = NSOpenPanel()
+        panneau.allowedContentTypes = [.png, .jpeg, .image]
+        panneau.canChooseFiles = true
+        panneau.allowsMultipleSelection = false
+        panneau.message = "Choisissez l'image de fond (elle sera adaptée à l'écran 240×320)"
+        guard panneau.runModal() == .OK, let url = panneau.url else { return }
+        modele.definirFondEcran(depuis: url.path)
+        resultat = "Fond d'écran préparé"
     }
 
     private func lancer() {

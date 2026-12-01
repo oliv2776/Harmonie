@@ -401,6 +401,59 @@ final class Modele: ObservableObject {
         }
     }
 
+    /// **Définit un fond d'écran local.**
+    ///
+    /// La télécommande ne télécharge pas l'image : elle la réclame à l'hôte
+    /// pendant la synchronisation (relevé : `UserImages/100/<fichier>.png`).
+    /// On peut donc la servir depuis un fichier du Mac, sans passer par
+    /// Logitech : l'image est copiée dans `images/`, son nom est écrit dans le
+    /// réglage `BackgroundImage`.
+    func definirFondEcran(depuis chemin: String) {
+        guard let source = NSImage(contentsOfFile: chemin) else {
+            journal = "Image illisible : \(chemin)"; return
+        }
+        // 240×320, format de l'écran de la télécommande.
+        let cible = NSSize(width: 240, height: 320)
+        let redimensionnee = NSImage(size: cible)
+        redimensionnee.lockFocus()
+        NSColor.black.setFill()
+        NSRect(origin: .zero, size: cible).fill()
+        source.draw(in: NSRect(origin: .zero, size: cible),
+                    from: NSRect(origin: .zero, size: source.size),
+                    operation: .sourceOver, fraction: 1.0)
+        redimensionnee.unlockFocus()
+
+        guard let tiff = redimensionnee.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else {
+            journal = "Conversion de l'image impossible."; return
+        }
+        let nom = "fond-\(UUID().uuidString.prefix(8)).png"
+        let dossier = Repondeur.dossierImages
+        try? png.write(to: dossier.appendingPathComponent(nom))
+
+        // Vignette 60×80, réclamée elle aussi par la télécommande.
+        let petit = NSImage(size: NSSize(width: 60, height: 80))
+        petit.lockFocus()
+        redimensionnee.draw(in: NSRect(x: 0, y: 0, width: 60, height: 80))
+        petit.unlockFocus()
+        if let t2 = petit.tiffRepresentation, let b2 = NSBitmapImageRep(data: t2),
+           let png2 = b2.representation(using: .png, properties: [:]) {
+            let base = (nom as NSString).deletingPathExtension
+            try? png2.write(to: dossier.appendingPathComponent("\(base)_small.png"))
+        }
+
+        // Fiche lue au moment de construire la configuration.
+        let fiche: [String: Any] = ["cle": nom, "origine": chemin,
+                                    "date": ISO8601DateFormatter().string(from: Date())]
+        if let d = try? JSONSerialization.data(withJSONObject: fiche, options: [.prettyPrinted]) {
+            try? d.write(to: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/HarmonyFull/fond-ecran.json"))
+        }
+        journal = "Fond d'écran local : \(nom) (\(png.count) octets). "
+            + "Il sera transmis à la prochaine synchronisation."
+    }
+
     /// Supprime les doublons (même fabricant et même modèle).
     func dedoublonner() {
         var vus = Set<String>()
