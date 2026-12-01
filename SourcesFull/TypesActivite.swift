@@ -62,6 +62,29 @@ enum TypesActivite: Int, CaseIterable, Identifiable {
         }
     }
 
+
+    /// Identifiant d'image utilisé par l'application officielle pour ce type.
+    /// Relevé dans son code : la fonction `getDefaultActivityIcon` associe
+    /// chaque type à une image précise. C'est ce que la télécommande affiche.
+    var icone: String {
+        switch self {
+        case .regarderTV: return "_3BF99E7B-9904-4AFA-8D3D-7337CD8E9BFD"
+        case .regarderDVD: return "_BAB09C4A-E61D-4284-B1F3-84135F562217"
+        case .jouer: return "_9D24EB35-468B-4148-A6A2-BB764AA9609C"
+        case .ecouterMusique: return "_72D0AAB4-2ED8-4644-84D2-0031BDAE356E"
+        case .appelVideo: return "_363CE48C-B589-48FA-99D9-6AE5056C1E9C"
+        case .regarderAppleTV: return "_0F40F257-68C8-4F24-9561-3CB3441DA395"
+        case .pcTV: return "_468668AB-2587-4662-9E89-CF66BD70F314"
+        case .smartTV: return "_D636FD4E-016C-447F-BA4A-25E8943E23F4"
+        case .regarderFireTV: return "_5F5E0C9D-1D5A-4F6F-9DD4-243AFCCD8285"
+        case .ecouterSonos: return "_4A703D51-717D-4BD3-8457-3442879A7DCC"
+        case .regarderApp: return "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+        case .ecouterEnceintes: return "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+        case .regarderRoku: return "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+        case .personnalise: return "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+        }
+    }
+
     var symbole: String {
         switch self {
         case .ecouterMusique, .ecouterSonos, .ecouterEnceintes: return "music.note"

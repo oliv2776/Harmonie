@@ -444,6 +444,8 @@ final class Modele: ObservableObject {
                         let type = TypesActivite(rawValue: activite.type)
                         clone["Type"] = activite.type
                         clone["SuggestedDisplay"] = type?.code ?? "Custom"
+                        // L'icône affichée par la télécommande vient de ce champ.
+                        clone["Icon"] = type?.icone ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
                         let ordre = (liste.compactMap { $0["ActivityOrder"] as? Int }.max() ?? 0) + 1
                         clone["ActivityOrder"] = ordre
                         let maintenant = Int(Date().timeIntervalSince1970 * 1000)
