@@ -18,7 +18,7 @@ Le firmware n'est pas un clone du code des dépôts sources : il s'agit d'une im
 - Le nRF24 n'est pas un SDR et cette fonction n'écoute que des trames décodables par le contrôleur nRF24, pas l'ensemble du spectre 2,4 GHz.
 - La réception RF Harmoino nécessite une adresse 40 bits et un canal corrects. Le dépôt Harmoino documente l'obtention de l'adresse à partir d'un Harmony Hub appairé. Cette procédure n'est pas incluse ici : elle transmet une séquence de demande d'appairage au Hub et n'est pas utilisable avec le matériel actuel sans Hub.
 - Harmoino indique ne pas avoir testé la Harmony Ultimate All-in-One à écran tactile. La compatibilité RF de la Ultimate One n'est donc pas établie.
-- Le mode RF de ce firmware est **réception seule**. Il ne modifie pas la télécommande, ne l'appaire pas et n'envoie aucun paquet Logitech.
+- Le mode RF de ce firmware est **réception seule côté logiciel** : il ne modifie pas la télécommande, ne l'appaire pas et n'envoie aucune donnée. Attention cependant : le nRF24 renvoie automatiquement, par le matériel, des **acquittements vides** aux paquets qu'il reçoit. Ils sont indispensables à la réception de longueurs dynamiques (le registre DYNPD exige l'acquittement automatique), donc on ne peut pas les désactiver ici.
 - La sortie série IR_RX peut contenir des timings longs. L'outil Mac affiche les lignes JSON sans les transformer en commandes d'activité.
 
 ## Brochage IR
@@ -49,6 +49,7 @@ VCC du nRF24 = **3,3 V régulé uniquement**, jamais 5 V. Pour le RUNCCI-YUN : m
 | IR_STOP | Arrête la réception IR |
 | IR_SEND_RAW,38,9000,4500,... | Émet une séquence de durées en µs à 38 kHz |
 | RF_LISTEN,5,0x123456789A | Écoute le canal 5 avec une adresse 40 bits connue |
+| RF_SNIFF_PAIR[,dwell_ms] | Balaye l'adresse d'appairage commune sur les 12 canaux (150 ms par canal par défaut) |
 | RF_STOP | Arrête l'écoute RF |
 
 Exemples macOS :
@@ -56,6 +57,7 @@ Exemples macOS :
     python3 mac/controller.py --port /dev/cu.usbserial-XXXX --listen-ir
     python3 mac/controller.py --port /dev/cu.usbserial-XXXX --send-raw codes/POWER.txt --khz 38
     python3 mac/controller.py --port /dev/cu.usbserial-XXXX --rf-listen 5 0x123456789A
+    python3 mac/controller.py --port /dev/cu.usbserial-XXXX --rf-sniff-pair
 
 Un fichier --send-raw contient uniquement les durées mark/space en microsecondes, séparées par espaces, virgules ou retours à la ligne. Les durées doivent être comprises entre 1 et 65535 µs (240 entrées maximum).
 
@@ -63,7 +65,7 @@ Un fichier --send-raw contient uniquement les durées mark/space en microseconde
 
 - IR_RX : protocole, valeur hexadécimale, nombre de bits et raw_us.
 - IR_TX_OK : confirme que la séquence a été remise au pilote IR (pas que l'appareil cible l'a reçue).
-- RF_RX : canal configuré, pipe, taille et payload hexadécimal.
+- RF_RX : canal, validité de la somme de contrôle (`checksum_ok`), pipe, taille et payload hexadécimal.
 - ERROR : commande ou matériel invalide.
 
 ## Sources et attribution technique

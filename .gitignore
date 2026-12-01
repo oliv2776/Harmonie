@@ -16,3 +16,5 @@ payload.cab
 # Binaires de l'outillage
 tools/usbreset
 reference-complete.log.gz
+__pycache__/
+*.pyc

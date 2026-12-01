@@ -21,6 +21,8 @@ def main():
     modes.add_argument("--listen-ir", action="store_true")
     modes.add_argument("--send-raw", metavar="FILE", help="Text file containing comma/space/newline separated microsecond durations")
     modes.add_argument("--rf-listen", nargs=2, metavar=("CHANNEL", "ADDRESS"))
+    modes.add_argument("--rf-sniff-pair", nargs="?", const=150, type=int, metavar="DWELL_MS",
+                       help="Balaye l'adresse d'appairage Harmony sur les 12 canaux (télécommande en mode appairage)")
     modes.add_argument("--ping", action="store_true")
     parser.add_argument("--khz", type=int, default=38)
     args = parser.parse_args()
@@ -41,6 +43,8 @@ def main():
         elif args.rf_listen:
             channel, address = args.rf_listen
             command = f"RF_LISTEN,{int(channel)},{address}"
+        elif args.rf_sniff_pair is not None:
+            command = f"RF_SNIFF_PAIR,{args.rf_sniff_pair}"
         else:
             command = "PING"
 

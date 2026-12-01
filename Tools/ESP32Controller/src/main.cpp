@@ -33,6 +33,18 @@ IRsend irsend(HARMONIE_IR_TX);
 decode_results irResults;
 bool irListening = false;
 bool rfListening = false;
+
+// Paramètres radio publiés par Harmoino (voir README) : le hub écoute l'un de
+// ces 12 canaux et l'appairage se fait sur une adresse commune.
+static constexpr uint8_t HUB_CHANNELS[12] = {5, 8, 14, 17, 32, 35, 41, 44, 62, 65, 71, 74};
+static constexpr uint64_t PAIR_ADDRESS = 0xBB0ADCA575ULL;
+bool rfSniffing = false;       // balayage de l'adresse d'appairage en cours
+uint8_t rfChannel = 0;         // canal actuellement écouté
+uint8_t sniffIndex = 0;
+uint16_t sniffDwellMs = 150;
+uint32_t sniffLastHop = 0;
+uint32_t sniffSweeps = 0;
+uint32_t sniffPackets = 0;
 char serialLine[SERIAL_LINE_MAX];
 size_t serialLength = 0;
 
@@ -116,7 +128,8 @@ static bool startRf(char *arguments) {
     emitError("nRF24 not responding on SPI; check 3.3V, GND and pinout");
     return false;
   }
-  radio.setChannel(static_cast<uint8_t>(channel));
+  rfChannel = static_cast<uint8_t>(channel);
+  radio.setChannel(rfChannel);
   radio.setDataRate(RF24_2MBPS);
   radio.setAddressWidth(5);
   radio.enableDynamicPayloads();
@@ -134,9 +147,76 @@ static bool startRf(char *arguments) {
   return true;
 }
 
+/// Les paquets Harmony d'origine se terminent par un octet qui rend la somme de
+/// tous les octets égale à 0 modulo 256 (vérifié sur les messages d'Harmoino).
+/// C'est un bon filtre pour séparer de vrais paquets Harmony du bruit.
+static bool checksumOk(const uint8_t *payload, uint8_t length) {
+  uint16_t sum = 0;
+  for (uint8_t i = 0; i < length; ++i) sum += payload[i];
+  return (sum & 0xFF) == 0;
+}
+
+/// Balayage de l'adresse d'appairage commune sur les 12 canaux.
+/// Mettre la télécommande en mode appairage, puis lancer cette commande :
+/// si un paquet de 22 octets arrive, la télécommande parle le même langage
+/// radio que celui décrit par Harmoino. Rien d'autre n'est émis que les
+/// acquittements automatiques du nRF24 (sans données) : l'acquittement
+/// automatique est obligatoire pour recevoir des longueurs dynamiques.
+static bool startRfSniffPair(char *arguments) {
+  uint16_t dwell = 150;
+  if (arguments && *arguments) {
+    char *end = nullptr;
+    const long value = strtol(arguments, &end, 10);
+    if (end == arguments || *end != '\0' || value < 50 || value > 2000) return false;
+    dwell = static_cast<uint16_t>(value);
+  }
+  if (!radio.begin()) {
+    emitError("nRF24 not responding on SPI; check 3.3V, GND and pinout");
+    return false;
+  }
+  radio.setDataRate(RF24_2MBPS);
+  radio.setAddressWidth(5);
+  radio.enableDynamicPayloads();
+  radio.setCRCLength(RF24_CRC_16);
+  radio.openReadingPipe(1, PAIR_ADDRESS);
+  sniffDwellMs = dwell;
+  sniffIndex = 0;
+  sniffSweeps = 0;
+  sniffPackets = 0;
+  rfChannel = HUB_CHANNELS[0];
+  radio.setChannel(rfChannel);
+  radio.startListening();
+  rfListening = true;
+  rfSniffing = true;
+  sniffLastHop = millis();
+  Serial.print(F("{\"event\":\"RF_SNIFF_PAIR\",\"address\":\"0xBB0ADCA575\",\"dwell_ms\":"));
+  Serial.print(dwell);
+  Serial.println(F(",\"channels\":[5,8,14,17,32,35,41,44,62,65,71,74]}"));
+  return true;
+}
+
+static void hopSniff() {
+  if (!rfSniffing || millis() - sniffLastHop < sniffDwellMs) return;
+  sniffLastHop = millis();
+  sniffIndex = (sniffIndex + 1) % 12;
+  radio.stopListening();
+  rfChannel = HUB_CHANNELS[sniffIndex];
+  radio.setChannel(rfChannel);
+  radio.startListening();
+  if (sniffIndex == 0) {
+    ++sniffSweeps;
+    Serial.print(F("{\"event\":\"RF_SNIFF_SWEEP\",\"sweeps\":"));
+    Serial.print(sniffSweeps);
+    Serial.print(F(",\"packets\":"));
+    Serial.print(sniffPackets);
+    Serial.println('}');
+  }
+}
+
 static void stopRf() {
   if (rfListening) radio.stopListening();
   rfListening = false;
+  rfSniffing = false;
   Serial.println(F("{\"event\":\"RF_STOPPED\"}"));
 }
 
@@ -152,7 +232,12 @@ static void handleRfReceive() {
   }
   uint8_t payload[32] = {};
   radio.read(payload, length);
-  Serial.print(F("{\"event\":\"RF_RX\",\"pipe\":"));
+  ++sniffPackets;
+  Serial.print(F("{\"event\":\"RF_RX\",\"channel\":"));
+  Serial.print(rfChannel);
+  Serial.print(F(",\"checksum_ok\":"));
+  Serial.print(checksumOk(payload, length) ? F("true") : F("false"));
+  Serial.print(F(",\"pipe\":"));
   Serial.print(pipe);
   Serial.print(F(",\"length\":"));
   Serial.print(length);
@@ -175,6 +260,8 @@ static void processLine(char *line) {
     stopIr();
   } else if (strcmp(line, "IR_SEND_RAW") == 0 && separator) {
     if (!sendRawCommand(separator)) emitError("invalid IR_SEND_RAW; expected khz,duration_us,...");
+  } else if (strcmp(line, "RF_SNIFF_PAIR") == 0) {
+    if (!startRfSniffPair(separator)) emitError("invalid RF_SNIFF_PAIR; expected optional dwell_ms 50-2000");
   } else if (strcmp(line, "RF_STOP") == 0) {
     stopRf();
   } else if (strcmp(line, "RF_LISTEN") == 0 && separator) {
@@ -207,12 +294,13 @@ void setup() {
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
   irsend.begin();
   Serial.println(F("{\"event\":\"BOOT\",\"firmware\":\"harmonie-controller-0.1\",\"chip\":\"ESP32\"}"));
-  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_STOP\"}"));
+  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_STOP\"}"));
 }
 
 void loop() {
   pollSerial();
   handleIrReceive();
   handleRfReceive();
+  hopSniff();
   delay(1);
 }
