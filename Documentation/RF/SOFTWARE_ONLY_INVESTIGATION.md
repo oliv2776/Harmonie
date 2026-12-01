@@ -1,10 +1,20 @@
-# Investigation RF sans matériel radio
+# Investigation RF — phase logicielle puis banc de test économique
 
-## Objectif
+## Matériel et objectif
 
-Préparer l'investigation de la Harmony Ultimate One (USB VID:PID `046D:C12B`, référence radio N-R0007) sans SDR, sans CC2500 et sans Hub Logitech.
+Télécommande : Logitech Harmony Ultimate One, USB VID:PID `046D:C12B`, référence radio N-R0007. Elle est actuellement utilisée en mode IR direct et peut être reliée en USB au Mac exécutant Harmonie.
 
-## Limite fondamentale
+Matériel disponible ou commandé par l'utilisateur :
+- 1 ESP32 classique (carte exacte à confirmer) ;
+- breadboard et fils Dupont ;
+- assortiment de résistances traversantes 1/2 W et résistances SMD 1206 ;
+- assortiment de transistors NPN/PNP, notamment 2N2222, BC337 et S8050 ;
+- kit de modules nRF24L01+ PA+LNA avec antennes SMA (4 unités) ;
+- kit d'émetteurs IR 5 mm et récepteurs IR VS1838B.
+
+Le but est de construire un Hub autonome à faible coût, mais **la compatibilité du nRF24L01+ avec la liaison radio Logitech n'est pas établie**. Les essais nRF24 valideront d'abord les modules et le câblage, pas le protocole Logitech.
+
+## Limite fondamentale de la phase USB
 
 La connexion USB expose le protocole HID de configuration/synchronisation. Elle ne transporte pas les émissions radio de la télécommande. Une capture USB ne permet donc pas de déduire la fréquence instantanée, la modulation, les paquets RF, les accusés de réception radio ou la séquence d'appairage.
 
@@ -12,17 +22,19 @@ En mode IR direct, les appuis de touches destinés aux appareils sont normalemen
 
 La phase logicielle peut établir un inventaire, vérifier la stabilité de la session USB et conserver des rapports HID observés pendant les opérations USB normales. Elle ne doit pas présenter ces rapports comme des captures RF.
 
-## Règles de sécurité
+## Règles de sécurité et de non-régression
 
 - Ne pas réinitialiser la télécommande.
-- Ne pas écrire dans `/sys/hlapi`, déclencher de synchronisation ou modifier de configuration pour cette phase.
+- Ne pas écrire dans `/sys/hlapi`, déclencher de synchronisation ou modifier de configuration pour cette phase d'observation.
 - Ne pas appeler `harmony_usb_re_enumerate` depuis le diagnostic.
 - Ne pas enregistrer le numéro de série, les identifiants de compte, les jetons ou le contenu de ressources privées.
 - Ne pas interpréter les rapports HID de synchronisation comme des trames radio.
+- Ne jamais alimenter un nRF24L01+ en 5 V : alimentation et signaux logiques en 3,3 V.
+- Pour les versions PA+LNA, prévoir une alimentation 3,3 V régulée et stable, avec une marge de courant adaptée au module (viser au moins 300 mA disponibles par module utilisé), masse commune avec l'ESP32 et condensateur de découplage près du module.
+- Ne pas connecter deux sorties d'alimentation ensemble. Ne pas supposer que le régulateur 3,3 V de la carte ESP32 peut fournir les pointes de courant du PA+LNA.
+- Limiter les essais RF à faible puissance/portée et respecter la réglementation locale.
 
-## Étapes
-
-### A. Inventaire USB en lecture seule
+## A. Inventaire USB en lecture seule
 
 Depuis l'écran d'information existant de Harmonie, relever :
 - VID/PID et nom produit ;
@@ -33,7 +45,7 @@ Depuis l'écran d'information existant de Harmonie, relever :
 
 La lecture de `/sys/sysinfo` existe déjà dans `HarmonyIdentify.swift`. Réutiliser cette lecture uniquement si elle est déjà disponible dans le flux normal de l'application ; sinon, ajouter une action explicite et non destructive, sans reset USB automatique.
 
-### B. Observation HID passive
+## B. Observation HID passive
 
 Ajouter temporairement des points d'observation :
 - dans le callback `inputReport`, après réception d'un rapport ;
@@ -46,23 +58,42 @@ Pour chaque rapport, conserver seulement :
 - longueur ;
 - octets hexadécimaux.
 
-Démarrer une session, laisser la télécommande au repos, puis effectuer une opération USB connue (par exemple ouvrir l'écran de diagnostic ou une synchronisation volontaire déjà prévue par l'utilisateur). Comparer les rapports. Les appuis sur les touches en mode IR direct peuvent ne produire aucun événement USB : c'est un résultat attendu, pas un échec du logger.
+Démarrer une session, laisser la télécommande au repos, puis effectuer une opération USB connue uniquement si l'utilisateur la demande. Les appuis sur les touches en mode IR direct peuvent ne produire aucun événement USB : c'est un résultat attendu, pas un échec du logger.
 
-### C. Conclusion de la phase logicielle
+## C. Banc de test nRF24L01+ économique
 
-À la fin, le rapport doit distinguer :
+Procédure et brochage de principe : [PLAN_TESTS_NRF24L01.md](PLAN_TESTS_NRF24L01.md).
+
+Phases :
+1. Inspection visuelle des quatre modules et vérification de leur brochage.
+2. Essai d'un seul module : lecture/écriture des registres par SPI et contrôle du registre `STATUS`. Cela valide principalement alimentation, SPI et câblage.
+3. Essai radio entre deux modules nRF24L01+ pilotés par l'ESP32, avec CE/CSN indépendants. Cela valide une liaison nRF24 entre ces deux modules, pas Logitech.
+4. Essais IR séparés avec VS1838B en réception et LED IR commandée par transistor en émission.
+5. Conserver les journaux, réglages, adresses et résultats afin de rendre les essais reproductibles.
+
+Un seul ESP32 peut éventuellement piloter deux radios via deux paires CE/CSN distinctes, mais le test nécessite un logiciel capable de gérer deux instances radio et une alimentation adaptée. Si ce montage devient instable, utiliser une deuxième carte microcontrôleur plutôt que multiplier les achats au hasard.
+
+## D. Conclusion de l'investigation
+
+Chaque compte rendu doit séparer explicitement :
 1. observations USB vérifiées ;
-2. absence d'observation USB pendant les appuis ;
-3. hypothèses RF non vérifiées.
+2. essais nRF24 validés entre modules nRF24 ;
+3. essais IR validés ;
+4. hypothèses RF Logitech non vérifiées.
 
-Aucune conclusion sur la modulation ou l'appairage RF ne peut être tirée de ces seuls éléments.
+**Ne pas conclure que Logitech utilise nRF24 ou que le nRF24 peut s'appairer à la télécommande** à partir de la seule fréquence 2,4 GHz ou d'un test réussi entre deux nRF24.
 
-## Suite nécessaire pour l'analyse RF réelle
+## Suite nécessaire pour analyser le RF Logitech
 
-Il faudra ensuite un récepteur couvrant 2,4 GHz (SDR ou équipement équivalent) pour enregistrer des échantillons IQ. Le matériel radio pourra être choisi après validation de la chaîne de capture. Le firmware ESP32/CC2500 ne doit pas être figé avant cette étape.
+Pour établir réellement la modulation, les canaux, le format des paquets et le mécanisme d'association, il faudra une capture RF adaptée à 2,4 GHz ou une autre méthode de mesure démontrée. Le nRF24L01+ n'est pas un SDR généraliste : il ne fournit pas des échantillons IQ et ne peut recevoir que des trames compatibles avec son propre modem/protocole.
+
+Ne pas figer le choix du transceiver final, ni annoncer un Hub RF fonctionnel, avant d'avoir obtenu des preuves de compatibilité sur l'air.
 
 ## Fichiers concernés
 
 - `Sources/HarmonyHID.swift` : points d'observation HID, sans changer le protocole ni le comportement.
 - `Sources/HarmonyIdentify.swift` : lecture sysinfo existante.
 - `Sources/RF/RFSoftwareDiagnostics.swift` : tampon et export local des observations HID.
+- `Documentation/RF/PLAN_TESTS_NRF24L01.md` : protocole de test du matériel acheté.
+
+---
