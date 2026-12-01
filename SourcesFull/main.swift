@@ -16,13 +16,14 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         installerMenu()
 
         let fenetre = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 700),
+            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
             styleMask: [.titled, .closable, .resizable, .miniaturizable,
                         .fullSizeContentView],
             backing: .buffered, defer: false)
         fenetre.title = "Harmony Full"
         fenetre.titlebarAppearsTransparent = true
         fenetre.titleVisibility = .hidden
+        fenetre.contentMinSize = NSSize(width: 1000, height: 640)
         fenetre.center()
         fenetre.isReleasedWhenClosed = false
         fenetre.contentView = NSHostingView(rootView: VuePrincipale(modele: modele, telecommande: telecommande))

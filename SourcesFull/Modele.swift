@@ -35,6 +35,20 @@ struct Activite: Identifiable, Codable, Hashable {
     var nom: String
     var type: Int = 9            // TypesActivite (9 = Apple TV par défaut)
     var etapes: [Etape] = []
+
+    enum CodingKeys: String, CodingKey { case id, nom, type, etapes }
+}
+
+extension Activite {
+    /// Relit aussi les anciens fichiers, qui n'ont pas encore de champ « type »
+    /// (le décodage synthétisé exige la clé, même avec une valeur par défaut).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        nom = try c.decode(String.self, forKey: .nom)
+        type = try c.decodeIfPresent(Int.self, forKey: .type) ?? 9
+        etapes = try c.decodeIfPresent([Etape].self, forKey: .etapes) ?? []
+    }
 }
 
 /// Configuration locale complète, enregistrée sur le Mac.
@@ -48,8 +62,13 @@ struct Configuration: Codable {
 
 @MainActor
 final class Modele: ObservableObject {
-    @Published var appareils: [Appareil] = [] { didSet { sauvegarder() } }
-    @Published var activites: [Activite] = [] { didSet { sauvegarder() } }
+    @Published var appareils: [Appareil] = [] { didSet { sauvegarder(); marquerModifie() } }
+    @Published var activites: [Activite] = [] { didSet { sauvegarder(); marquerModifie() } }
+    /// Vrai tant que la configuration locale n'a pas été appliquée à la
+    /// télécommande. Mémorisé entre deux lancements.
+    @Published var nonSynchronise: Bool = UserDefaults.standard.bool(forKey: "HarmonyFull.nonSynchronise") {
+        didSet { UserDefaults.standard.set(nonSynchronise, forKey: "HarmonyFull.nonSynchronise") }
+    }
     @Published var statut = "Prêt"
     @Published var journal = ""
 
@@ -235,6 +254,10 @@ final class Modele: ObservableObject {
             + "\(activites.count) activité(s)."
     }
 
+    private func marquerModifie() {
+        if chargementTermine { nonSynchronise = true }
+    }
+
     private func sauvegarder() {
         guard chargementTermine else { return }
         let config = Configuration(appareils: appareils, activites: activites)
@@ -398,6 +421,12 @@ final class Modele: ObservableObject {
                 for (index, activite) in activites.enumerated() where index < liste.count {
                     var a = liste[index]
                     a["Name"] = activite.nom
+                    // L'icône est le TYPE de l'activité : on ne le réécrit que s'il
+                    // a changé, pour ne pas toucher aux activités d'origine.
+                    if (a["Type"] as? Int) != activite.type {
+                        a["Type"] = activite.type
+                        a["SuggestedDisplay"] = TypesActivite(rawValue: activite.type)?.code ?? "Custom"
+                    }
                     liste[index] = a
                 }
                 // Une activité doit être complète (Id-, Roles, Type, dates…).
@@ -460,6 +489,7 @@ extension Modele {
         telecommande.synchroniserAvecResultat(
             ressources: Repondeur.ressources(de: configurationAEnvoyer)) { resultat in
             self.statut = resultat.resume
+            if resultat.etat == .appliquee { self.nonSynchronise = false }
             self.journal = resultat.rapport + "\n\n\(self.appareils.count) appareil(s), "
                 + "\(self.activites.count) activité(s) dans la configuration."
             completion(resultat)
@@ -552,5 +582,26 @@ extension Modele {
             return nom
         }
         return "Harmony"
+    }
+}
+
+
+// MARK: - Modifications depuis l'interface
+
+extension Modele {
+    func definirType(_ id: UUID, _ type: Int) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        activites[i].type = type
+    }
+
+    func deplacerEtapes(_ id: UUID, de source: IndexSet, vers destination: Int) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        activites[i].etapes.move(fromOffsets: source, toOffset: destination)
+    }
+
+    func modifierAppareil(_ id: UUID, fabricant: String, modele: String) {
+        guard let i = appareils.firstIndex(where: { $0.id == id }) else { return }
+        appareils[i].fabricant = fabricant
+        appareils[i].modele = modele
     }
 }

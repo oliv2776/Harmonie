@@ -3,48 +3,50 @@ import AppKit
 
 // MARK: - Fenêtre principale
 
+/// Couleurs et symboles communs de l'interface.
+enum Theme {
+    static let accent = Color(red: 0.059, green: 0.463, blue: 0.431)
+    static let avertissement = Color(red: 0.706, green: 0.325, blue: 0.035)
+}
+
 struct VuePrincipale: View {
     @ObservedObject var modele: Modele
     @ObservedObject var telecommande: Telecommande
-    @State private var section = 0
+    @State private var section = 1
     @State private var ajoutAppareil = false
     @State private var ajoutActivite = false
-    @State private var synchronisationEnCours = false
-    @State private var messageSync = ""
 
-    var corps: some View {
-        VStack(spacing: 0) {
-            if section == 0 { VueAppareils(modele: modele, telecommande: telecommande, ajout: $ajoutAppareil) }
-            else if section == 1 { VueActivites(modele: modele, telecommande: telecommande, ajout: $ajoutActivite) }
-            else if section == 2 { VueBoutons(modele: modele) }
-            else { VueReglages(modele: modele) }
-            Divider()
-            BarreStatut(modele: modele, telecommande: telecommande)
-        }
-    }
+    private let titres = ["Appareils", "Activités", "Boutons", "Réglages"]
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $section) {
-                Label("Appareils", systemImage: "hifispeaker.2").tag(0)
-                Label("Activités", systemImage: "play.rectangle.on.rectangle").tag(1)
-                Label("Boutons", systemImage: "square.grid.3x3").tag(2)
-                Label("Réglages", systemImage: "slider.horizontal.3").tag(3)
-            }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 250)
-        } detail: {
-            VStack(spacing: 0) {
-                BandeauSynchronisation(modele: modele, telecommande: telecommande)
+        VStack(spacing: 0) {
+            BarreHaute(modele: modele, telecommande: telecommande, rubrique: titres[section])
+            Divider()
+            HStack(spacing: 0) {
+                RailSections(section: $section)
                 Divider()
-                corps
+                VStack(spacing: 0) {
+                    contenu.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Divider()
+                    BarreStatut(modele: modele, telecommande: telecommande)
+                }
             }
         }
+        .tint(Theme.accent)
         .sheet(isPresented: $ajoutAppareil) {
             FeuilleAjoutAppareil(modele: modele, ouvert: $ajoutAppareil)
         }
         .sheet(isPresented: $ajoutActivite) {
             FeuilleAjoutActivite(modele: modele, ouvert: $ajoutActivite)
+        }
+    }
+
+    @ViewBuilder private var contenu: some View {
+        switch section {
+        case 0: VueAppareils(modele: modele, telecommande: telecommande, ajout: $ajoutAppareil)
+        case 1: VueActivites(modele: modele, telecommande: telecommande, ajout: $ajoutActivite)
+        case 2: VueBoutons(modele: modele)
+        default: VueReglages(modele: modele)
         }
     }
 }
@@ -66,7 +68,205 @@ struct BarreStatut: View {
     }
 }
 
+
+// MARK: - Navigation et synchronisation
+
+/// Onglets verticaux à gauche, comme dans l'application officielle.
+struct RailSections: View {
+    @Binding var section: Int
+    private let rubriques: [(nom: String, symbole: String)] = [
+        ("Appareils", "tv"), ("Activités", "play.rectangle.on.rectangle"),
+        ("Boutons", "square.grid.3x3"), ("Réglages", "slider.horizontal.3")]
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(0..<rubriques.count, id: \.self) { i in
+                let actif = section == i
+                Button { section = i } label: {
+                    VStack(spacing: 6) {
+                        Image(systemName: rubriques[i].symbole).font(.system(size: 20))
+                        Text(rubriques[i].nom).font(.caption.weight(.semibold))
+                    }
+                    .frame(width: 80).padding(.vertical, 10)
+                    .foregroundStyle(actif ? Theme.accent : Color.secondary)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(actif ? Theme.accent.opacity(0.14) : Color.clear))
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 14).padding(.horizontal, 8)
+        .frame(width: 96)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+/// Barre du haut : où l'on est, état de la télécommande, bouton Synchroniser.
+/// Le verdict affiché vient de la télécommande (voir `ResultatSynchro`).
+struct BarreHaute: View {
+    @ObservedObject var modele: Modele
+    @ObservedObject var telecommande: Telecommande
+    let rubrique: String
+    @State private var enCours = false
+    @State private var resultat = ""
+    @State private var jeton = UUID()
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(modele.nomTelecommande()).fontWeight(.semibold)
+            Text("›").foregroundStyle(.tertiary)
+            Text(rubrique).foregroundStyle(.secondary)
+            Circle().fill(telecommande.presente ? Color.green : Color.orange)
+                .frame(width: 8, height: 8).padding(.leading, 6)
+            Text(telecommande.presente ? "Connectée en USB" : "Non détectée")
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if !resultat.isEmpty {
+                Text(resultat).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if modele.nonSynchronise && !enCours {
+                HStack(spacing: 6) {
+                    Circle().fill(Theme.avertissement).frame(width: 7, height: 7)
+                    Text("Modifications non synchronisées").font(.caption)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .foregroundStyle(Theme.avertissement)
+                .background(Capsule().fill(Theme.avertissement.opacity(0.12)))
+            }
+            Menu {
+                Button("Enregistrer") { modele.enregistrer() }
+                Button("Importer la dernière configuration capturée") {
+                    modele.importerDerniereCapture()
+                }
+            } label: { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton).fixedSize()
+            Button { lancer() } label: {
+                HStack(spacing: 8) {
+                    if enCours { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "arrow.triangle.2.circlepath") }
+                    Text(enCours ? "Synchronisation…" : "Synchroniser").fontWeight(.semibold)
+                }
+                .padding(.horizontal, 6)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .disabled(enCours || !telecommande.presente)
+        }
+        .padding(.horizontal, 20).frame(height: 60)
+        .background(.bar)
+    }
+
+    private func lancer() {
+        enCours = true
+        resultat = ""
+        let mien = UUID()
+        jeton = mien
+        modele.ecrireDansLaTelecommande(telecommande) { verdict in
+            guard jeton == mien else { return }
+            enCours = false
+            resultat = verdict.resume
+        }
+        // Garde-fou : sans retour, on le dit au lieu d'afficher un faux succès.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 240) {
+            guard enCours, jeton == mien else { return }
+            enCours = false
+            resultat = "Aucune confirmation : état de la télécommande inconnu"
+        }
+    }
+}
+
+// MARK: - Liste latérale et détail
+
+struct ListeLaterale<Contenu: View>: View {
+    let titre: String
+    let desactive: Bool
+    let action: () -> Void
+    let contenu: Contenu
+
+    init(titre: String, desactive: Bool = false, action: @escaping () -> Void,
+         @ViewBuilder contenu: () -> Contenu) {
+        self.titre = titre
+        self.desactive = desactive
+        self.action = action
+        self.contenu = contenu()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(titre).font(.title3.weight(.bold))
+                Spacer()
+                Button(action: action) { Label("Ajouter", systemImage: "plus") }
+                    .disabled(desactive)
+            }
+            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 10)
+            ScrollView {
+                VStack(spacing: 4) { contenu }.padding(.horizontal, 10)
+            }
+        }
+        .frame(width: 320)
+        .background(Color(nsColor: .underPageBackgroundColor))
+    }
+}
+
+struct LigneListe: View {
+    let symbole: String
+    let titre: String
+    let sousTitre: String
+    let selectionne: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbole).font(.system(size: 17))
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(Theme.accent.opacity(0.14)))
+                    .foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(titre).font(.headline).lineLimit(1)
+                    Text(sousTitre).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(selectionne ? Color(nsColor: .controlBackgroundColor) : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(selectionne ? Theme.accent : Color.clear, lineWidth: 1.5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Pied de détail : action destructive à gauche, état d'enregistrement à droite.
+struct PiedDetail: View {
+    let titreSuppression: String
+    let supprimer: () -> Void
+    var body: some View {
+        VStack(spacing: 12) {
+            Divider()
+            HStack {
+                Button(role: .destructive, action: supprimer) { Text(titreSuppression) }
+                    .buttonStyle(.borderless)
+                Spacer()
+                Text("Enregistré localement").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 // MARK: - Appareils
+
+private func symboleAppareil(_ appareil: Appareil) -> String {
+    let texte = "\(appareil.fabricant) \(appareil.modele)".lowercased()
+    if texte.contains("tv") || texte.contains("bravia") { return "tv" }
+    if texte.contains("receiver") || texte.contains("ampli") { return "hifispeaker" }
+    if texte.contains("apple") { return "appletv" }
+    return "hifispeaker.2"
+}
 
 struct VueAppareils: View {
     @ObservedObject var modele: Modele
@@ -74,111 +274,84 @@ struct VueAppareils: View {
     @Binding var ajout: Bool
     @State private var selection: Appareil.ID?
 
+    private var courant: Appareil? {
+        modele.appareils.first { $0.id == selection } ?? modele.appareils.first
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            EnTete(titre: "Appareils", icone: "hifispeaker.2",
-                   sousTitre: "\(modele.appareils.count) appareil(s) configuré(s) localement")
-                .padding([.horizontal, .top], 24).padding(.bottom, 14)
-
-            if modele.appareils.isEmpty {
-                Vide(icone: "plus.app", titre: "Aucun appareil",
-                     texte: "Ajoutez un appareil : la recherche trouve les codes infrarouges "
-                          + "dans les bases publiques et les convertit automatiquement.")
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)],
-                              spacing: 14) {
-                        ForEach(modele.appareils) { appareil in
-                            CarteAppareil(appareil: appareil,
-                                          selectionne: selection == appareil.id)
-                                .onTapGesture { selection = appareil.id }
-                                .contextMenu {
-                                    Button("Supprimer", role: .destructive) {
-                                        modele.supprimer(appareil)
-                                    }
-                                }
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
+        HStack(spacing: 0) {
+            ListeLaterale(titre: "Appareils", action: { ajout = true }) {
+                ForEach(modele.appareils) { appareil in
+                    LigneListe(symbole: symboleAppareil(appareil),
+                               titre: appareil.nomAffiche,
+                               sousTitre: appareil.commandes.first?.protocole.isEmpty == false
+                                   ? appareil.commandes[0].protocole : "codes locaux",
+                               selectionne: appareil.id == courant?.id,
+                               action: { selection = appareil.id })
                 }
             }
-
-            Spacer(minLength: 0)
             Divider()
-            HStack(spacing: 10) {
-                Button { ajout = true } label: {
-                    Label("Ajouter un appareil", systemImage: "plus")
-                }
-                .buttonStyle(.borderedProminent)
-                Button(role: .destructive) {
-                    if let id = selection,
-                       let appareil = modele.appareils.first(where: { $0.id == id }) {
-                        modele.supprimer(appareil)
-                        selection = nil
-                    }
-                } label: { Label("Supprimer", systemImage: "trash") }
-                .disabled(selection == nil)
-                Spacer()
-                Button { modele.importerDerniereCapture() } label: {
-                    Label("Importer", systemImage: "arrow.down.doc")
-                }
-                .buttonStyle(.bordered)
-                .help("Relit la dernière configuration capturée lors d'une synchronisation")
-                Button { modele.enregistrer() } label: {
-                    Label("Enregistrer", systemImage: "square.and.arrow.down")
-                }
-                .buttonStyle(.bordered)
-                .help("Enregistre la configuration locale (⌘S)")
-                Button { modele.ecrireDansLaTelecommande(telecommande) } label: {
-                    Label("Écrire dans la télécommande", systemImage: "arrow.up.circle")
-                }
-                .buttonStyle(.bordered)
-                .tint(.orange)
-                .disabled(!telecommande.presente)
-                .help("Envoie la configuration capturée au matériel, sans serveur")
+            if let appareil = courant {
+                DetailAppareil(modele: modele, appareil: appareil).id(appareil.id)
+            } else {
+                Vide(icone: "plus.app", titre: "Aucun appareil",
+                     texte: "Ajoutez un appareil : choisissez le fabricant, le type puis le modèle.")
             }
-            .padding(.horizontal, 24).padding(.vertical, 10)
         }
     }
 }
 
-struct CarteAppareil: View {
+struct DetailAppareil: View {
+    @ObservedObject var modele: Modele
     let appareil: Appareil
-    let selectionne: Bool
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: icone)
-                    .font(.title2)
-                    .foregroundStyle(.tint)
-                Spacer()
-                Text("\(appareil.commandes.count)")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(.quaternary))
-            }
-            Text(appareil.nomAffiche)
-                .font(.headline).lineLimit(2)
-            Text(appareil.commandes.first?.protocole.isEmpty == false
-                 ? appareil.commandes[0].protocole : "codes locaux")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(selectionne ? Color.accentColor : Color.secondary.opacity(0.15),
-                          lineWidth: selectionne ? 2 : 1))
+    @State private var fabricant: String
+    @State private var nomModele: String
+    @State private var confirmer = false
+
+    init(modele: Modele, appareil: Appareil) {
+        self.modele = modele
+        self.appareil = appareil
+        _fabricant = State(initialValue: appareil.fabricant)
+        _nomModele = State(initialValue: appareil.modele)
     }
 
-    private var icone: String {
-        let texte = "\(appareil.fabricant) \(appareil.modele)".lowercased()
-        if texte.contains("tv") || texte.contains("bravia") { return "tv" }
-        if texte.contains("receiver") || texte.contains("ampli") { return "hifispeaker" }
-        if texte.contains("apple") { return "appletv" }
-        return "hifispeaker.2"
+    private var modifie: Bool {
+        fabricant != appareil.fabricant || nomModele != appareil.modele
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Text(appareil.nomAffiche)
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+            HStack(alignment: .bottom, spacing: 16) {
+                Champ(texte: $fabricant, titre: "Constructeur", exemple: "Sony")
+                Champ(texte: $nomModele, titre: "Modèle", exemple: "KD-65XG8505")
+                if modifie {
+                    Button("Appliquer") {
+                        modele.modifierAppareil(appareil.id, fabricant: fabricant, modele: nomModele)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Commandes converties (\(appareil.commandes.count))").font(.headline)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)],
+                          alignment: .leading, spacing: 8) {
+                    ForEach(Array(appareil.commandes.prefix(40))) { commande in
+                        Text(commande.nom).font(.callout)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary))
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            PiedDetail(titreSuppression: "Supprimer cet appareil") { confirmer = true }
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .confirmationDialog("Supprimer \(appareil.nomAffiche) ?", isPresented: $confirmer) {
+            Button("Supprimer", role: .destructive) { modele.supprimer(appareil) }
+        }
     }
 }
 
@@ -188,73 +361,141 @@ struct VueActivites: View {
     @ObservedObject var modele: Modele
     @ObservedObject var telecommande: Telecommande
     @Binding var ajout: Bool
+    @State private var selection: Activite.ID?
+
+    private var courante: Activite? {
+        modele.activites.first { $0.id == selection } ?? modele.activites.first
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            EnTete(titre: "Activités", icone: "play.rectangle.on.rectangle",
-                   sousTitre: modele.sourceCapture == nil
-                       ? "\(modele.activites.count) activité(s)"
-                       : "\(modele.activites.count) activité(s) · source : \(modele.sourceCapture ?? "")")
-                .padding([.horizontal, .top], 24).padding(.bottom, 14)
-
-            if modele.activites.isEmpty {
+        HStack(spacing: 0) {
+            ListeLaterale(titre: "Activités", desactive: modele.appareils.isEmpty,
+                          action: { ajout = true }) {
+                ForEach(modele.activites) { activite in
+                    LigneListe(symbole: TypesActivite(rawValue: activite.type)?.symbole ?? "play.circle",
+                               titre: activite.nom,
+                               sousTitre: "\(activite.etapes.count) appareil(s)",
+                               selectionne: activite.id == courante?.id,
+                               action: { selection = activite.id })
+                }
+            }
+            Divider()
+            if let activite = courante {
+                DetailActivite(modele: modele, activite: activite).id(activite.id)
+            } else {
                 Vide(icone: "play.circle", titre: "Aucune activité",
                      texte: "Une activité allume les appareils nécessaires dans le bon ordre.")
-            } else {
-                ScrollView {
-                    VStack(spacing: 10) {
-                        ForEach(modele.activites) { activite in
-                            CarteActivite(modele: modele, activite: activite)
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                }
             }
-
-            Spacer(minLength: 0)
-            Divider()
-            HStack(spacing: 10) {
-                Button { ajout = true } label: {
-                    Label("Créer une activité", systemImage: "plus")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(modele.appareils.isEmpty)
-                Spacer()
-            }
-            .padding(.horizontal, 24).padding(.vertical, 10)
         }
     }
 }
 
-struct CarteActivite: View {
+struct DetailActivite: View {
     @ObservedObject var modele: Modele
     let activite: Activite
+    @State private var nom: String
+    @State private var confirmer = false
+
+    init(modele: Modele, activite: Activite) {
+        self.modele = modele
+        self.activite = activite
+        _nom = State(initialValue: activite.nom)
+    }
+
+    private func appliquerNom() {
+        guard !nom.isEmpty, nom != activite.nom,
+              let index = modele.activites.firstIndex(where: { $0.id == activite.id }) else { return }
+        modele.renommerActivite(index, nom)
+    }
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "play.fill")
-                .font(.title3)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(Color.accentColor.opacity(0.15)))
-                .foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(activite.nom).font(.headline)
-                Text(activite.etapes.map(\.libelle).joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Nom de l'activité").font(.headline)
+                    HStack {
+                        TextField("Regarder la TV", text: $nom)
+                            .textFieldStyle(.roundedBorder).frame(maxWidth: 380)
+                            .onSubmit { appliquerNom() }
+                        if nom != activite.nom && !nom.isEmpty {
+                            Button("Appliquer") { appliquerNom() }.buttonStyle(.borderedProminent)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Icône").font(.headline)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 52, maximum: 52), spacing: 8)],
+                              alignment: .leading, spacing: 8) {
+                        ForEach(TypesActivite.allCases) { type in
+                            let choisi = activite.type == type.rawValue
+                            Button { modele.definirType(activite.id, type.rawValue) } label: {
+                                Image(systemName: type.symbole).font(.system(size: 20))
+                                    .frame(width: 52, height: 52)
+                                    .foregroundStyle(choisi ? Theme.accent : Color.secondary)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(choisi ? Theme.accent.opacity(0.14) : Color.clear))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(choisi ? Theme.accent : Color.secondary.opacity(0.3),
+                                                      lineWidth: choisi ? 2 : 1))
+                            }
+                            .buttonStyle(.plain)
+                            .help(type.libelle)
+                            .accessibilityLabel(type.libelle)
+                        }
+                    }
+                    Text("L'icône est le type d'activité de la télécommande : "
+                         + (TypesActivite(rawValue: activite.type)?.libelle ?? "type inconnu")
+                         + ". Elle est transmise à la prochaine synchronisation.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Ordre d'allumage").font(.headline)
+                    if activite.etapes.isEmpty {
+                        Text("Aucun appareil dans cette activité.").foregroundStyle(.secondary)
+                    } else {
+                        List {
+                            ForEach(Array(activite.etapes.enumerated()), id: \.element.id) { index, etape in
+                                HStack(spacing: 10) {
+                                    Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                                    Text("\(index + 1)").font(.caption.weight(.bold))
+                                        .foregroundStyle(.secondary).frame(width: 16)
+                                    Text(etape.libelle)
+                                    Spacer()
+                                }
+                                .padding(.vertical, 6)
+                            }
+                            .onMove { source, destination in
+                                modele.deplacerEtapes(activite.id, de: source, vers: destination)
+                            }
+                        }
+                        .listStyle(.inset)
+                        .scrollDisabled(true)
+                        .frame(height: CGFloat(activite.etapes.count) * 38 + 16)
+                    }
+                    Text("Glissez les lignes pour changer l'ordre. Il est enregistré dans "
+                         + "l'application, pas encore transmis à la télécommande.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                HStack {
+                    Button { modele.lancer(activite) } label: {
+                        Label("Lancer", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    Text("Calcule et journalise la séquence ; n'envoie rien au matériel.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                PiedDetail(titreSuppression: "Supprimer l'activité") { confirmer = true }
             }
-            Spacer()
-            Button("Lancer") { modele.lancer(activite) }
-                .buttonStyle(.bordered)
-            Button(role: .destructive) { modele.supprimerActivite(activite) } label: {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.borderless)
+            .padding(28)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(Color.secondary.opacity(0.15)))
+        .confirmationDialog("Supprimer « \(activite.nom) » ?", isPresented: $confirmer) {
+            Button("Supprimer", role: .destructive) { modele.supprimerActivite(activite) }
+        }
     }
 }
 
@@ -294,124 +535,281 @@ struct Vide: View {
 
 // MARK: - Ajout d'appareil
 
+/// Une colonne de choix (fabricant, type…) avec recherche facultative.
+struct ColonneChoix: View {
+    let titre: String
+    let elements: [String]
+    let selection: String?
+    let recherche: Binding<String>?
+    let libelle: (String) -> String
+    let choisir: (String) -> Void
+
+    init(titre: String, elements: [String], selection: String?,
+         recherche: Binding<String>? = nil,
+         libelle: @escaping (String) -> String = { $0 },
+         choisir: @escaping (String) -> Void) {
+        self.titre = titre
+        self.elements = elements
+        self.selection = selection
+        self.recherche = recherche
+        self.libelle = libelle
+        self.choisir = choisir
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(titre.uppercased()).font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            if let recherche {
+                TextField("Rechercher", text: recherche).textFieldStyle(.roundedBorder)
+            }
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(elements, id: \.self) { element in
+                        let choisi = selection == element
+                        Button { choisir(element) } label: {
+                            Text(libelle(element))
+                                .fontWeight(choisi ? .semibold : .regular)
+                                .foregroundStyle(choisi ? Theme.accent : Color.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(choisi ? Theme.accent.opacity(0.14) : Color.clear))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Ajout en trois listes : fabricant, type de matériel, modèle.
+///
+/// Fabricants et types viennent de la base irdb (fabricant / type / jeu de
+/// codes). Les noms de modèles viennent de Flipper-IRDB et servent à nommer
+/// l'appareil ; les codes eux-mêmes sont ceux du jeu irdb choisi en bas.
 struct FeuilleAjoutAppareil: View {
     @ObservedObject var modele: Modele
     @Binding var ouvert: Bool
 
-    @State private var fabricant = ""
-    @State private var modeleTexte = ""
-    @State private var modeles: [RechercheIR.Modele] = []
-    @State private var jeux: [RechercheIR.Jeu] = []
-    @State private var commandes: [CommandeIR] = []
-    @State private var enRecherche = false
-    @State private var message = "Saisissez un constructeur et un modèle, puis lancez la recherche."
+    @State private var index: [RechercheIR.Jeu] = []
+    @State private var modelesFlipper: [RechercheIR.Modele] = []
+    @State private var chargement = true
+    @State private var fabricant: String?
+    @State private var type: String?
+    @State private var modeleChoisi: String?
+    @State private var jeuChoisi: RechercheIR.Jeu?
+    @State private var rechercheFabricant = ""
+    @State private var rechercheModele = ""
+    @State private var modeleLibre = ""
+    @State private var enCours = false
+    @State private var message = ""
+
+    // MARK: Données dérivées
+
+    private var fabricants: [String] {
+        let tries = Set(index.map(\.fabricant))
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        guard !rechercheFabricant.isEmpty else { return tries }
+        return tries.filter { $0.localizedCaseInsensitiveContains(rechercheFabricant) }
+    }
+
+    private var types: [String] {
+        guard let fabricant else { return [] }
+        return Set(index.filter { $0.fabricant == fabricant }.map(\.type)).sorted()
+    }
+
+    private var jeux: [RechercheIR.Jeu] {
+        guard let fabricant, let type else { return [] }
+        return index.filter { $0.fabricant == fabricant && $0.type == type }
+    }
+
+    private static func normaliser(_ texte: String) -> String {
+        texte.lowercased().replacingOccurrences(of: "_", with: " ")
+    }
+
+    private var modeles: [RechercheIR.Modele] {
+        guard let fabricant else { return [] }
+        let marque = Self.normaliser(fabricant)
+        var liste = modelesFlipper.filter { m in
+            let parties = m.chemin.split(separator: "/")
+            return parties.count >= 3 && Self.normaliser(String(parties[1])) == marque
+        }
+        if let type, let mot = Self.motCategorie(type) {
+            let filtre = liste.filter { Self.normaliser($0.categorie).contains(mot) }
+            if !filtre.isEmpty { liste = filtre }
+        }
+        guard !rechercheModele.isEmpty else { return liste }
+        return liste.filter { $0.libelle.localizedCaseInsensitiveContains(rechercheModele) }
+    }
+
+    /// Mot-clé de la catégorie Flipper-IRDB correspondant à un type irdb.
+    private static func motCategorie(_ type: String) -> String? {
+        let t = type.lowercased()
+        if t.contains("tv") { return "tv" }
+        if t.contains("receiver") || t.contains("amp") { return "receiver" }
+        return nil
+    }
+
+    static func libelleType(_ type: String) -> String {
+        let t = type.lowercased()
+        if t.contains("tv") { return "Téléviseur" }
+        if t.contains("receiver") || t.contains("amp") { return "Amplificateur" }
+        if t.contains("blu") { return "Lecteur Blu-ray" }
+        if t.contains("dvd") { return "Lecteur DVD" }
+        if t.contains("cable") { return "Décodeur câble" }
+        if t.contains("sat") { return "Décodeur satellite" }
+        return type.replacingOccurrences(of: "_", with: " ")
+    }
+
+    // MARK: Vue
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "wand.and.stars").font(.title2).foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Ajouter un appareil").font(.title2.bold())
-                    Text("Recherche dans les bases libres, conversion automatique des codes.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-            .padding(20)
-            Divider()
-
-            HStack(spacing: 12) {
-                Champ(texte: $fabricant, titre: "Constructeur", exemple: "Sony")
-                Champ(texte: $modeleTexte, titre: "Modèle", exemple: "KD-65XG8505")
-                Button { rechercher() } label: {
-                    if enRecherche { ProgressView().controlSize(.small) }
-                    else { Label("Rechercher", systemImage: "magnifyingglass") }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(enRecherche)
-            }
-            .padding(20)
-
-            Text(message).font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
-
-            List {
-                if !modeles.isEmpty {
-                    Section("Modèles trouvés") {
-                        ForEach(modeles) { m in
-                            HStack {
-                                Image(systemName: "shippingbox").foregroundStyle(.secondary)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(m.libelle)
-                                    Text(m.categorie).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button("Charger") { chargerCodes() }
-                                    .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                }
-                if !commandes.isEmpty {
-                    Section("\(commandes.count) codes convertis") {
-                        ForEach(Array(commandes.prefix(12))) { c in
-                            HStack {
-                                Text(c.nom)
-                                Spacer()
-                                Text(c.keyCode).font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-            .listStyle(.inset)
-
-            Divider()
             HStack {
+                Text("Ajouter un appareil").font(.title2.bold())
                 Spacer()
-                Button("Annuler") { ouvert = false }
-                Button("Ajouter l'appareil") { ajouter() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(commandes.isEmpty)
+                if chargement {
+                    ProgressView().controlSize(.small)
+                    Text("Chargement des bases…").font(.caption).foregroundStyle(.secondary)
+                }
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            .padding(20)
+            Divider()
+
+            HStack(alignment: .top, spacing: 16) {
+                ColonneChoix(titre: "Fabricant", elements: fabricants, selection: fabricant,
+                             recherche: $rechercheFabricant,
+                             choisir: { choisirFabricant($0) })
+                Divider()
+                ColonneChoix(titre: "Type de matériel", elements: types, selection: type,
+                             libelle: { Self.libelleType($0) },
+                             choisir: { choisirType($0) })
+                Divider()
+                colonneModele
+            }
+            .padding(20)
+            .frame(maxHeight: .infinity)
+
+            Divider()
+            pied
         }
-        .frame(width: 680, height: 600)
+        .frame(width: 900, height: 620)
+        .onAppear { charger() }
     }
 
-    private func rechercher() {
-        enRecherche = true; message = "Recherche…"
-        RechercheIR.chercherModeles(fabricant: fabricant, modele: modeleTexte) { trouves in
-            modeles = trouves
-            RechercheIR.chercherJeux(fabricant: fabricant) { liste in
-                jeux = liste
-                enRecherche = false
-                message = trouves.isEmpty && liste.isEmpty
-                    ? "Rien trouvé. Essayez un nom partiel (ex. « bravia »)."
-                    : "\(trouves.count) modèle(s) et \(liste.count) jeu(x) de codes trouvés."
-                    + " Choisissez « Charger » pour convertir les codes."
+    private var colonneModele: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("MODÈLE").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            TextField("Rechercher", text: $rechercheModele).textFieldStyle(.roundedBorder)
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(modeles) { m in
+                        let choisi = modeleChoisi == m.libelle
+                        Button { modeleChoisi = m.libelle; modeleLibre = "" } label: {
+                            Text(m.libelle)
+                                .fontWeight(choisi ? .semibold : .regular)
+                                .foregroundStyle(choisi ? Theme.accent : Color.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(choisi ? Theme.accent.opacity(0.14) : Color.clear))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
+            TextField("Autre modèle…", text: $modeleLibre)
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: modeleLibre) { _, nouveau in
+                    if !nouveau.isEmpty { modeleChoisi = nil }
+                }
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private func chargerCodes() {
-        guard let jeu = jeux.first else { message = "Aucun jeu convertible."; return }
-        enRecherche = true
-        RechercheIR.chargerCodes(jeu) { converties in
-            enRecherche = false
-            commandes = converties
-            message = converties.isEmpty
-                ? "Ce jeu utilise un protocole non pris en charge."
-                : "\(converties.count) commandes converties."
+    private var pied: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(resume).font(.callout.weight(.semibold))
+                Text(message.isEmpty
+                     ? "Les codes sont convertis au format Harmony à l'ajout."
+                     : message)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if jeux.count > 1 {
+                Picker("Jeu de codes", selection: $jeuChoisi) {
+                    ForEach(jeux) { j in Text("Jeu \(j.jeu)").tag(Optional(j)) }
+                }
+                .frame(width: 220)
+            }
+            Button("Annuler") { ouvert = false }
+            Button("Ajouter l'appareil") { ajouter() }
+                .buttonStyle(.borderedProminent)
+                .disabled(fabricant == nil || jeuChoisi == nil || enCours)
         }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+    }
+
+    private var resume: String {
+        guard let fabricant else { return "Choisissez un fabricant" }
+        guard let type else { return fabricant }
+        let nom = !modeleLibre.isEmpty ? modeleLibre : (modeleChoisi ?? "")
+        return [fabricant, Self.libelleType(type), nom].filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
+    // MARK: Actions
+
+    private func charger() {
+        RechercheIR.tousLesJeux { liste in
+            index = liste
+            chargement = false
+            if liste.isEmpty {
+                message = "Impossible de charger la base de codes : vérifiez la connexion."
+            }
+        }
+        RechercheIR.tousLesModeles { liste in modelesFlipper = liste }
+    }
+
+    private func choisirFabricant(_ f: String) {
+        fabricant = f
+        type = nil
+        modeleChoisi = nil
+        jeuChoisi = nil
+        rechercheModele = ""
+        modeleLibre = ""
+        message = ""
+        let disponibles = types
+        if disponibles.count == 1 { choisirType(disponibles[0]) }
+    }
+
+    private func choisirType(_ t: String) {
+        type = t
+        modeleChoisi = nil
+        message = ""
+        jeuChoisi = jeux.first
     }
 
     private func ajouter() {
-        modele.ajouter(fabricant: fabricant.isEmpty ? "Appareil" : fabricant,
-                       modele: modeleTexte,
-                       commandes: commandes)
-        ouvert = false
+        guard let fabricant, let jeu = jeuChoisi else { return }
+        enCours = true
+        message = "Conversion des codes…"
+        RechercheIR.chargerCodes(jeu) { commandes in
+            enCours = false
+            guard !commandes.isEmpty else {
+                message = "Ce jeu de codes utilise un protocole non pris en charge : essayez un autre jeu."
+                return
+            }
+            let nom = !modeleLibre.isEmpty ? modeleLibre
+                : (modeleChoisi ?? Self.libelleType(jeu.type))
+            modele.ajouter(fabricant: fabricant, modele: nom, commandes: commandes)
+            ouvert = false
+        }
     }
 }
 
@@ -478,74 +876,6 @@ struct FeuilleAjoutActivite: View {
         }
         .padding(24)
         .frame(width: 460, height: 460)
-    }
-}
-
-// MARK: - Bandeau de synchronisation
-
-/// Bouton de synchronisation principal, toujours visible.
-struct BandeauSynchronisation: View {
-    @ObservedObject var modele: Modele
-    @ObservedObject var telecommande: Telecommande
-    @State private var enCours = false
-    @State private var resultat = ""
-    @State private var jetonSynchro = UUID()
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "av.remote.fill")
-                .font(.title2)
-                .foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(modele.nomTelecommande())
-                    .font(.headline)
-                HStack(spacing: 6) {
-                    Circle().fill(telecommande.presente ? Color.green : Color.orange)
-                        .frame(width: 7, height: 7)
-                    Text(telecommande.presente ? "Connectée en USB" : "Non détectée")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("· \(modele.appareils.count) appareils · \(modele.activites.count) activités")
-                        .font(.caption).foregroundStyle(.tertiary)
-                }
-            }
-            Spacer()
-            if !resultat.isEmpty {
-                Text(resultat).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Button {
-                enCours = true
-                resultat = "Synchronisation…"
-                let jeton = UUID()
-                jetonSynchro = jeton
-                // Le verdict vient de la télécommande, pas d'un minuteur.
-                modele.ecrireDansLaTelecommande(telecommande) { verdict in
-                    guard jetonSynchro == jeton else { return }
-                    enCours = false
-                    resultat = verdict.resume
-                }
-                // Garde-fou : si aucun retour n'arrive, on le dit au lieu
-                // d'afficher un faux succès.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 240) {
-                    guard enCours, jetonSynchro == jeton else { return }
-                    enCours = false
-                    resultat = "Aucune confirmation : état de la télécommande inconnu"
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    if enCours { ProgressView().controlSize(.small) }
-                    else { Image(systemName: "arrow.triangle.2.circlepath") }
-                    Text(enCours ? "Synchronisation…" : "Synchroniser")
-                        .font(.body.weight(.semibold))
-                }
-                .padding(.horizontal, 18).padding(.vertical, 9)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(enCours || !telecommande.presente)
-            .help("Envoie toute la configuration à la télécommande")
-        }
-        .padding(.horizontal, 20).padding(.vertical, 12)
-        .background(.bar)
     }
 }
 
