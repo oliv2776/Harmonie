@@ -144,6 +144,20 @@ final class Telecommande: ObservableObject {
         hid.writeHLAPI(deviceId: id, texte: texte, completion: completion)
     }
 
+    /// Réarme la télécommande par une réénumération USB : équivaut à la
+    /// débrancher et la rebrancher. Utile quand elle cesse de répondre.
+    func rearmer(completion: @escaping (String) -> Void) {
+        hid.reArmDevice()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            self.rafraichir()
+            completion(self.presente
+                       ? "Télécommande réarmée : elle répond de nouveau."
+                       : "Réarmement effectué, mais elle reste silencieuse. "
+                         + "Débranchez-la puis rebranchez-la.")
+        }
+    }
+
     /// Lit `/sys/sysinfo` par le protocole natif.
     func lireEtat(completion: @escaping (String) -> Void) {
         guard let id = hid.firstReadyDeviceId() else {

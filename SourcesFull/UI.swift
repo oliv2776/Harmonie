@@ -139,6 +139,14 @@ struct BarreHaute: View {
                 .background(Capsule().fill(Theme.avertissement.opacity(0.12)))
             }
             Menu {
+                Button("Réarmer la télécommande (USB)") {
+                    resultat = "Réarmement…"
+                    telecommande.rearmer { rapport in
+                        resultat = rapport
+                        modele.journal = rapport
+                    }
+                }
+                Divider()
                 Button("Apprendre une touche (télécommande source)") {
                     resultat = "Capture en cours… appuyez sur la touche"
                     modele.journal = "Apprentissage : pointez la télécommande source "
