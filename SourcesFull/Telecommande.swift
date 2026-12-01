@@ -415,6 +415,27 @@ final class Telecommande: ObservableObject {
                     func servir() {
                         guard index < aServir.count else { usleep(250_000); boucle(); return }
                         let demande = aServir[index]; index += 1
+                        // URI d'image (http/https) : la télécommande ne va pas
+                        // la chercher sur le CDN, elle nous la réclame.
+                        if demande.uri.hasPrefix("http"), !demande.uri.hasSuffix(".json") {
+                            Repondeur.ressourceBinaire(pour: demande) { corpsImage in
+                                guard let corpsImage else {
+                                    noter("  · \(demande.uri) : image indisponible")
+                                    absentes.append(demande.uri)
+                                    servir(); return
+                                }
+                                let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
+                                    + session + "&responses="
+                                    + (corpsImage.addingPercentEncoding(
+                                        withAllowedCharacters: .alphanumerics) ?? corpsImage)
+                                self.ecrireMorcele(charge, completion: { ok in
+                                    noter("  · \(demande.uri) → image \(ok ? "servie" : "refusée")")
+                                    usleep(200_000)
+                                    servir()
+                                })
+                            }
+                            return
+                        }
                         let nouvelEtag = UUID().uuidString.lowercased()
                         guard let corps = Repondeur.reponse(pour: demande, ressources: ressources,
                                                             etag: nouvelEtag) else {
