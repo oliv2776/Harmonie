@@ -57,8 +57,8 @@ def choose_port(requested):
 def detect_chip(port):
     """Ask the ROM bootloader for its chip ID; try both esptool CLI spellings."""
     commands = [
-        [sys.executable, "-m", "esptool", "--port", port, "--before", "default_reset", "chip_id"],
-        [sys.executable, "-m", "esptool", "--port", port, "--before", "default_reset", "chip-id"],
+        [sys.executable, "-m", "esptool", "--port", port, "chip_id"],
+        [sys.executable, "-m", "esptool", "--port", port, "chip-id"],
     ]
     output = ""
     for command in commands:
