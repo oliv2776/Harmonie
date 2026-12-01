@@ -757,38 +757,22 @@ extension Modele {
         progression = 0
         etapeSync = "Démarrage"
         syncEnCours = true
-        // La télécommande applique d'abord les réglages, puis REDÉMARRE ; c'est
-        // seulement après qu'elle réclame l'image du fond d'écran. D'où la
-        // seconde synchronisation que l'on devait faire à la main : on
-        // l'enchaîne ici automatiquement.
-        func passer(_ numero: Int) {
-            telecommande.synchroniserAvecResultat(
-                ressources: Repondeur.ressources(de: configurationAEnvoyer),
-                progres: { [weak self] etape, fraction in
-                    guard let self else { return }
-                    self.etapeSync = numero > 1 ? "Passe \(numero) · \(etape)" : etape
-                    self.progression = numero > 1 ? fraction : fraction * 0.9
-                }) { resultat in
-                    self.syncEnCours = false
-                    self.progression = resultat.etat == .appliquee ? 1 : self.progression
-                    self.etapeSync = resultat.etat == .appliquee ? "Terminé" : "Échec"
-                    self.statut = resultat.resume
-                    if resultat.etat == .appliquee { self.nonSynchronise = false }
-                    self.journal = resultat.rapport + "\n\n\(self.appareils.count) appareil(s), "
-                        + "\(self.activites.count) activité(s) dans la configuration."
-
-                    if resultat.etat == .appliquee, numero == 1, self.fondActuel != nil {
-                        self.etapeSync = "Attente du redémarrage…"
-                        self.syncEnCours = true
-                        self.journal += "\n\nLa télécommande redémarre pour appliquer ; "
-                            + "seconde passe automatique pour transmettre le fond d'écran…"
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 18) { passer(2) }
-                        return
-                    }
-                    completion(resultat)
-                }
+        telecommande.synchroniserAvecResultat(
+            ressources: Repondeur.ressources(de: configurationAEnvoyer),
+            progres: { [weak self] etape, fraction in
+                guard let self else { return }
+                self.etapeSync = etape
+                self.progression = fraction
+            }) { resultat in
+            self.syncEnCours = false
+            self.progression = resultat.etat == .appliquee ? 1 : self.progression
+            self.etapeSync = resultat.etat == .appliquee ? "Terminé" : "Échec"
+            self.statut = resultat.resume
+            if resultat.etat == .appliquee { self.nonSynchronise = false }
+            self.journal = resultat.rapport + "\n\n\(self.appareils.count) appareil(s), "
+                + "\(self.activites.count) activité(s) dans la configuration."
+            completion(resultat)
         }
-        passer(1)
     }
 }
 

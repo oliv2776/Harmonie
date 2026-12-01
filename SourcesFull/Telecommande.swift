@@ -385,31 +385,28 @@ final class Telecommande: ObservableObject {
                     // doit y RÉPONDRE pour clore la session. Sans cette réponse
                     // elle reste sur l'écran « synchronisation en cours ».
                     if clore {
-                        // ORDRE DE CLÔTURE (relevé dans la trace officielle) :
-                        //   1. syncRemoteChanges  → la télécommande applique
-                        //   2. réponse au POST proxy://Finished → session close
-                        // Envoyer seulement la réponse laissait la télécommande
-                        // sur l'écran « Synchronisation des modifications ».
-                        noter("clôture demandée par la télécommande")
-                        self.hid.writeHLAPI(
-                            deviceId: id,
-                            texte: "vnd.logitech.setup/vnd.logitech.syncRemoteChanges") { ok in
-                            noter("syncRemoteChanges → \(ok ? "acceptée" : "refusée")")
-                            usleep(700_000)
-                            let corps = "{\"responses\":[{\"statusCode\":\"200\","
-                                + "\"uri\":\"proxy://Finished\",\"resource\":null}]}"
-                            let encode = corps.addingPercentEncoding(
-                                withAllowedCharacters: .alphanumerics) ?? corps
-                            let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
-                                + session + "&responses=" + encode
-                            self.hid.writeHLAPI(deviceId: id, texte: charge) { ok2 in
-                                noter("réponse à proxy://Finished → \(ok2 ? "acceptée" : "refusée")")
-                                clotureAcceptee = ok2
-                                usleep(600_000)
-                                self.hid.lireHlapiComplet(deviceId: id) { fin in
-                                    if let fin { noter("clôture : \(fin.prefix(110))") }
-                                    terminer(finRecue: true)
-                                }
+                        // Forme attendue pour clore la session proxy : une
+                        // reponse standard portant sur l'URI « proxy://Finished ».
+                        let variante = ProcessInfo.processInfo.environment["HARMONY_FIN"] ?? "enveloppe"
+                        let corps: String
+                        switch variante {
+                        case "vide":      corps = "{\"responses\":[]}"
+                        case "objet":     corps = "{}"
+                        case "resultat":  corps = "{\"result\":null,\"errorCode\":200}"
+                        default:
+                            corps = "{\"responses\":[{\"statusCode\":\"200\",\"uri\":\"proxy://Finished\",\"resource\":null}]}"
+                        }
+                        let encode = corps.addingPercentEncoding(
+                            withAllowedCharacters: .alphanumerics) ?? corps
+                        let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
+                            + session + "&responses=" + encode
+                        self.hid.writeHLAPI(deviceId: id, texte: charge) { ok in
+                            noter("réponse à proxy://Finished → \(ok ? "acceptée" : "refusée")")
+                            clotureAcceptee = ok
+                            usleep(500_000)
+                            self.hid.lireHlapiComplet(deviceId: id) { fin in
+                                if let fin { noter("clôture : \(fin.prefix(120))") }
+                                terminer(finRecue: true)
                             }
                         }
                         return
