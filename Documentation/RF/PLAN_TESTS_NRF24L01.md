@@ -28,11 +28,16 @@ Le module PA/LNA n'est pas un analyseur RF universel et ne fournit pas d'échant
 
 ## Alimentation et précautions
 
-- Alimentation du module : 3,3 V uniquement. Ne jamais appliquer 5 V à VCC.
-- Les entrées/sorties SPI doivent être compatibles 3,3 V.
-- Les versions PA/LNA peuvent demander des pointes de courant importantes. Prévoir une alimentation 3,3 V régulée et propre, avec une capacité disponible d'au moins 300 mA par module utilisé comme marge de conception.
-- Relier la masse de l'alimentation externe à la masse de l'ESP32.
-- Placer un condensateur électrolytique (par exemple 47 à 100 µF) au plus près de VCC/GND du module, en respectant sa polarité. Un condensateur céramique 100 nF en parallèle est également utile si disponible.
+- Alimentation du module : **3,3 V uniquement**. Ne jamais appliquer 5 V à VCC.
+- Le régulateur acheté pour ce banc est un **RUNCCI-YUN 3,3 V fixe, entrée annoncée 4,75–12 V, sortie annoncée 800 mA**. Il permet d'utiliser l'alimentation 5 V existante : 5 V vers l'entrée du régulateur, puis sa sortie 3,3 V vers VCC du nRF24.
+- Repérer les broches grâce aux marquages réels du module (`IN`/`VIN`, `GND`, `OUT`/`3.3V`). **Ne pas déduire l'ordre des trois broches à partir de leur position ou d'une photo d'un autre modèle.**
+- Avant de connecter le nRF24 : alimenter le régulateur seul depuis le 5 V, multimètre en tension continue (`V⎓`), mesurer entre la sortie 3,3 V (pointe rouge) et GND (pointe noire). Attendre une valeur proche de 3,3 V (en pratique environ 3,25 à 3,35 V). Si la mesure est hors plage, instable ou négative à cause d'un repérage incertain, couper et vérifier le brochage ; ne pas connecter le module.
+- Après raccordement d'un seul PA/LNA, mesurer à nouveau entre VCC et GND au plus près du module, pendant le fonctionnement. Si la tension s'effondre, fluctue fortement ou si le régulateur chauffe anormalement, couper l'alimentation et diagnostiquer. Les 800 mA sont une valeur annoncée par le vendeur, pas une garantie de courant continu réel dans toutes les conditions.
+- Commencer avec **un seul** module PA/LNA alimenté par ce régulateur. Ne pas alimenter plusieurs modules simultanément avant d'avoir vérifié la capacité réelle de l'alimentation et du régulateur.
+- Les entrées/sorties SPI doivent être compatibles 3,3 V. L'ESP32 classique utilise normalement une logique 3,3 V ; vérifier le modèle exact de carte.
+- Relier ensemble le GND du 5 V, le GND du régulateur, le GND du nRF24 et le GND de l'ESP32 (masse commune).
+- Placer un condensateur électrolytique de 47 à 100 µF au plus près de VCC/GND du module, en respectant sa polarité. Un condensateur céramique 100 nF en parallèle est également utile si disponible.
+- Ne pas relier la sortie 3,3 V du régulateur à la sortie 3V3 de l'ESP32 : ne jamais mettre deux sorties d'alimentation en parallèle.
 - Ne pas alimenter plusieurs modules PA/LNA depuis une broche 3V3 sans avoir vérifié le courant maximal du régulateur de la carte.
 - Ne jamais relier ensemble deux sorties 3,3 V de sources différentes.
 - Vérifier le brochage sérigraphié du module et de la carte ESP32 avant branchement. Les numéros GPIO ci-dessous sont un exemple courant, pas un brochage universel.
@@ -45,8 +50,8 @@ Exemple pour un ESP32 DevKit courant :
 
 | nRF24L01+ | ESP32 |
 |---|---|
-| GND | GND commun |
-| VCC | 3,3 V régulé externe adapté |
+| GND | GND commun (ESP32 + régulateur + alimentation 5 V) |
+| VCC | Sortie 3,3 V du RUNCCI-YUN, vérifiée au multimètre |
 | CE | GPIO 4 (modifiable) |
 | CSN / CS | GPIO 5 (modifiable) |
 | SCK | GPIO 18 (VSPI courant) |
@@ -77,7 +82,7 @@ Les deux modules ont besoin d'une alimentation 3,3 V stable. Un test à deux rad
 ### Test 1 — un module, alimentation et SPI
 
 1. Connecter un seul module selon le tableau indicatif, après vérification du pinout.
-2. Alimenter le module avec une source 3,3 V appropriée et masse commune.
+2. Alimenter le RUNCCI-YUN par le 5 V, après avoir vérifié son brochage ; mesurer sa sortie à vide avant d'y connecter le nRF24. Puis raccorder la sortie 3,3 V au VCC du module et établir la masse commune.
 3. Lancer un programme de diagnostic nRF24 qui initialise SPI, écrit puis relit quelques registres non destructifs et affiche le registre STATUS.
 4. Répéter après coupure d'alimentation si le résultat est incohérent.
 5. Consigner le modèle de carte, les GPIO, la tension mesurée et les valeurs de registres.
