@@ -17,7 +17,11 @@ struct ResultatSynchro {
     var resume: String {
         switch etat {
         case .appliquee:
-            return "Configuration appliquée"
+            // Après une synchronisation réussie, la télécommande REDÉMARRE
+            // pour appliquer la configuration (observé : disparition du bus
+            // USB une douzaine de secondes plus tard). Ce n'est ni un échec ni
+            // une boucle : il faut le dire clairement.
+            return "Configuration appliquée — la télécommande redémarre"
         case .partielle:
             if !incompletes.isEmpty {
                 return "Incomplète : \(incompletes.count) ressource(s) refusée(s)"
