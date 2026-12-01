@@ -29,9 +29,12 @@ La phase logicielle peut établir un inventaire, vérifier la stabilité de la s
 - Ne pas appeler `harmony_usb_re_enumerate` depuis le diagnostic.
 - Ne pas enregistrer le numéro de série, les identifiants de compte, les jetons ou le contenu de ressources privées.
 - Ne pas interpréter les rapports HID de synchronisation comme des trames radio.
-- Ne jamais alimenter un nRF24L01+ en 5 V : alimentation et signaux logiques en 3,3 V.
-- Pour les versions PA+LNA, prévoir une alimentation 3,3 V régulée et stable, avec une marge de courant adaptée au module (viser au moins 300 mA disponibles par module utilisé), masse commune avec l'ESP32 et condensateur de découplage près du module.
-- Ne pas connecter deux sorties d'alimentation ensemble. Ne pas supposer que le régulateur 3,3 V de la carte ESP32 peut fournir les pointes de courant du PA+LNA.
+- Ne jamais alimenter un nRF24L01+ en 5 V : VCC doit recevoir 3,3 V ; les signaux logiques sont également en 3,3 V.
+- Alimentation retenue : module RUNCCI-YUN 3,3 V fixe (entrée annoncée 4,75–12 V, sortie annoncée 800 mA). Le 5 V disponible alimente l'entrée du régulateur ; seule sa sortie vérifiée à 3,3 V alimente VCC du nRF24 PA/LNA.
+- Avant de brancher le nRF24, mesurer au multimètre en mode tension continue entre OUT/3.3V et GND du régulateur. Vérifier environ 3,25–3,35 V. Identifier les broches à partir des marquages du module réel : ne pas supposer l'ordre des trois broches.
+- Commencer par un seul PA/LNA. Après branchement, contrôler la tension directement entre VCC et GND du module pendant le fonctionnement. En cas de chute importante, instabilité ou échauffement anormal, couper l'alimentation.
+- Relier le GND de l'alimentation 5 V, du régulateur, du nRF24 et de l'ESP32. Ajouter 47–100 µF près de VCC/GND du nRF24 (polarité correcte), et idéalement 100 nF en parallèle.
+- Ne pas connecter la sortie 3,3 V du régulateur à la broche 3V3 de l'ESP32 et ne jamais mettre deux sorties d'alimentation en parallèle. Ne pas supposer que la sortie annoncée 800 mA est suffisante pour plusieurs PA/LNA en même temps.
 - Limiter les essais RF à faible puissance/portée et respecter la réglementation locale.
 
 ## A. Inventaire USB en lecture seule
