@@ -14,6 +14,10 @@ struct CommandeIR: Identifiable, Codable, Hashable {
 /// Un appareil de la configuration locale.
 struct Appareil: Identifiable, Codable, Hashable {
     var id = UUID()
+    /// Identifiant de l'appareil dans la configuration d'origine (`Id-`).
+    /// Il sert à retrouver le même appareil d'une synchronisation à l'autre :
+    /// apparier par position décalait tout dès qu'un appareil était supprimé.
+    var idOrigine: Int?
     var fabricant: String
     var modele: String
     var commandes: [CommandeIR] = []
@@ -109,6 +113,10 @@ final class Modele: ObservableObject {
         // Si aucune configuration locale n'existe, on importe la dernière
         // configuration capturée lors d'une synchronisation.
         if appareils.isEmpty { importerDerniereCapture() }
+        // Les appareils enregistrés avant l'ajout du champ d'identité n'ont pas
+        // d'`idOrigine` : on le retrouve en comparant fabricant et modèle à la
+        // configuration d'origine, pour ne pas les recréer à chaque envoi.
+        reparerIdentites()
     }
 
     /// Dossier des configurations capturées par l'application de synchronisation.
@@ -178,6 +186,7 @@ final class Modele: ObservableObject {
                                                     keyCode: keyCode))
                     }
                     let appareil = Appareil(
+                        idOrigine: d["Id-"] as? Int,
                         fabricant: d["Manufacturer"] as? String ?? "Appareil",
                         modele: d["ModelNumber"] as? String ?? (d["Name"] as? String ?? ""),
                         commandes: commandes)
@@ -304,6 +313,43 @@ final class Modele: ObservableObject {
 
     // MARK: Appareils
 
+    /// Rétablit l'identité d'origine des appareils qui n'en ont pas encore,
+    /// en comparant fabricant et modèle avec la configuration de référence.
+    func reparerIdentites() {
+        guard let reponses = brute?["responses"] as? [[String: Any]] else { return }
+        var candidats: [(id: Int, fabricant: String, modele: String)] = []
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("DeviceList"),
+                  let res = r["resource"] as? [String: Any],
+                  let liste = res["DevicesWithFeatures"] as? [[String: Any]] else { continue }
+            for dwf in liste {
+                let d = dwf["Device"] as? [String: Any] ?? [:]
+                guard let id = d["Id-"] as? Int else { continue }
+                // Le « modèle » d'origine est souvent dans Name : la capture a
+                // Manufacturer = Sony et ModelNumber = null, Name = « Sony TV ».
+                let nom = (d["Name"] as? String) ?? ""
+                let modele = (d["ModelNumber"] as? String) ?? nom
+                candidats.append((id,
+                                  (d["Manufacturer"] as? String ?? "").lowercased(),
+                                  modele.lowercased()))
+            }
+        }
+        guard !candidats.isEmpty else { return }
+        var utilises = Set(appareils.compactMap { $0.idOrigine })
+        for i in appareils.indices where appareils[i].idOrigine == nil {
+            let notreNom = appareils[i].nomAffiche.lowercased()
+            let notreModele = appareils[i].modele.lowercased()
+            if let trouve = candidats.first(where: { c in
+                !utilises.contains(c.id)
+                    && (notreNom == c.modele || notreModele == c.modele
+                        || notreNom == "\(c.fabricant) \(c.modele)")
+            }) {
+                appareils[i].idOrigine = trouve.id
+                utilises.insert(trouve.id)
+            }
+        }
+    }
+
     /// Supprime les doublons (même fabricant et même modèle).
     func dedoublonner() {
         var vus = Set<String>()
@@ -388,28 +434,51 @@ final class Modele: ObservableObject {
 
             if uri.contains("DeviceList"),
                var liste = ressource["DevicesWithFeatures"] as? [[String: Any]] {
-                for (index, appareil) in appareils.enumerated() where index < liste.count {
-                    var dwf = liste[index]
+                // Appariement PAR IDENTITÉ : chaque appareil d'origine est
+                // retrouvé par son « Id- », jamais par sa position. Un
+                // appariement par position décalait tous les noms dès qu'un
+                // appareil était supprimé (deux « Apple TV » sur la
+                // télécommande).
+                var restants: [[String: Any]] = []
+                for dwf in liste {
                     var d = dwf["Device"] as? [String: Any] ?? [:]
-                    d["Name"] = appareil.nomAffiche
-                    d["Manufacturer"] = appareil.fabricant
-                    d["ModelNumber"] = appareil.modele
-                    dwf["Device"] = d
-                    liste[index] = dwf
-                }
-                // Les appareils ajoutés dans l'application sont transmis aussi.
-                if appareils.count > liste.count {
-                    for appareil in appareils[liste.count...] {
-                        liste.append([
-                            "Commands": appareil.commandes.map { c in
-                                ["Name": c.nom, "KeyCode": c.keyCode, "IsLearned": false]
-                            },
-                            "Device": ["Name": appareil.nomAffiche,
-                                       "Manufacturer": appareil.fabricant,
-                                       "ModelNumber": appareil.modele],
-                            "DeviceFeatures": [],
-                        ])
+                    let identifiant = d["Id-"] as? Int
+                    if let identifiant,
+                       let nôtre = appareils.first(where: { $0.idOrigine == identifiant }) {
+                        d["Name"] = nôtre.nomAffiche
+                        d["Manufacturer"] = nôtre.fabricant
+                        d["ModelNumber"] = nôtre.modele
+                        var copie = dwf
+                        copie["Device"] = d
+                        restants.append(copie)      // conservé
                     }
+                    // Sinon : appareil supprimé dans l'application -> retiré
+                }
+                liste = restants
+                // Les appareils ajoutés dans l'application sont transmis aussi.
+                // Appareils ajoutés dans l'application (aucune identité
+                // d'origine) : transmis avec un identifiant neuf.
+                var prochainId = (liste.compactMap {
+                    ($0["Device"] as? [String: Any])?["Id-"] as? Int }.max()
+                    ?? (brute?["responses"] as? [[String: Any]])?
+                        .compactMap { r in
+                            (r["resource"] as? [String: Any])?["DevicesWithFeatures"]
+                                as? [[String: Any]] }
+                        .flatMap { $0 }
+                        .compactMap { ($0["Device"] as? [String: Any])?["Id-"] as? Int }
+                        .max() ?? 84028673) + 1
+                for appareil in appareils where appareil.idOrigine == nil {
+                    liste.append([
+                        "Commands": appareil.commandes.map { c in
+                            ["Name": c.nom, "KeyCode": c.keyCode, "IsLearned": false]
+                        },
+                        "Device": ["Name": appareil.nomAffiche,
+                                   "Manufacturer": appareil.fabricant,
+                                   "ModelNumber": appareil.modele,
+                                   "Id-": prochainId],
+                        "DeviceFeatures": [],
+                    ])
+                    prochainId += 1
                 }
                 ressource["DevicesWithFeatures"] = liste
             }
