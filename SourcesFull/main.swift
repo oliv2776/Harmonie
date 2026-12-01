@@ -132,6 +132,16 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        // Réglage de l'horloge de la télécommande.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_HORLOGE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.telecommande.rafraichir()
+                self.telecommande.reglerHorloge { rapport in
+                    log("TEST_HORLOGE: \(rapport)")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+                }
+            }
+        }
         // Synchronisation native : répondre aux demandes de la télécommande.
         if ProcessInfo.processInfo.environment["HARMONY_TEST_SYNC"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {

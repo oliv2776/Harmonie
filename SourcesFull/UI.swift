@@ -139,12 +139,21 @@ struct BarreHaute: View {
                 .background(Capsule().fill(Theme.avertissement.opacity(0.12)))
             }
             Menu {
+                Button("Régler l'horloge de la télécommande") {
+                    resultat = "Réglage de l'horloge…"
+                    telecommande.reglerHorloge { rapport in
+                        resultat = rapport
+                        modele.journal = rapport
+                    }
+                }
+                Divider()
                 Button("Enregistrer") { modele.enregistrer() }
                 Button("Importer la dernière configuration capturée") {
                     modele.importerDerniereCapture()
                 }
             } label: { Image(systemName: "ellipsis.circle") }
             .menuStyle(.borderlessButton).fixedSize()
+            .help("Horloge, enregistrement, import")
             Button { lancer() } label: {
                 HStack(spacing: 8) {
                     if enCours { ProgressView().controlSize(.small) }

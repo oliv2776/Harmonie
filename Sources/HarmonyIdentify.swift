@@ -95,6 +95,68 @@ extension HarmonyHID {
         }
     }
 
+
+    /// Écrit un fichier quelconque de la télécommande (même séquence que
+    /// `writeHLAPI`, avec un chemin libre).
+    ///
+    /// Relevé dans Concordance (`remote_mh.cpp`, arch 17) : l'horloge se règle
+    /// en écrivant `/sys/time`, et l'apprentissage IR se fait sur `/ir/ir_cap`.
+    func ecrireFichier(deviceId: String, chemin: String, octets: [UInt8],
+                       completion: @escaping (Bool) -> Void) {
+        let taille = octets.count
+        let nbPaquets = max(1, Int(ceil(Double(taille) / 62.0)))
+        var ouverture: [UInt8] = [0xFF, 0x01, 0x00, 0x02, 0x80]
+        ouverture += Array(chemin.utf8)
+        ouverture += [0x00, 0x80, 0x57, 0x00, 0x04,
+                      UInt8((taille >> 24) & 0xFF), UInt8((taille >> 16) & 0xFF),
+                      UInt8((taille >> 8) & 0xFF), UInt8(taille & 0xFF)]
+
+        let poignee: [UInt8] = [0xFF, 0xFF, 0x01, 0x01, 0x01, 0x66]
+        performOperation(deviceId: deviceId, requestHex: Self.hexString(poignee),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 3000, brut: true) { _ in
+        self.performOperation(deviceId: deviceId, requestHex: Self.hexString([0xFF, 0x00, 0x02] as [UInt8]),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 3000, brut: true) { _ in
+        self.performOperation(deviceId: deviceId, requestHex: Self.hexString(ouverture),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 5000, brut: true) { ackHex in
+            let ack = Self.bytes(fromHex: ackHex ?? "")
+            guard ack.count >= 6, ack[2] != 0xFF else {
+                log("écriture \(chemin): ouverture refusée"); completion(false); return
+            }
+            let handle = ack[5]
+            let total = nbPaquets + 1
+            var trame: [UInt8] = [0xFF, 0x03, 0x02, 0x02, 0x01, handle, 0x01]
+            if total > 0xFF {
+                trame += [UInt8((total >> 8) & 0xFF), UInt8(total & 0xFF)]
+            } else {
+                trame.append(UInt8(total & 0xFF))
+            }
+            trame += [UInt8](repeating: 0, count: 64 - trame.count)
+            var reste = octets
+            var sequence: UInt8 = 0x03
+            while !reste.isEmpty {
+                let morceau = Array(reste.prefix(62))
+                reste.removeFirst(morceau.count)
+                var paquet: [UInt8] = [sequence, UInt8(morceau.count)] + morceau
+                paquet += [UInt8](repeating: 0, count: 64 - paquet.count)
+                trame += paquet
+                sequence = (sequence &+ 1) & 0x3F
+            }
+            self.performOperation(deviceId: deviceId, requestHex: Self.hexString(trame),
+                                  responsePackets: 1, endPacketHex: "", timeoutMs: 20000, brut: true) { reponse in
+                let r = Self.bytes(fromHex: reponse ?? "")
+                let accepte = r.count >= 3 && r[0] == 0xFF && r[2] != 0xFF
+                let fermeture: [UInt8] = [0xFF, 0x07, 0x04, 0x01, 0x01, handle]
+                self.performOperation(deviceId: deviceId, requestHex: Self.hexString(fermeture),
+                                      responsePackets: 1, endPacketHex: "", timeoutMs: 5000, brut: true) { _ in
+                    log("écriture \(chemin): \(taille) octets -> \(accepte ? "acceptée" : "refusée")")
+                    completion(accepte)
+                }
+            }
+        }
+        }
+        }
+    }
+
     /// Lit un fichier de la télécommande et renvoie son contenu brut.
     /// Réutilise la séquence du template `identifyremote` (Open / crédit / Close).
     func readRemoteFile(deviceId: String,

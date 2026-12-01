@@ -152,8 +152,7 @@ final class Telecommande: ObservableObject {
         // Une tentative de lecture peut echouer juste apres l'enumeration :
         // on laisse a la telecommande le temps de s'initialiser.
         usleep(1_500_000)
-        let chemins = ["/sys/unit", "/sys/config", "/sys/settings", "/sys/db", "/sys/database",
-                       "/sys/profiles", "/sys/activities", "/sys/devices", "/sys/info", "/sys/version"]
+        let chemins = ["/cfg/usercfg", "/sys/time", "/cfg/config", "/cfg/usercfg.bin"]
         var index = 0
         func suivant() {
             guard index < chemins.count else {
@@ -512,6 +511,54 @@ final class Telecommande: ObservableObject {
                 }
             }
             ecouter()
+        }
+    }
+
+    /// **Règle l'horloge de la télécommande.**
+    ///
+    /// Format relevé dans Concordance (`remote_mh.cpp`, arch 17) :
+    ///   0-1 année (BE16) · 2 mois · 3 jour · 4 heure · 5 minute
+    ///   6 seconde · 7 jour de semaine · 8-15 zéros · 16+ fuseau POSIX
+    ///
+    /// Le logiciel officiel écrivait un fuseau américain en dur
+    /// (`EST5EDT,M3.2.0,M11.1.0`) — d'où l'heure fausse. On écrit le fuseau
+    /// français (`CET-1CEST,M3.5.0,M10.5.0/3`).
+    func reglerHorlogeLosAngeles(_ ignore: String = "", completion: @escaping (String) -> Void) {
+        reglerHorloge(completion: completion)
+    }
+
+    func reglerHorloge(fuseau: String = "CET-1CEST,M3.5.0,M10.5.0/3",
+                       completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else {
+            completion("Télécommande absente."); return
+        }
+        var calendrier = Calendar(identifier: .gregorian)
+        calendrier.timeZone = TimeZone(identifier: "Europe/Paris") ?? .current
+        let maintenant = Date()
+        let c = calendrier.dateComponents([.year, .month, .day, .hour, .minute,
+                                           .second, .weekday], from: maintenant)
+        let annee = c.year ?? 2026
+        // Concordance écrit le jour de la semaine à partir de 0 (dimanche).
+        let jourSemaine = max(0, (c.weekday ?? 1) - 1)
+
+        var tsv: [UInt8] = [
+            UInt8((annee >> 8) & 0xFF), UInt8(annee & 0xFF),
+            UInt8(c.month ?? 1), UInt8(c.day ?? 1),
+            UInt8(c.hour ?? 0), UInt8(c.minute ?? 0), UInt8(c.second ?? 0),
+            UInt8(jourSemaine),
+        ]
+        tsv += [UInt8](repeating: 0, count: 8)
+        tsv += Array(fuseau.utf8)
+
+        let lisible = String(format: "%02d/%02d/%04d %02d:%02d:%02d",
+                             c.day ?? 0, c.month ?? 0, annee,
+                             c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
+        log("horloge: écriture de \(tsv.count) octets (fuseau \(fuseau)) pour \(lisible)")
+        hid.ecrireFichier(deviceId: id, chemin: "/sys/time", octets: tsv) { ok in
+            Task { @MainActor in
+                completion(ok ? "Horloge réglée sur \(lisible) (\"fuseau\" : \(fuseau))"
+                              : "La télécommande a refusé le réglage de l'horloge.")
+            }
         }
     }
 
