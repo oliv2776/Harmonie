@@ -263,8 +263,23 @@ final class Telecommande: ObservableObject {
                         aServir.append(d)
                     }
                     if aServir.isEmpty {
-                        noter("synchronisation terminée (Finished)")
-                        Task { @MainActor in completion(journal.joined(separator: "\n")) }
+                        noter("toutes les ressources servies (Finished)")
+                        // Clôture : l'application officielle envoie cette commande
+                        // pour que la télécommande applique et sorte du mode
+                        // synchronisation. Sans elle, il faut un redémarrage
+                        // manuel pour retrouver l'écran normal.
+                        self.hid.writeHLAPI(
+                            deviceId: id,
+                            texte: "vnd.logitech.setup/vnd.logitech.syncRemoteChanges") { ok in
+                            noter("clôture syncRemoteChanges → \(ok ? "acceptée" : "refusée")")
+                            usleep(800_000)
+                            self.hid.lireHlapiComplet(deviceId: id) { fin in
+                                if let fin { noter("réponse de clôture : \(fin.prefix(120))") }
+                                Task { @MainActor in
+                                    completion(journal.joined(separator: "\n"))
+                                }
+                            }
+                        }
                         return
                     }
                     var index = 0
