@@ -57,6 +57,16 @@ final class Modele: ObservableObject {
     private var brute: [String: Any]?
     /// Base structurelle exposée pour la synchronisation.
     var configurationBrute: [String: Any] { brute ?? [:] }
+
+    /// Configuration RÉELLEMENT à envoyer : la base avec toutes les
+    /// modifications de l'application déjà appliquées.
+    var configurationAEnvoyer: [String: Any] {
+        guard let texte = construireConfiguration(),
+              let donnees = texte.data(using: .utf8),
+              let objet = try? JSONSerialization.jsonObject(with: donnees) as? [String: Any]
+        else { return configurationBrute }
+        return objet
+    }
     private var chargementTermine = false
 
     static var fichier: URL {
@@ -381,22 +391,31 @@ final class Modele: ObservableObject {
 
             if uri.contains("ActivityList"),
                var liste = ressource["Activities"] as? [[String: Any]] {
+                // Le nom affiché par la télécommande est le champ « Name » ;
+                // « ActivityDisplayName » est nul dans la base d'origine.
                 for (index, activite) in activites.enumerated() where index < liste.count {
                     var a = liste[index]
-                    a["ActivityDisplayName"] = activite.nom
+                    a["Name"] = activite.nom
                     liste[index] = a
                 }
-                // Les activités ajoutées dans l'application sont transmises en
-                // plus de celles de la base d'origine.
-                if activites.count > liste.count {
+                // Une activité doit être complète (Id-, Roles, Type, dates…).
+                // On clone donc une activité valide et on l'adapte : c'est la
+                // seule forme que la télécommande accepte.
+                if activites.count > liste.count, let modele = liste.first {
+                    var prochainId = (liste.compactMap { $0["Id-"] as? Int }.max() ?? 54050008) + 1
                     for activite in activites[liste.count...] {
+                        var clone = modele
+                        clone["Id-"] = prochainId
+                        prochainId += 1
+                        clone["Name"] = activite.nom
+                        clone["ActivityDisplayName"] = NSNull()
                         let ordre = (liste.compactMap { $0["ActivityOrder"] as? Int }.max() ?? 0) + 1
-                        liste.append([
-                            "ActivityDisplayName": activite.nom,
-                            "ActivityOrder": ordre,
-                            "ActivityGroup": 0,
-                            "Activities": [],
-                        ])
+                        clone["ActivityOrder"] = ordre
+                        let maintenant = Int(Date().timeIntervalSince1970 * 1000)
+                        clone["DateCreated"] = "/Date(\(maintenant)+0000)/"
+                        clone["DateModified"] = "/Date(\(maintenant)+0000)/"
+                        clone["IsDefault"] = false
+                        liste.append(clone)
                     }
                 }
                 ressource["Activities"] = liste
@@ -428,7 +447,7 @@ extension Modele {
         _ = contenu
         statut = "Synchronisation en cours…"
         journal = "Synchronisation avec la télécommande…"
-        telecommande.synchroniser(ressources: Repondeur.ressources(de: configurationBrute)) { rapport in
+        telecommande.synchroniser(ressources: Repondeur.ressources(de: configurationAEnvoyer)) { rapport in
             self.statut = rapport.contains("terminée") ? "Configuration appliquée"
                                                       : "Synchronisation terminée"
             self.journal = rapport + "\n\n\(self.appareils.count) appareil(s), "

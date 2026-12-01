@@ -77,7 +77,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                     log("ACT: activités = \(m.activites.map(\.nom))")
 
                     self.telecommande.synchroniser(
-                        ressources: Repondeur.ressources(de: m.configurationBrute)) { rapport in
+                        ressources: Repondeur.ressources(de: m.configurationAEnvoyer)) { rapport in
                         log("ACT: synchronisation -> \(rapport.replacingOccurrences(of: "\\n", with: " | "))")
                         DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
                             self.telecommande.verifierEtats { resultat in
@@ -104,7 +104,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                     m.supprimer(supprime)
                     log("VERIF 2) supprimé « \(supprime.nomAffiche) » → \(m.appareils.count) appareils")
 
-                    let ressources = Repondeur.ressources(de: m.configurationBrute)
+                    let ressources = Repondeur.ressources(de: m.configurationAEnvoyer)
                     log("VERIF 3) synchronisation avec ETAGS NEUFS…")
                     self.telecommande.synchroniser(ressources: ressources) { rapport in
                         log("VERIF 3) \(rapport.replacingOccurrences(of: "\\n", with: " | "))")
@@ -135,7 +135,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         if ProcessInfo.processInfo.environment["HARMONY_TEST_SYNC"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 self.telecommande.rafraichir()
-                let ressources = Repondeur.ressources(de: self.modele.configurationBrute)
+                let ressources = Repondeur.ressources(de: self.modele.configurationAEnvoyer)
                 log("TEST_SYNC: \(ressources.count) ressource(s) locale(s)")
                 self.telecommande.synchroniser(ressources: ressources) { rapport in
                     log("TEST_SYNC: \(rapport.replacingOccurrences(of: "\\n", with: " | "))")
