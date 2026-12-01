@@ -51,6 +51,48 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                 suivant()
             }
         }
+        // Cycle demandé : enregistrer, supprimer un appareil, synchroniser,
+        // vérifier par les etags, restaurer, revérifier.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_VERIF"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                Task { @MainActor in
+                    let m = self.modele
+                    self.telecommande.rafraichir()
+                    log("VERIF 0) état de départ : \(m.appareils.count) appareils")
+                    m.enregistrer()
+                    log("VERIF 1) enregistré : \(m.statut)")
+
+                    guard let supprime = m.appareils.last else { NSApp.terminate(nil); return }
+                    m.supprimer(supprime)
+                    log("VERIF 2) supprimé « \(supprime.nomAffiche) » → \(m.appareils.count) appareils")
+
+                    let ressources = Repondeur.ressources(de: m.configurationBrute)
+                    log("VERIF 3) synchronisation avec ETAGS NEUFS…")
+                    self.telecommande.synchroniser(ressources: ressources) { rapport in
+                        log("VERIF 3) \(rapport.replacingOccurrences(of: "\\n", with: " | "))")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                            log("VERIF 4) vérification de ce que détient la télécommande…")
+                            self.telecommande.verifierEtats { resultat in
+                                log("VERIF 4) \(resultat.replacingOccurrences(of: "\\n", with: " | "))")
+                                // Restauration
+                                m.appareils.append(supprime)
+                                m.enregistrer()
+                                log("VERIF 5) restauré « \(supprime.nomAffiche) » → \(m.appareils.count) appareils")
+                                self.telecommande.synchroniser(ressources: ressources) { r2 in
+                                    log("VERIF 5) \(r2.replacingOccurrences(of: "\\n", with: " | "))")
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                                        self.telecommande.verifierEtats { final in
+                                            log("VERIF 6) \(final.replacingOccurrences(of: "\\n", with: " | "))")
+                                            NSApp.terminate(nil)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Synchronisation native : répondre aux demandes de la télécommande.
         if ProcessInfo.processInfo.environment["HARMONY_TEST_SYNC"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {

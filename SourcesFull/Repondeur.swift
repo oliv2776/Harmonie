@@ -39,17 +39,68 @@ enum Repondeur {
 
     /// Construit le corps de réponse pour une demande, à partir des ressources
     /// de la configuration locale.
-    static func reponse(pour demande: Demande, ressources: [String: Any]) -> String? {
+    ///
+    /// Un `etag` neuf est fourni : c'est lui que la télécommande mémorisera et
+    /// renverra ensuite. Il sert donc de **preuve d'application** : si elle
+    /// renvoie nos valeurs, elle détient bien notre configuration.
+    static func reponse(pour demande: Demande, ressources: [String: Any],
+                        etag: String? = nil) -> String? {
         let cle = demande.uri.replacingOccurrences(of: "harmony://", with: "")
         guard let ressource = ressources[cle] else { return nil }
+        // Forme exacte d'une réponse du service (relevée sur la capture) :
+        // un objet « responses » contenant statusCode, uri, body-type, etag
+        // et la ressource.
         let entree: [String: Any] = [
+            "statusCode": "200",          // chaîne, comme dans la référence
             "uri": demande.uri,
-            "etag": demande.etag,
+            "etag": etag ?? demande.etag,
             "resource": ressource,
         ]
-        guard let donnees = try? JSONSerialization.data(withJSONObject: [entree]),
+        let enveloppe: [String: Any] = ["responses": [entree]]
+        guard let donnees = try? JSONSerialization.data(withJSONObject: enveloppe),
               let texte = String(data: donnees, encoding: .utf8) else { return nil }
         return texte
+    }
+
+    // MARK: Etags servis
+
+    static var fichierEtags: URL {
+        let dossier = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyFull")
+        try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
+        return dossier.appendingPathComponent("etags-servis.json")
+    }
+
+    /// Etags servis lors de la dernière synchronisation (uri → etag).
+    static func etagsServis() -> [String: String] {
+        guard let donnees = try? Data(contentsOf: fichierEtags),
+              let table = try? JSONSerialization.jsonObject(with: donnees) as? [String: String]
+        else { return [:] }
+        return table
+    }
+
+    static func enregistrer(etags: [String: String]) {
+        guard let donnees = try? JSONSerialization.data(withJSONObject: etags,
+                                                        options: [.prettyPrinted]) else { return }
+        try? donnees.write(to: fichierEtags)
+    }
+
+    /// Compare les etags réellement détenus par la télécommande avec ceux que
+    /// nous lui avons servis. Rend le détail de la comparaison.
+    static func comparer(demandes: [Demande]) -> (coherents: Int, differents: [String]) {
+        let servis = etagsServis()
+        var coherents = 0
+        var differents: [String] = []
+        for d in demandes {
+            let cle = d.uri.replacingOccurrences(of: "harmony://", with: "")
+            guard let attendu = servis[cle] else { differents.append("\(cle) : jamais servi"); continue }
+            if attendu == d.etag {
+                coherents += 1
+            } else {
+                differents.append("\(cle) : attendu \(attendu.prefix(12)), reçu \(d.etag.prefix(12))")
+            }
+        }
+        return (coherents, differents)
     }
 
     /// Indexe les ressources d'une configuration capturée par URI sans préfixe.

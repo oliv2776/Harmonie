@@ -271,7 +271,9 @@ final class Telecommande: ObservableObject {
                     func servir() {
                         guard index < aServir.count else { usleep(250_000); boucle(); return }
                         let demande = aServir[index]; index += 1
-                        guard let corps = Repondeur.reponse(pour: demande, ressources: ressources) else {
+                        let nouvelEtag = UUID().uuidString.lowercased()
+                        guard let corps = Repondeur.reponse(pour: demande, ressources: ressources,
+                                                            etag: nouvelEtag) else {
                             noter("  · \(demande.uri) : ressource absente")
                             servir(); return
                         }
@@ -282,6 +284,9 @@ final class Telecommande: ObservableObject {
                             noter("  · \(demande.uri) → \(ok ? "servie" : "partielle") "
                                          + "(\(charge.count) car.)")
                             servies.insert(demande.uri)
+                            var etags = Repondeur.etagsServis()
+                            etags[demande.uri.replacingOccurrences(of: "harmony://", with: "")] = nouvelEtag
+                            Repondeur.enregistrer(etags: etags)
                             usleep(300_000)
                             servir()
                         }
@@ -295,6 +300,36 @@ final class Telecommande: ObservableObject {
             noter("synchronisation \(ok ? "acceptée" : "refusée")")
             usleep(900_000)
             boucle()
+        }
+    }
+
+    /// **Vérifie ce que la télécommande détient réellement** : elle renvoie
+    /// l'`etag` de la version qu'elle a appliquée. En le comparant à ceux que
+    /// nous avons servis, on sait si notre configuration a été prise en compte.
+    func verifierEtats(completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else { completion("Télécommande absente."); return }
+        let session = UUID().uuidString
+        hid.writeHLAPI(deviceId: id,
+                       texte: "vnd.logitech.proxy/vnd.logitech.request?read&sessionId=\(session)") { _ in
+            sleep(1)
+            self.hid.lireHlapiComplet(deviceId: id) { reponse in
+                guard let reponse else {
+                    Task { @MainActor in completion("Aucune réponse de la télécommande.") }
+                    return
+                }
+                let demandes = Repondeur.demandes(dans: reponse)
+                let (coherents, differents) = Repondeur.comparer(demandes: demandes)
+                var texte = "Télécommande : \(demandes.count) ressource(s) interrogée(s)\n"
+                texte += "Cohérentes avec notre envoi : \(coherents)\n"
+                if differents.isEmpty {
+                    texte += "\n✅ La télécommande détient bien la configuration servie."
+                } else {
+                    texte += "\nDifférences :\n"
+                    for d in differents { texte += "  • \(d)\n" }
+                }
+                log("VERIF: \(texte.replacingOccurrences(of: "\n", with: " | "))")
+                Task { @MainActor in completion(texte) }
+            }
         }
     }
 
