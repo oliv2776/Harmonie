@@ -14,6 +14,7 @@ struct VuePrincipale: View {
     @ObservedObject var telecommande: Telecommande
     @State private var section = 1
     @State private var ajoutAppareil = false
+    @State private var ajoutArchive = false
     @State private var ajoutActivite = false
 
     private let titres = ["Appareils", "Activités", "Boutons", "Réglages"]
@@ -33,6 +34,9 @@ struct VuePrincipale: View {
             }
         }
         .tint(Theme.accent)
+        .sheet(isPresented: $ajoutArchive) {
+            FeuilleArchive(modele: modele, ouvert: $ajoutArchive)
+        }
         .sheet(isPresented: $ajoutAppareil) {
             FeuilleAjoutAppareil(modele: modele, ouvert: $ajoutAppareil)
         }
@@ -272,6 +276,7 @@ struct VueAppareils: View {
     @ObservedObject var modele: Modele
     @ObservedObject var telecommande: Telecommande
     @Binding var ajout: Bool
+    @State private var ajoutArchive = false
     @State private var selection: Appareil.ID?
 
     private var courant: Appareil? {
@@ -1003,5 +1008,176 @@ struct VueReglages: View {
         case "UserImages": return "Images personnelles"
         default: return nom
         }
+    }
+}
+
+// MARK: - Ajout depuis l'archive Logitech
+
+/// Recherche dans l'archive IR de Logitech : 278 220 appareils et leurs
+/// **keycodes Harmony natifs**, sans conversion.
+struct FeuilleArchive: View {
+    @ObservedObject var modele: Modele
+    @Binding var ouvert: Bool
+
+    @State private var fabricant = ""
+    @State private var suggestions: [String] = []
+    @State private var modeleRech = ""
+    @State private var modeles: [(modele: String, fichier: String)] = []
+    @State private var choix: (modele: String, fichier: String)?
+    @State private var fiche: ArchiveIR.FicheAppareil?
+    @State private var enCours = false
+    @State private var message = "Saisissez un constructeur (ex. Sony), puis un modèle."
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "archivebox.fill").font(.title2).foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ajouter depuis l'archive Logitech").font(.title2.bold())
+                    Text("278 220 appareils · keycodes Harmony d'origine")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(20)
+            Divider()
+
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Constructeur").font(.caption2).foregroundStyle(.secondary)
+                        TextField("Sony", text: $fabricant)
+                            .textFieldStyle(.roundedBorder).frame(width: 160)
+                            .onSubmit { chercherFabricant() }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Modèle").font(.caption2).foregroundStyle(.secondary)
+                        TextField("KD-55XG", text: $modeleRech)
+                            .textFieldStyle(.roundedBorder).frame(width: 200)
+                            .onSubmit { chercherModeles() }
+                    }
+                    Button { chercherFabricant() } label: {
+                        Label("Constructeur", systemImage: "magnifyingglass")
+                    }.buttonStyle(.bordered)
+                    Button { chercherModeles() } label: {
+                        Label("Modèles", systemImage: "list.bullet")
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(fabricant.isEmpty)
+                }
+                if !suggestions.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(suggestions.prefix(14), id: \.self) { s in
+                                Button(s) {
+                                    fabricant = s; suggestions = []; chercherModeles()
+                                }
+                                .buttonStyle(.bordered).controlSize(.small)
+                            }
+                        }
+                    }
+                }
+                Text(message).font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(20)
+
+            if let fiche {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\(fiche.fabricant) \(fiche.modele)")
+                        .font(.headline)
+                    Text("\(fiche.commandes.count) commandes · type \(fiche.typeAppareil)"
+                         + (fiche.entrees.isEmpty ? ""
+                            : " · \(fiche.entrees.count) entrées : "
+                              + fiche.entrees.map(\.nom).joined(separator: ", ")))
+                        .font(.caption).foregroundStyle(.secondary)
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 6)],
+                                  spacing: 6) {
+                            ForEach(fiche.commandes.prefix(60)) { c in
+                                Text(c.nom).font(.caption)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(3)
+                                    .background(RoundedRectangle(cornerRadius: 5).fill(.quaternary))
+                            }
+                        }
+                    }
+                    .frame(height: 130)
+                }
+                .padding(.horizontal, 20)
+            } else if !modeles.isEmpty {
+                List {
+                    ForEach(Array(modeles.enumerated()), id: \.offset) { _, m in
+                        Button {
+                            choix = m
+                            chargerAppareil(m)
+                        } label: {
+                            HStack {
+                                Image(systemName: choix?.modele == m.modele
+                                      ? "largecircle.fill.circle" : "circle")
+                                    .foregroundStyle(.tint)
+                                Text(m.modele)
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, 2)
+                    }
+                }
+                .listStyle(.inset)
+            }
+
+            Divider()
+            HStack {
+                if enCours { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Annuler") { ouvert = false }
+                Button("Ajouter l'appareil") { ajouter() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(fiche == nil || (fiche?.commandes.isEmpty ?? true))
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        .frame(width: 720, height: 620)
+    }
+
+    private func chercherFabricant() {
+        guard !fabricant.isEmpty else { return }
+        ArchiveIR.chercherFabricants(contenant: fabricant) { liste in
+            suggestions = liste
+            message = liste.isEmpty ? "Constructeur inconnu de l'archive."
+                                    : "\(liste.count) constructeur(s) commençant par « \(fabricant) »."
+        }
+    }
+
+    private func chercherModeles() {
+        guard !fabricant.isEmpty else { return }
+        enCours = true; message = "Recherche des modèles…"; suggestions = []
+        ArchiveIR.chercherModeles(fabricant: fabricant, modele: modeleRech,
+                                  typeSouhaite: nil) { liste in
+            enCours = false
+            modeles = liste; fiche = nil; choix = nil
+            message = liste.isEmpty
+                ? "Aucun modèle trouvé. Vérifiez le constructeur, ou essayez moins de caractères."
+                : "\(liste.count) modèle(s) trouvé(s) — choisissez-en un."
+        }
+    }
+
+    private func chargerAppareil(_ m: (modele: String, fichier: String)) {
+        enCours = true
+        ArchiveIR.charger(fabricant: fabricant, fichier: m.fichier) { resultat in
+            enCours = false
+            fiche = resultat
+            guard let resultat else { message = "Fichier illisible."; return }
+            message = "\(resultat.modele) : \(resultat.commandes.count) commandes prêtes à envoyer."
+        }
+    }
+
+    private func ajouter() {
+        guard let fiche else { return }
+        let commandes = fiche.commandes.map {
+            CommandeIR(nom: $0.nom, protocole: $0.protocole, keyCode: $0.keycode)
+        }
+        modele.ajouter(fabricant: fiche.fabricant, modele: fiche.modele, commandes: commandes)
+        ouvert = false
     }
 }
