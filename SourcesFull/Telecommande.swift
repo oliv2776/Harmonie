@@ -289,6 +289,9 @@ final class Telecommande: ObservableObject {
         // Progression : 0 au départ, puis un pas par ressource servie.
         var servisPourcent = 0.0
         var toursMuets = 0
+        // Une ressource refusée deux fois est abandonnée : insister faisait
+        // « tourner en boucle » la synchronisation.
+        var tentatives: [String: Int] = [:]
         func annoncer(_ texte: String, _ fraction: Double) {
             servisPourcent = fraction
             Task { @MainActor in progres?(texte, fraction) }
@@ -363,6 +366,12 @@ final class Telecommande: ObservableObject {
                     var clore = false
                     for d in demandes {
                         if d.uri.contains("Finished") { clore = true; continue }
+                        let n = (tentatives[d.uri] ?? 0) + 1
+                        tentatives[d.uri] = n
+                        if n > 2 {
+                            noter("  · \(d.uri) : abandonnée après \(n - 1) tentatives")
+                            continue
+                        }
                         aServir.append(d)
                     }
                     // Le tampon peut être tronqué au point de perdre l'URI :
