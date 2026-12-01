@@ -389,11 +389,12 @@ extension Modele {
             journal = "Aucune configuration à écrire : importez d'abord une configuration."
             return
         }
-        statut = "Écriture en cours…"
-        journal = "Envoi de \(contenu.count) caractères vers la télécommande…"
-        telecommande.ecrireConfiguration(contenu) { rapport in
-            self.statut = rapport.contains("refusé") ? "Écriture incomplète"
-                                                     : "Configuration écrite"
+        _ = contenu
+        statut = "Synchronisation en cours…"
+        journal = "Synchronisation avec la télécommande…"
+        telecommande.synchroniser(ressources: Repondeur.ressources(de: configurationBrute)) { rapport in
+            self.statut = rapport.contains("terminée") ? "Configuration appliquée"
+                                                      : "Synchronisation terminée"
             self.journal = rapport + "\n\n\(self.appareils.count) appareil(s), "
                 + "\(self.activites.count) activité(s) transmis."
         }

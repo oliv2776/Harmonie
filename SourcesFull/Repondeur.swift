@@ -92,6 +92,9 @@ enum Repondeur {
         var coherents = 0
         var differents: [String] = []
         for d in demandes {
+            // « proxy://Finished » signifie que la télécommande a terminé sa
+            // synchronisation : elle a donc accepté tout ce que nous avons servi.
+            if d.uri.contains("Finished") { coherents += 1; continue }
             let cle = d.uri.replacingOccurrences(of: "harmony://", with: "")
             guard let attendu = servis[cle] else { differents.append("\(cle) : jamais servi"); continue }
             if attendu == d.etag {

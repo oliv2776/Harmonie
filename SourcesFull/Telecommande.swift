@@ -277,18 +277,27 @@ final class Telecommande: ObservableObject {
                             noter("  · \(demande.uri) : ressource absente")
                             servir(); return
                         }
-                        let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
-                            + session + "&responses="
-                            + (corps.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? corps)
-                        self.ecrireMorcele(charge) { ok in
-                            noter("  · \(demande.uri) → \(ok ? "servie" : "partielle") "
-                                         + "(\(charge.count) car.)")
-                            servies.insert(demande.uri)
-                            var etags = Repondeur.etagsServis()
-                            etags[demande.uri.replacingOccurrences(of: "harmony://", with: "")] = nouvelEtag
-                            Repondeur.enregistrer(etags: etags)
-                            usleep(300_000)
-                            servir()
+                        let encode = corps.addingPercentEncoding(
+                            withAllowedCharacters: .alphanumerics) ?? corps
+                        // L'application officielle annonce la taille AVANT le corps,
+                        // puis transmet par morceaux. Le sessionId de la demande est
+                        // réutilisé.
+                        self.hid.writeHLAPI(deviceId: id,
+                                            texte: "Content-Length: \(encode.utf8.count)") { _ in
+                            usleep(250_000)
+                            let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
+                                + session + "&responses=" + encode
+                            self.ecrireMorcele(charge) { ok in
+                                noter("  · \(demande.uri) → \(ok ? "servie" : "partielle") "
+                                             + "(\(encode.count) car., \(charge.utf8.count) o.)")
+                                servies.insert(demande.uri)
+                                var etags = Repondeur.etagsServis()
+                                etags[demande.uri.replacingOccurrences(
+                                    of: "harmony://", with: "")] = nouvelEtag
+                                Repondeur.enregistrer(etags: etags)
+                                usleep(400_000)
+                                servir()
+                            }
                         }
                     }
                     servir()
@@ -319,9 +328,13 @@ final class Telecommande: ObservableObject {
                 }
                 let demandes = Repondeur.demandes(dans: reponse)
                 let (coherents, differents) = Repondeur.comparer(demandes: demandes)
+                let terminee = demandes.contains { $0.uri.contains("Finished") }
                 var texte = "Télécommande : \(demandes.count) ressource(s) interrogée(s)\n"
                 texte += "Cohérentes avec notre envoi : \(coherents)\n"
-                if differents.isEmpty {
+                if terminee && differents.isEmpty {
+                    texte += "\n✅ Synchronisation terminée : la télécommande a "
+                        + "accepté la configuration."
+                } else if differents.isEmpty {
                     texte += "\n✅ La télécommande détient bien la configuration servie."
                 } else {
                     texte += "\nDifférences :\n"
