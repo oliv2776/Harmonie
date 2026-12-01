@@ -39,7 +39,7 @@ static void result(const char *test, const char *status, const String &detail = 
 static void testNrfSpi() {
   Serial.println("{\"event\":\"TEST_START\",\"test\":\"NRF24_SPI\"}");
   SPI.begin(SPI_SCK, SPI_MISO, SPI_MOSI, NRF_CSN);
-  if (!radio.begin(&SPI)) {
+  if (!radio.begin()) {
     result("NRF24_SPI", "FAIL", "radio.begin() failed; check 3.3V, GND, CE, CSN and SPI wiring");
     return;
   }
