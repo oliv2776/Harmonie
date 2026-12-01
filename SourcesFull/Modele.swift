@@ -454,6 +454,37 @@ final class Modele: ObservableObject {
             + "Il sera transmis à la prochaine synchronisation."
     }
 
+    /// Fond d'écran actuellement défini (nom de fichier), ou nil.
+    var fondActuel: String? {
+        let f = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyFull/fond-ecran.json")
+        guard let d = try? Data(contentsOf: f),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let cle = o["cle"] as? String else { return nil }
+        return cle
+    }
+
+    /// Aperçu du fond courant.
+    var fondApercu: NSImage? {
+        guard let cle = fondActuel else { return nil }
+        return NSImage(contentsOf: Repondeur.dossierImages.appendingPathComponent(cle))
+    }
+
+    /// Retire le fond personnalisé : la télécommande revient à son fond d'origine.
+    func supprimerFondEcran() {
+        let base = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyFull")
+        if let cle = fondActuel {
+            try? FileManager.default.removeItem(at: Repondeur.dossierImages.appendingPathComponent(cle))
+            let baseNom = (cle as NSString).deletingPathExtension
+            try? FileManager.default.removeItem(
+                at: Repondeur.dossierImages.appendingPathComponent("\(baseNom)_small.png"))
+        }
+        try? FileManager.default.removeItem(at: base.appendingPathComponent("fond-ecran.json"))
+        journal = "Fond d'écran personnalisé retiré : la télécommande reprendra son fond d'origine "
+            + "à la prochaine synchronisation."
+    }
+
     /// Supprime les doublons (même fabricant et même modèle).
     func dedoublonner() {
         var vus = Set<String>()
@@ -761,6 +792,8 @@ extension Modele {
                 guard let nom = s["Name"] as? String else { continue }
                 table[nom] = (s["DefaultValue"] as? String) ?? ""
             }
+            // Le fond choisi localement prime sur la valeur de la capture.
+            if let fond = fondActuel { table["BackgroundImage"] = fond }
             return table
         }
         return [:]

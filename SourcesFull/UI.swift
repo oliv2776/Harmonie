@@ -994,6 +994,8 @@ struct VueReglages: View {
                 .padding([.horizontal, .top], 22).padding(.bottom, 10)
 
             ScrollView {
+                CarteFondEcran(modele: modele)
+                    .padding(.horizontal, 22).padding(.bottom, 12)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14)], spacing: 14) {
                     ForEach(valeurs.sorted(by: { $0.key < $1.key }), id: \.key) { nom, valeur in
                         VStack(alignment: .leading, spacing: 6) {
@@ -1280,5 +1282,68 @@ struct SelecteurIcone: View {
             }
             .frame(height: 260)
         }
+    }
+}
+
+// MARK: - Fond d'écran
+
+/// Carte de gestion du fond d'écran, dans la section Réglages.
+struct CarteFondEcran: View {
+    @ObservedObject var modele: Modele
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "photo.on.rectangle.angled").foregroundStyle(.tint)
+                Text("Fond d'écran").font(.headline)
+                Spacer()
+            }
+
+            if let apercu = modele.fondApercu {
+                HStack(spacing: 14) {
+                    Image(nsImage: apercu)
+                        .resizable().interpolation(.high)
+                        .frame(width: 72, height: 96)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(Color.secondary.opacity(0.3)))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(modele.fondActuel ?? "").font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                        Text("Sera transmis à la prochaine synchronisation.")
+                            .font(.caption2).foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                }
+            } else {
+                Text("Aucun fond personnalisé : la télécommande garde son fond d'origine.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                Button("Choisir une image…") { choisir() }
+                    .buttonStyle(.borderedProminent)
+                if modele.fondActuel != nil {
+                    Button("Retirer", role: .destructive) { modele.supprimerFondEcran() }
+                        .buttonStyle(.bordered)
+                }
+                Spacer()
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12)
+            .fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .strokeBorder(Color.secondary.opacity(0.15)))
+    }
+
+    private func choisir() {
+        let panneau = NSOpenPanel()
+        panneau.allowedContentTypes = [.png, .jpeg, .image]
+        panneau.canChooseFiles = true
+        panneau.allowsMultipleSelection = false
+        panneau.message = "Choisissez l'image de fond (adaptée automatiquement à 240×320)"
+        guard panneau.runModal() == .OK, let url = panneau.url else { return }
+        modele.definirFondEcran(depuis: url.path)
     }
 }
