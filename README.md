@@ -8,3 +8,8 @@ Le plan de travail matériel et les limites de l'investigation RF sont document�
 - [Plan de tests ESP32 / nRF24L01+ / infrarouge](Documentation/RF/PLAN_TESTS_NRF24L01.md)
 
 **Important :** les modules nRF24L01+ PA/LNA sont actuellement des candidats de banc de test. Leur fonctionnement entre eux ne démontre pas leur compatibilité avec la liaison radio propriétaire Logitech. Ne pas présenter la fonction Hub RF comme acquise avant des mesures indépendantes.
+
+
+## Firmware ESP32 de diagnostic
+
+Le firmware Arduino de test du banc matériel est disponible dans [Firmware/ESP32_Diagnostic](Firmware/ESP32_Diagnostic/README.md) avec le sketch [ESP32_Diagnostic.ino](Firmware/ESP32_Diagnostic/ESP32_Diagnostic.ino). Il propose les tests SPI nRF24, la liaison entre deux nRF24 et la réception IR de la Harmony.
