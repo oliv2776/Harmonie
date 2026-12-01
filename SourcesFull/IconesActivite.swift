@@ -16,9 +16,11 @@ enum IconesActivite {
         let fichier: String
         let guid: String
         var image: NSImage? {
-            guard let url = Bundle.main.url(forResource: "icone-\(String(format: "%03d", id))",
-                                            withExtension: "png", subdirectory: "icones")
-            else { return nil }
+            // On utilise le nom de fichier réel : certaines icônes s'appellent
+            // « icone-007.png », d'autres « logo-youtube.png ».
+            let base = (fichier as NSString).deletingPathExtension
+            guard let url = Bundle.main.url(forResource: base, withExtension: "png",
+                                            subdirectory: "icones") else { return nil }
             return NSImage(contentsOf: url)
         }
     }

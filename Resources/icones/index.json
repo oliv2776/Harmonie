@@ -678,51 +678,59 @@
   "h": 86
  },
  {
-  "fichier": "icone-113.png",
-  "guid": "_DIY-YOUTUBE-0001-4AFA-8D3D-7337CD8E9BFD",
+  "fichier": "logo-youtube.png",
+  "guid": "_LOGO-YOUTUBE-0001",
   "w": 86,
   "h": 86,
   "nom": "YouTube",
   "maison": true
  },
  {
-  "fichier": "icone-114.png",
-  "guid": "_DIY-ARTE-0002-4AFA-8D3D-7337CD8E9BFD",
+  "fichier": "logo-arte.png",
+  "guid": "_LOGO-ARTE-0002",
   "w": 86,
   "h": 86,
   "nom": "Arte",
   "maison": true
  },
  {
-  "fichier": "icone-115.png",
-  "guid": "_DIY-PS2-0003-4AFA-8D3D-7337CD8E9BFD",
+  "fichier": "logo-ps2.png",
+  "guid": "_LOGO-PS2-0003",
   "w": 86,
   "h": 86,
   "nom": "PlayStation 2",
   "maison": true
  },
  {
-  "fichier": "icone-116.png",
-  "guid": "_DIY-PSONE-0004-4AFA-8D3D-7337CD8E9BFD",
+  "fichier": "logo-psone.png",
+  "guid": "_LOGO-PSONE-0004",
   "w": 86,
   "h": 86,
   "nom": "PlayStation One",
   "maison": true
  },
  {
-  "fichier": "icone-117.png",
-  "guid": "_DIY-XBOX-0005-4AFA-8D3D-7337CD8E9BFD",
+  "fichier": "logo-xbox.png",
+  "guid": "_LOGO-XBOX-0005",
   "w": 86,
   "h": 86,
   "nom": "Xbox",
   "maison": true
  },
  {
-  "fichier": "icone-118.png",
-  "guid": "_DIY-GAMECUBE-0006-4AFA-8D3D-7337CD8E9BFD",
+  "fichier": "logo-gamecube.png",
+  "guid": "_LOGO-GAMECUBE-0006",
   "w": 86,
   "h": 86,
   "nom": "GameCube",
+  "maison": true
+ },
+ {
+  "fichier": "logo-jellyfin.png",
+  "guid": "_LOGO-JELLYFIN-0007",
+  "w": 86,
+  "h": 86,
+  "nom": "Jellyfin",
   "maison": true
  }
 ]
