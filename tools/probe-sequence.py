@@ -17,7 +17,7 @@ import time
 import hid
 
 VID, PID = 0x046D, 0xC12B
-TOOL = "<utilisateur>/Documents/Deepseek/harmony-native/tools/usbreset"
+TOOL = "<projet>/tools/usbreset"
 
 
 def reset():
