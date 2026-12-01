@@ -334,6 +334,15 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
         }
 
         if let dict = body as? [String: Any], let dbg = dict["dbg"] as? String {
+            // Résultat d'un envoi d'image vers le service Logitech.
+            if dbg == "IMAGE" {
+                if let texte = dict["data"] as? String {
+                    log("image envoyée : \(texte)")
+                    NotificationCenter.default.post(name: Notification.Name("ImageEnvoyee"),
+                                                    object: nil, userInfo: ["json": texte])
+                }
+                return
+            }
             if dbg == "CONFIG-READY" {
                 configReady = true
                 log("configuration du service de bureau chargée → prêt à connecter")
