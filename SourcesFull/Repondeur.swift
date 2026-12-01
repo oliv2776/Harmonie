@@ -19,7 +19,36 @@ enum Repondeur {
     }
 
     /// Extrait les demandes d'une réponse brute de la télécommande.
+    ///
+    /// La boîte aux lettres ne contient parfois que la FIN du message (124
+    /// octets) : le JSON est alors tronqué. On tente l'analyse complète, puis
+    /// une extraction tolérante par expressions régulières.
     static func demandes(dans reponse: String) -> [Demande] {
+        let completes = demandesJSON(dans: reponse)
+        if !completes.isEmpty { return completes }
+        // Analyse tolérante : on repère les couples verb/uri même tronqués.
+        var trouvees: [Demande] = []
+        guard let regex = try? NSRegularExpression(
+            pattern: "\"uri\"\\s*:\\s*\"([^\"]+)\"(?:\\s*,\\s*\"etag\"\\s*:\\s*\"([^\"]*)\")?")
+        else { return trouvees }
+        let plage = NSRange(reponse.startIndex..., in: reponse)
+        var vus = Set<String>()
+        for m in regex.matches(in: reponse, range: plage) {
+            guard let rUri = Range(m.range(at: 1), in: reponse) else { continue }
+            var uri = String(reponse[rUri])
+            uri = uri.replacingOccurrences(of: "\\/", with: "/")
+            guard vus.insert(uri).inserted else { continue }
+            var etag = ""
+            if m.range(at: 2).location != NSNotFound,
+               let rEtag = Range(m.range(at: 2), in: reponse) {
+                etag = String(reponse[rEtag])
+            }
+            trouvees.append(Demande(uri: uri, etag: etag))
+        }
+        return trouvees
+    }
+
+    private static func demandesJSON(dans reponse: String) -> [Demande] {
         // La réponse contient un JSON échappé dans le champ « result ».
         guard let debut = reponse.range(of: "\"result\":\""),
               let fin = reponse.range(of: "\"errorCode\"") else { return [] }

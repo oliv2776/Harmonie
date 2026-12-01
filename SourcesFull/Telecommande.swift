@@ -258,9 +258,45 @@ final class Telecommande: ObservableObject {
                     }
                     noter("tour \(tour): \(demandes.count) demande(s)")
                     var aServir: [Repondeur.Demande] = []
+                    var clore = false
                     for d in demandes {
-                        if d.uri.contains("Finished") { continue }
+                        if d.uri.contains("Finished") { clore = true; continue }
                         aServir.append(d)
+                    }
+                    // Le tampon peut être tronqué au point de perdre l'URI :
+                    // sa simple présence suffit à déclencher la clôture.
+                    if reponse.contains("Finished") && !demandes.isEmpty { clore = true }
+                    // La télécommande émet un POST « proxy://Finished » : l'hôte
+                    // doit y RÉPONDRE pour clore la session. Sans cette réponse
+                    // elle reste sur l'écran « synchronisation en cours ».
+                    if clore {
+                        // Forme attendue pour clore la session proxy : une
+                        // reponse standard portant sur l'URI « proxy://Finished ».
+                        let variante = ProcessInfo.processInfo.environment["HARMONY_FIN"] ?? "enveloppe"
+                        let corps: String
+                        switch variante {
+                        case "vide":      corps = "{\"responses\":[]}"
+                        case "objet":     corps = "{}"
+                        case "resultat":  corps = "{\"result\":null,\"errorCode\":200}"
+                        default:
+                            corps = "{\"responses\":[{\"statusCode\":\"200\",\"uri\":\"proxy://Finished\",\"resource\":null}]}"
+                        }
+                        let encode = corps.addingPercentEncoding(
+                            withAllowedCharacters: .alphanumerics) ?? corps
+                        let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
+                            + session + "&responses=" + encode
+                        self.hid.writeHLAPI(deviceId: id, texte: charge) { ok in
+                            noter("réponse à proxy://Finished → \(ok ? "acceptée" : "refusée")")
+                            usleep(500_000)
+                            self.hid.lireHlapiComplet(deviceId: id) { fin in
+                                if let fin { noter("clôture : \(fin.prefix(120))") }
+                                boucleFinale()
+                            }
+                        }
+                        func boucleFinale() {
+                            Task { @MainActor in completion(journal.joined(separator: "\n")) }
+                        }
+                        return
                     }
                     if aServir.isEmpty {
                         noter("toutes les ressources servies (Finished)")
