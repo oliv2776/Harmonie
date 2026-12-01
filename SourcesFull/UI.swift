@@ -447,26 +447,10 @@ struct DetailActivite: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Icône").font(.headline)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 52, maximum: 52), spacing: 8)],
-                              alignment: .leading, spacing: 8) {
-                        ForEach(TypesActivite.allCases) { type in
-                            let choisi = activite.type == type.rawValue
-                            Button { modele.definirType(activite.id, type.rawValue) } label: {
-                                Image(systemName: type.symbole).font(.system(size: 20))
-                                    .frame(width: 52, height: 52)
-                                    .foregroundStyle(choisi ? Theme.accent : Color.secondary)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(choisi ? Theme.accent.opacity(0.14) : Color.clear))
-                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(choisi ? Theme.accent : Color.secondary.opacity(0.3),
-                                                      lineWidth: choisi ? 2 : 1))
-                            }
-                            .buttonStyle(.plain)
-                            .help(type.libelle)
-                            .accessibilityLabel(type.libelle)
-                        }
-                    }
+                    SelecteurIcone(choix: Binding(
+                        get: { activite.icone
+                               ?? TypesActivite(rawValue: activite.type)?.icone },
+                        set: { modele.definirIcone(activite.id, $0) }))
                     Text("L'icône est le type d'activité de la télécommande : "
                          + (TypesActivite(rawValue: activite.type)?.libelle ?? "type inconnu")
                          + ". Elle est transmise à la prochaine synchronisation.")
@@ -1197,5 +1181,58 @@ struct FeuilleArchive: View {
         }
         modele.ajouter(fabricant: fiche.fabricant, modele: fiche.modele, commandes: commandes)
         ouvert = false
+    }
+}
+
+// MARK: - Sélecteur d'icônes officielles
+
+/// Grille des **113 icônes officielles** de Logitech.
+struct SelecteurIcone: View {
+    @Binding var choix: String?
+    @State private var filtre = ""
+
+    private var liste: [IconesActivite.Icone] {
+        IconesActivite.toutes
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Icône de l'activité").font(.subheadline.weight(.semibold))
+                Text("\(IconesActivite.toutes.count) icônes officielles")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+            }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 54), spacing: 8)], spacing: 8) {
+                    ForEach(liste) { icone in
+                        Button {
+                            choix = icone.guid
+                        } label: {
+                            Group {
+                                if let image = icone.image {
+                                    Image(nsImage: image).resizable().interpolation(.high)
+                                } else {
+                                    Image(systemName: "questionmark.square.dashed")
+                                }
+                            }
+                            .frame(width: 46, height: 46)
+                            .padding(3)
+                            .background(RoundedRectangle(cornerRadius: 8)
+                                .fill(Color.white.opacity(0.92)))   // les icônes sont claires
+                            .overlay(RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(choix?.lowercased() == icone.guid.lowercased()
+                                              ? Color.accentColor : Color.secondary.opacity(0.15),
+                                              lineWidth: choix?.lowercased() == icone.guid.lowercased()
+                                              ? 2 : 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help(icone.guid)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .frame(height: 260)
+        }
     }
 }

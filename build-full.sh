@@ -34,5 +34,9 @@ TMPDIR="$PWD/.tmp" swiftc -O -swift-version 5 \
   -o "$APP/Contents/MacOS/HarmonyFull" \
   SourcesFull/*.swift Sources/HarmonyHID.swift Sources/HarmonyIdentify.swift \
   .cache/usbreset.o
+# Icônes officielles des activités (extraites du sprite de l'application Logitech)
+rm -rf "$APP/Contents/Resources/icones"
+mkdir -p "$APP/Contents/Resources/icones"
+cp Resources/icones/*.png Resources/icones/*.json "$APP/Contents/Resources/icones/" 2>/dev/null || true
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 echo "OK → $APP"

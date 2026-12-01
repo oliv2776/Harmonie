@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 /// Types d'activités pris en charge par la télécommande.
 ///
@@ -83,6 +84,14 @@ enum TypesActivite: Int, CaseIterable, Identifiable {
         case .regarderRoku: return "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
         case .personnalise: return "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
         }
+    }
+
+    /// Icône officielle de Logitech, extraite de son sprite `activity-icons*.png`.
+    var image: NSImage? {
+        guard let url = Bundle.main.url(forResource: "activite-\(rawValue)",
+                                        withExtension: "png", subdirectory: "icones"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        return image
     }
 
     var symbole: String {

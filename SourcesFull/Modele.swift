@@ -38,6 +38,8 @@ struct Activite: Identifiable, Codable, Hashable {
     var id = UUID()
     var nom: String
     var type: Int = 9            // TypesActivite (9 = Apple TV par défaut)
+    /// Identifiant de l'icône officielle choisie (champ `Icon` de Logitech).
+    var icone: String?
     var etapes: [Etape] = []
 
     enum CodingKeys: String, CodingKey { case id, nom, type, etapes }
@@ -205,7 +207,9 @@ final class Modele: ObservableObject {
                         nom = "Activité \(i + 1)"
                     }
                     let typeExistant = a["Type"] as? Int ?? 5
-                    nouvellesActivites.append(Activite(nom: nom, type: typeExistant, etapes: []))
+                    var nouvelle = Activite(nom: nom, type: typeExistant, etapes: [])
+                    nouvelle.icone = a["Icon"] as? String
+                    nouvellesActivites.append(nouvelle)
                 }
             }
         }
@@ -381,18 +385,27 @@ final class Modele: ObservableObject {
 
     // MARK: Activités
 
-    func ajouterActivite(nom: String, type: Int = 5, appareilIDs: [UUID]) {
+    func ajouterActivite(nom: String, type: Int = 5, icone: String? = nil,
+                         appareilIDs: [UUID]) {
         let etapes = appareilIDs.compactMap { id -> Activite.Etape? in
             guard let appareil = appareils.first(where: { $0.id == id }),
                   let power = appareil.power else { return nil }
             return Activite.Etape(appareilID: id, commandeID: power.id,
                                   libelle: "Allumer \(appareil.nomAffiche)")
         }
-        activites.append(Activite(nom: nom, type: type, etapes: etapes))
+        activites.append(Activite(nom: nom, type: type, icone: icone, etapes: etapes))
         journal = "Activité créée : \(nom) (\(etapes.count) étape(s))."
     }
 
     /// Renomme une activité (modification locale, transmise à l'écriture).
+    /// Change l'icône officielle d'une activité.
+    func definirIcone(_ id: UUID, _ guid: String?) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        activites[i].icone = guid
+        journal = guid == nil ? "Icône remise par défaut"
+                              : "Icône choisie (\(guid!.prefix(8))…)"
+    }
+
     func renommerActivite(_ index: Int, _ nom: String) {
         guard index >= 0, index < activites.count else { return }
         activites[index].nom = nom
@@ -514,7 +527,9 @@ final class Modele: ObservableObject {
                         clone["Type"] = activite.type
                         clone["SuggestedDisplay"] = type?.code ?? "Custom"
                         // L'icône affichée par la télécommande vient de ce champ.
-                        clone["Icon"] = type?.icone ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+                        clone["Icon"] = activite.icone
+                            ?? type?.icone
+                            ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
                         let ordre = (liste.compactMap { $0["ActivityOrder"] as? Int }.max() ?? 0) + 1
                         clone["ActivityOrder"] = ordre
                         let maintenant = Int(Date().timeIntervalSince1970 * 1000)
