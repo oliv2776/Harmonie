@@ -676,5 +676,53 @@
   "guid": "CFA819F4-DB13-4F04-985D-D59087108D62",
   "w": 86,
   "h": 86
+ },
+ {
+  "fichier": "icone-113.png",
+  "guid": "_DIY-YOUTUBE-0001-4AFA-8D3D-7337CD8E9BFD",
+  "w": 86,
+  "h": 86,
+  "nom": "YouTube",
+  "maison": true
+ },
+ {
+  "fichier": "icone-114.png",
+  "guid": "_DIY-ARTE-0002-4AFA-8D3D-7337CD8E9BFD",
+  "w": 86,
+  "h": 86,
+  "nom": "Arte",
+  "maison": true
+ },
+ {
+  "fichier": "icone-115.png",
+  "guid": "_DIY-PS2-0003-4AFA-8D3D-7337CD8E9BFD",
+  "w": 86,
+  "h": 86,
+  "nom": "PlayStation 2",
+  "maison": true
+ },
+ {
+  "fichier": "icone-116.png",
+  "guid": "_DIY-PSONE-0004-4AFA-8D3D-7337CD8E9BFD",
+  "w": 86,
+  "h": 86,
+  "nom": "PlayStation One",
+  "maison": true
+ },
+ {
+  "fichier": "icone-117.png",
+  "guid": "_DIY-XBOX-0005-4AFA-8D3D-7337CD8E9BFD",
+  "w": 86,
+  "h": 86,
+  "nom": "Xbox",
+  "maison": true
+ },
+ {
+  "fichier": "icone-118.png",
+  "guid": "_DIY-GAMECUBE-0006-4AFA-8D3D-7337CD8E9BFD",
+  "w": 86,
+  "h": 86,
+  "nom": "GameCube",
+  "maison": true
  }
 ]
