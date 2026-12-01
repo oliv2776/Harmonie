@@ -603,6 +603,31 @@ final class Modele: ObservableObject {
             nouvelles[i]["resource"] = ressource
         }
 
+        // Fond d'écran envoyé par l'application en ligne : son nom de fichier
+        // est écrit dans le réglage « BackgroundImage » de la télécommande.
+        if let dossier = Optional(FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/HarmonyFull")),
+           let donnees = try? Data(contentsOf: dossier.appendingPathComponent("fond-ecran.json")),
+           let fiche = try? JSONSerialization.jsonObject(with: donnees) as? [String: Any],
+           let cle = fiche["cle"] as? String, !cle.isEmpty {
+            for (i, r) in nouvelles.enumerated() {
+                guard let uri = r["uri"] as? String, uri.contains("/Settings"),
+                      var res = r["resource"] as? [String: Any],
+                      var reglages = res["Settings"] as? [[String: Any]] else { continue }
+                for (k, reglage) in reglages.enumerated()
+                where (reglage["Name"] as? String) == "BackgroundImage" {
+                    var modifie = reglage
+                    modifie["DefaultValue"] = cle
+                    modifie["Values"] = [cle]
+                    reglages[k] = modifie
+                    journal = "Fond d'écran appliqué : \(cle)"
+                }
+                res["Settings"] = reglages
+                nouvelles[i]["resource"] = res
+                log("FOND: BackgroundImage = \(cle)")
+            }
+        }
+
         objet["responses"] = nouvelles
         guard let donnees = try? JSONSerialization.data(withJSONObject: objet,
                                                         options: [.sortedKeys]) else { return nil }
