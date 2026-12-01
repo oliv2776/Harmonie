@@ -455,3 +455,91 @@ extension Modele {
         }
     }
 }
+
+// MARK: - Réglages de la télécommande et boutons
+
+extension Modele {
+
+    /// Les réglages modifiables de la télécommande (13 dans la base).
+    func lireReglages() -> [String: String] {
+        guard let reponses = brute?["responses"] as? [[String: Any]] else { return [:] }
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("/Settings"),
+                  let res = r["resource"] as? [String: Any],
+                  let liste = res["Settings"] as? [[String: Any]] else { continue }
+            var table: [String: String] = [:]
+            for s in liste {
+                guard let nom = s["Name"] as? String else { continue }
+                table[nom] = (s["DefaultValue"] as? String) ?? ""
+            }
+            return table
+        }
+        return [:]
+    }
+
+    func modifierReglage(_ nom: String, valeur: String) {
+        guard var reponses = brute?["responses"] as? [[String: Any]] else { return }
+        for (i, r) in reponses.enumerated() {
+            guard let uri = r["uri"] as? String, uri.contains("/Settings"),
+                  var res = r["resource"] as? [String: Any],
+                  var liste = res["Settings"] as? [[String: Any]] else { continue }
+            for (k, s) in liste.enumerated() where (s["Name"] as? String) == nom {
+                var modifie = s
+                modifie["DefaultValue"] = valeur
+                liste[k] = modifie
+            }
+            res["Settings"] = liste
+            reponses[i]["resource"] = res
+        }
+        brute?["responses"] = reponses
+        journal = "Réglage modifié : \(nom) = \(valeur)"
+    }
+
+    /// Boutons programmables : (contexte, bouton, commande).
+    func lireBoutons() -> [(contexte: String, bouton: String, commande: String)] {
+        guard let reponses = brute?["responses"] as? [[String: Any]] else { return [] }
+        var nomsAppareils: [Int: String] = [:]
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("DeviceList"),
+                  let res = r["resource"] as? [String: Any],
+                  let liste = res["DevicesWithFeatures"] as? [[String: Any]] else { continue }
+            for dwf in liste {
+                let d = dwf["Device"] as? [String: Any] ?? [:]
+                if let id = d["Id-"] as? Int {
+                    nomsAppareils[id] = (d["Name"] as? String)
+                        ?? "\(d["Manufacturer"] as? String ?? "") \(d["ModelNumber"] as? String ?? "")"
+                }
+            }
+        }
+        var resultat: [(String, String, String)] = []
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("MapList"),
+                  let res = r["resource"] as? [String: Any],
+                  let cartes = res["ButtonMaps"] as? [[String: Any]] else { continue }
+            for carte in cartes {
+                let contexte = (carte["DeviceId-"] as? Int).flatMap { nomsAppareils[$0] }
+                    ?? "Activité"
+                guard let boutons = carte["Buttons"] as? [[String: Any]] else { continue }
+                for b in boutons {
+                    let action = b["ButtonAction"] as? [String: Any] ?? [:]
+                    let commande = action["CommandName"] as? String ?? "—"
+                    let id = (b["ButtonId"] as? Int).map(String.init) ?? "?"
+                    resultat.append((contexte, "Bouton \(id)", commande))
+                }
+            }
+        }
+        return resultat
+    }
+
+    /// Nom de la télécommande tel qu'enregistré dans ses réglages.
+    func nomTelecommande() -> String {
+        guard let reponses = brute?["responses"] as? [[String: Any]] else { return "Harmony" }
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("/Settings"),
+                  let res = r["resource"] as? [String: Any],
+                  let nom = res["RemoteName"] as? String else { continue }
+            return nom
+        }
+        return "Harmony"
+    }
+}

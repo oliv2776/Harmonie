@@ -9,24 +9,35 @@ struct VuePrincipale: View {
     @State private var section = 0
     @State private var ajoutAppareil = false
     @State private var ajoutActivite = false
+    @State private var synchronisationEnCours = false
+    @State private var messageSync = ""
+
+    var corps: some View {
+        VStack(spacing: 0) {
+            if section == 0 { VueAppareils(modele: modele, telecommande: telecommande, ajout: $ajoutAppareil) }
+            else if section == 1 { VueActivites(modele: modele, telecommande: telecommande, ajout: $ajoutActivite) }
+            else if section == 2 { VueBoutons(modele: modele) }
+            else { VueReglages(modele: modele) }
+            Divider()
+            BarreStatut(modele: modele, telecommande: telecommande)
+        }
+    }
 
     var body: some View {
         NavigationSplitView {
             List(selection: $section) {
                 Label("Appareils", systemImage: "hifispeaker.2").tag(0)
                 Label("Activités", systemImage: "play.rectangle.on.rectangle").tag(1)
+                Label("Boutons", systemImage: "square.grid.3x3").tag(2)
+                Label("Réglages", systemImage: "slider.horizontal.3").tag(3)
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 250)
         } detail: {
             VStack(spacing: 0) {
-                if section == 0 {
-                    VueAppareils(modele: modele, telecommande: telecommande, ajout: $ajoutAppareil)
-                } else {
-                    VueActivites(modele: modele, telecommande: telecommande, ajout: $ajoutActivite)
-                }
+                BandeauSynchronisation(modele: modele, telecommande: telecommande)
                 Divider()
-                BarreStatut(modele: modele, telecommande: telecommande)
+                corps
             }
         }
         .sheet(isPresented: $ajoutAppareil) {
@@ -459,5 +470,189 @@ struct FeuilleAjoutActivite: View {
         }
         .padding(24)
         .frame(width: 460, height: 460)
+    }
+}
+
+// MARK: - Bandeau de synchronisation
+
+/// Bouton de synchronisation principal, toujours visible.
+struct BandeauSynchronisation: View {
+    @ObservedObject var modele: Modele
+    @ObservedObject var telecommande: Telecommande
+    @State private var enCours = false
+    @State private var resultat = ""
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "av.remote.fill")
+                .font(.title2)
+                .foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(modele.nomTelecommande())
+                    .font(.headline)
+                HStack(spacing: 6) {
+                    Circle().fill(telecommande.presente ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text(telecommande.presente ? "Connectée en USB" : "Non détectée")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("· \(modele.appareils.count) appareils · \(modele.activites.count) activités")
+                        .font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+            Spacer()
+            if !resultat.isEmpty {
+                Text(resultat).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Button {
+                enCours = true
+                resultat = "Synchronisation…"
+                modele.ecrireDansLaTelecommande(telecommande)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+                    enCours = false
+                    resultat = "Terminé"
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if enCours { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "arrow.triangle.2.circlepath") }
+                    Text(enCours ? "Synchronisation…" : "Synchroniser")
+                        .font(.body.weight(.semibold))
+                }
+                .padding(.horizontal, 18).padding(.vertical, 9)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(enCours || !telecommande.presente)
+            .help("Envoie toute la configuration à la télécommande")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .background(.bar)
+    }
+}
+
+// MARK: - Boutons programmables
+
+struct VueBoutons: View {
+    @ObservedObject var modele: Modele
+    @State private var filtre = ""
+
+    private var lignes: [(contexte: String, bouton: String, commande: String)] {
+        let toutes = modele.lireBoutons()
+        guard !filtre.isEmpty else { return toutes }
+        return toutes.filter { $0.contexte.localizedCaseInsensitiveContains(filtre)
+                            || $0.commande.localizedCaseInsensitiveContains(filtre) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            EnTete(titre: "Boutons", icone: "square.grid.3x3",
+                   sousTitre: "\(modele.lireBoutons().count) boutons programmés dans la télécommande")
+                .padding([.horizontal, .top], 22).padding(.bottom, 10)
+
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Filtrer par appareil ou commande", text: $filtre)
+                    .textFieldStyle(.plain)
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary))
+            .padding(.horizontal, 22)
+
+            List {
+                ForEach(Array(lignes.enumerated()), id: \.offset) { _, l in
+                    HStack(spacing: 12) {
+                        Image(systemName: "square.fill").font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Text(l.contexte).frame(width: 190, alignment: .leading)
+                        Text(l.bouton).font(.caption.monospaced())
+                            .foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+                        Text(l.commande).fontWeight(.medium)
+                        Spacer()
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .listStyle(.inset)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+        }
+    }
+}
+
+// MARK: - Réglages
+
+struct VueReglages: View {
+    @ObservedObject var modele: Modele
+    @State private var valeurs: [String: String] = [:]
+    @State private var charge = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            EnTete(titre: "Réglages", icone: "slider.horizontal.3",
+                   sousTitre: "\(valeurs.count) réglages de la télécommande")
+                .padding([.horizontal, .top], 22).padding(.bottom, 10)
+
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14)], spacing: 14) {
+                    ForEach(valeurs.sorted(by: { $0.key < $1.key }), id: \.key) { nom, valeur in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(libelle(nom)).font(.subheadline.weight(.semibold))
+                            Text(nom).font(.caption2.monospaced()).foregroundStyle(.tertiary)
+                            reglage(nom, valeur)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
+                        .overlay(RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(Color.secondary.opacity(0.15)))
+                    }
+                }
+                .padding(.horizontal, 22).padding(.bottom, 16)
+            }
+        }
+        .onAppear {
+            if !charge { valeurs = modele.lireReglages(); charge = true }
+        }
+    }
+
+    @ViewBuilder
+    private func reglage(_ nom: String, _ valeur: String) -> some View {
+        if nom == "TwelveHourClock" || nom == "IsWiFiEnabled" || nom == "ScreenLockFlag"
+            || nom == "EditLock" || nom == "HapticFlag" || nom == "AccelFlag" || nom == "TimeZoneFlag" {
+            Toggle("", isOn: Binding(
+                get: { valeur == "true" },
+                set: { nouveau in
+                    valeurs[nom] = nouveau ? "true" : "false"
+                    modele.modifierReglage(nom, valeur: nouveau ? "true" : "false")
+                }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+        } else {
+            TextField("valeur", text: Binding(
+                get: { valeur },
+                set: { nouveau in
+                    valeurs[nom] = nouveau
+                    modele.modifierReglage(nom, valeur: nouveau)
+                }))
+                .textFieldStyle(.roundedBorder)
+        }
+    }
+
+    private func libelle(_ nom: String) -> String {
+        switch nom {
+        case "TwelveHourClock": return "Horloge 12 heures"
+        case "BackgroundImage": return "Image de fond"
+        case "ScreenBrightness": return "Luminosité de l'écran"
+        case "ScreenTimeout": return "Délai d'extinction"
+        case "IsWiFiEnabled": return "Wi-Fi"
+        case "ScreenLockFlag": return "Verrouillage de l'écran"
+        case "EditLock": return "Verrouillage de l'édition"
+        case "KeyBrightness": return "Luminosité des touches"
+        case "HapticFlag": return "Retour haptique"
+        case "HapticEffect": return "Effet haptique"
+        case "AccelFlag": return "Capteur de mouvement"
+        case "TimeZoneFlag": return "Fuseau horaire automatique"
+        case "UserImages": return "Images personnelles"
+        default: return nom
+        }
     }
 }
