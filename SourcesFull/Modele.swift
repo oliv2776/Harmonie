@@ -76,6 +76,10 @@ final class Modele: ObservableObject {
         didSet { UserDefaults.standard.set(nonSynchronise, forKey: "HarmonyFull.nonSynchronise") }
     }
     @Published var statut = "Prêt"
+    // Progression de la synchronisation (0 à 1) et étape en cours.
+    @Published var progression: Double = 0
+    @Published var etapeSync = ""
+    @Published var syncEnCours = false
     @Published var journal = ""
 
     @Published var sourceCapture: String?
@@ -572,8 +576,19 @@ extension Modele {
         _ = contenu
         statut = "Synchronisation en cours…"
         journal = "Synchronisation avec la télécommande…"
+        progression = 0
+        etapeSync = "Démarrage"
+        syncEnCours = true
         telecommande.synchroniserAvecResultat(
-            ressources: Repondeur.ressources(de: configurationAEnvoyer)) { resultat in
+            ressources: Repondeur.ressources(de: configurationAEnvoyer),
+            progres: { [weak self] etape, fraction in
+                guard let self else { return }
+                self.etapeSync = etape
+                self.progression = fraction
+            }) { resultat in
+            self.syncEnCours = false
+            self.progression = resultat.etat == .appliquee ? 1 : self.progression
+            self.etapeSync = resultat.etat == .appliquee ? "Terminé" : "Échec"
             self.statut = resultat.resume
             if resultat.etat == .appliquee { self.nonSynchronise = false }
             self.journal = resultat.rapport + "\n\n\(self.appareils.count) appareil(s), "

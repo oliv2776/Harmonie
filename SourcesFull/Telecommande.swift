@@ -274,12 +274,20 @@ final class Telecommande: ObservableObject {
 
     /// Même synchronisation, avec un verdict structuré (voir `ResultatSynchro`).
     nonisolated func synchroniserAvecResultat(ressources: [String: Any],
+                      progres: ((String, Double) -> Void)? = nil,
                       completion: @escaping (ResultatSynchro) -> Void) {
         guard let id = hid.firstReadyDeviceId() else {
             completion(ResultatSynchro(etat: .echec, rapport: "Télécommande absente.")); return
         }
         var journal: [String] = []
         func noter(_ ligne: String) { journal.append(ligne); log("SYNC " + ligne) }
+        // Progression : 0 au départ, puis un pas par ressource servie.
+        var servisPourcent = 0.0
+        var toursMuets = 0
+        func annoncer(_ texte: String, _ fraction: Double) {
+            servisPourcent = fraction
+            Task { @MainActor in progres?(texte, fraction) }
+        }
         var tour = 0
         var servies: [String] = []
         var incompletes: [String] = []
@@ -319,14 +327,33 @@ final class Telecommande: ObservableObject {
                 self.hid.lireHlapiComplet(deviceId: id) { reponse in
                     guard let reponse else {
                         noter("tour \(tour): pas de réponse")
+                        // Silence répété : la télécommande ne répond plus. On
+                        // le dit tout de suite au lieu d'attendre la fin de la
+                        // boucle (jusqu'à 14 tours).
+                        toursMuets += 1
+                        if toursMuets >= 2 {
+                            noter("la télécommande ne répond plus — débranchez-la "
+                                  + "puis rebranchez-la avant de réessayer")
+                            Task { @MainActor in
+                                progres?("Télécommande muette", 0)
+                                completion(ResultatSynchro(
+                                    etat: .echec,
+                                    rapport: "La télécommande ne répond plus.\n"
+                                        + "Débranchez-la, attendez 5 secondes, "
+                                        + "rebranchez-la, puis réessayez."))
+                            }
+                            return
+                        }
                         boucle(); return
                     }
+                    toursMuets = 0
                     let demandes = Repondeur.demandes(dans: reponse)
                     if demandes.isEmpty {
                         noter("tour \(tour): aucune demande")
                         boucle(); return
                     }
                     noter("tour \(tour): \(demandes.count) demande(s)")
+                    annoncer("Tour \(tour) : \(demandes.count) demande(s)", 0.05)
                     var aServir: [Repondeur.Demande] = []
                     var clore = false
                     for d in demandes {
@@ -406,6 +433,8 @@ final class Telecommande: ObservableObject {
                             let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
                                 + session + "&responses=" + encode
                             self.ecrireMorcele(charge) { ok in
+                                annoncer("\(demande.uri.replacingOccurrences(of: "harmony://", with: ""))",
+                                         min(0.95, 0.1 + Double(servies.count) / 8.0))
                                 noter("  · \(demande.uri) → \(ok ? "servie" : "partielle") "
                                              + "(\(encode.count) car., \(charge.utf8.count) o.)")
                                 // L'etag n'est mémorisé que si TOUS les morceaux ont été

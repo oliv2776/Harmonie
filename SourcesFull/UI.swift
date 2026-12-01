@@ -171,6 +171,16 @@ struct BarreHaute: View {
             } label: { Image(systemName: "ellipsis.circle") }
             .menuStyle(.borderlessButton).fixedSize()
             .help("Horloge, enregistrement, import")
+            if modele.syncEnCours {
+                VStack(alignment: .trailing, spacing: 3) {
+                    ProgressView(value: modele.progression) { }
+                        .progressViewStyle(.linear)
+                        .frame(width: 170)
+                    Text("\(Int(modele.progression * 100)) % · \(modele.etapeSync)")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).frame(width: 170, alignment: .trailing)
+                }
+            }
             Button { lancer() } label: {
                 HStack(spacing: 8) {
                     if enCours { ProgressView().controlSize(.small) }
