@@ -67,7 +67,7 @@ static void handleIrReceive() {
   Serial.print(F("\",\"bits\":"));
   Serial.print(irResults.bits);
   Serial.print(F(",\"raw_us\":["));
-  const uint16_t count = min<uint16_t>(irResults.rawlen, IR_RAW_MAX);
+  const uint16_t count = irResults.rawlen < IR_RAW_MAX ? irResults.rawlen : IR_RAW_MAX;
   for (uint16_t i = 1; i < count; ++i) {
     if (i > 1) Serial.print(',');
     Serial.print(static_cast<uint32_t>(irResults.rawbuf[i]) * 2U);
