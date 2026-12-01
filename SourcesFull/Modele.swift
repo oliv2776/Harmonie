@@ -269,6 +269,15 @@ final class Modele: ObservableObject {
 
     // MARK: Appareils
 
+    /// Supprime les doublons (même fabricant et même modèle).
+    func dedoublonner() {
+        var vus = Set<String>()
+        appareils = appareils.filter { a in
+            let cle = "\(a.fabricant)|\(a.modele)".lowercased()
+            return vus.insert(cle).inserted
+        }
+    }
+
     func ajouter(fabricant: String, modele: String, commandes: [CommandeIR]) {
         var appareil = Appareil(fabricant: fabricant, modele: modele, commandes: commandes)
         if appareil.commandes.isEmpty {
@@ -353,6 +362,20 @@ final class Modele: ObservableObject {
                     dwf["Device"] = d
                     liste[index] = dwf
                 }
+                // Les appareils ajoutés dans l'application sont transmis aussi.
+                if appareils.count > liste.count {
+                    for appareil in appareils[liste.count...] {
+                        liste.append([
+                            "Commands": appareil.commandes.map { c in
+                                ["Name": c.nom, "KeyCode": c.keyCode, "IsLearned": false]
+                            },
+                            "Device": ["Name": appareil.nomAffiche,
+                                       "Manufacturer": appareil.fabricant,
+                                       "ModelNumber": appareil.modele],
+                            "DeviceFeatures": [],
+                        ])
+                    }
+                }
                 ressource["DevicesWithFeatures"] = liste
             }
 
@@ -362,6 +385,19 @@ final class Modele: ObservableObject {
                     var a = liste[index]
                     a["ActivityDisplayName"] = activite.nom
                     liste[index] = a
+                }
+                // Les activités ajoutées dans l'application sont transmises en
+                // plus de celles de la base d'origine.
+                if activites.count > liste.count {
+                    for activite in activites[liste.count...] {
+                        let ordre = (liste.compactMap { $0["ActivityOrder"] as? Int }.max() ?? 0) + 1
+                        liste.append([
+                            "ActivityDisplayName": activite.nom,
+                            "ActivityOrder": ordre,
+                            "ActivityGroup": 0,
+                            "Activities": [],
+                        ])
+                    }
                 }
                 ressource["Activities"] = liste
             }

@@ -51,6 +51,44 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                 suivant()
             }
         }
+        // Création des activités manquantes puis synchronisation.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_ACTIVITES"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                Task { @MainActor in
+                    let m = self.modele
+                    self.telecommande.rafraichir()
+                    m.dedoublonner()
+                    log("ACT: appareils = \(m.appareils.count) après dédoublonnage")
+                    let noms = Set(m.activites.map(\.nom))
+                    let recepteur = m.appareils.first { $0.nomAffiche.lowercased().contains("récepteur") }
+                    let tv = m.appareils.first { $0.nomAffiche.lowercased().contains("tv") }
+                    let apple = m.appareils.first { $0.nomAffiche.lowercased().contains("apple") }
+                    if !noms.contains("Vinyle"), let r = recepteur {
+                        m.ajouterActivite(nom: "Vinyle", appareilIDs: [r.id])
+                        log("ACT: « Vinyle » créée")
+                    }
+                    if !noms.contains("Regarder Netflix"), let t = tv {
+                        var ids = [t.id]
+                        if let a = apple { ids.append(a.id) }
+                        m.ajouterActivite(nom: "Regarder Netflix", appareilIDs: ids)
+                        log("ACT: « Regarder Netflix » créée")
+                    }
+                    m.enregistrer()
+                    log("ACT: activités = \(m.activites.map(\.nom))")
+
+                    self.telecommande.synchroniser(
+                        ressources: Repondeur.ressources(de: m.configurationBrute)) { rapport in
+                        log("ACT: synchronisation -> \(rapport.replacingOccurrences(of: "\\n", with: " | "))")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                            self.telecommande.verifierEtats { resultat in
+                                log("ACT: vérification -> \(resultat.replacingOccurrences(of: "\\n", with: " | "))")
+                                NSApp.terminate(nil)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Cycle demandé : enregistrer, supprimer un appareil, synchroniser,
         // vérifier par les etags, restaurer, revérifier.
         if ProcessInfo.processInfo.environment["HARMONY_TEST_VERIF"] == "1" {
