@@ -514,6 +514,32 @@ final class Telecommande: ObservableObject {
         }
     }
 
+    /// **Apprend une touche d'une autre télécommande.**
+    /// L'utilisateur a quelques secondes pour appuyer, la capture est ensuite
+    /// enregistrée dans l'application.
+    func apprendreTouche(nom: String, completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else {
+            completion("Télécommande absente."); return
+        }
+        hid.apprendreIR(deviceId: id, dureeCaptureMs: 8000) { paquets in
+            guard let paquets,
+                  let capture = ApprentissageIR.interpreter(paquets: paquets, source: nom) else {
+                Task { @MainActor in
+                    completion("Aucun signal capté. Approchez la télécommande source "
+                             + "et appuyez pendant la capture.")
+                }
+                return
+            }
+            let url = ApprentissageIR.enregistrer(capture, nom: nom)
+            Task { @MainActor in
+                var texte = "Signal capté : \(capture.durees.count) durées, "
+                texte += "fréquence \(capture.frequence) Hz"
+                if let url { texte += "\nEnregistré : \(url.lastPathComponent)" }
+                completion(texte)
+            }
+        }
+    }
+
     /// **Règle l'horloge de la télécommande.**
     ///
     /// Format relevé dans Concordance (`remote_mh.cpp`, arch 17) :

@@ -132,6 +132,17 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        // Apprentissage infrarouge.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_IR"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.telecommande.rafraichir()
+                log("TEST_IR: début de la capture (8 s) — appuyez sur une touche")
+                self.telecommande.apprendreTouche(nom: "test") { rapport in
+                    log("TEST_IR: \(rapport.replacingOccurrences(of: "\n", with: " | "))")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+                }
+            }
+        }
         // Réglage de l'horloge de la télécommande.
         if ProcessInfo.processInfo.environment["HARMONY_TEST_HORLOGE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {

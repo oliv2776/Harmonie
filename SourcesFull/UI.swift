@@ -139,6 +139,15 @@ struct BarreHaute: View {
                 .background(Capsule().fill(Theme.avertissement.opacity(0.12)))
             }
             Menu {
+                Button("Apprendre une touche (télécommande source)") {
+                    resultat = "Capture en cours… appuyez sur la touche"
+                    modele.journal = "Apprentissage : pointez la télécommande source "
+                        + "vers la Harmony et appuyez sur la touche."
+                    telecommande.apprendreTouche(nom: "touche") { rapport in
+                        resultat = rapport
+                        modele.journal = rapport
+                    }
+                }
                 Button("Régler l'horloge de la télécommande") {
                     resultat = "Réglage de l'horloge…"
                     telecommande.reglerHorloge { rapport in

@@ -96,6 +96,61 @@ extension HarmonyHID {
     }
 
 
+
+    /// **Capture infrarouge** : la télécommande apprend un signal d'une autre
+    /// télécommande. Séquence de Concordance (`CRemoteMH::LearnIR`).
+    ///
+    /// `dureeCaptureMs` : temps laissé à l'utilisateur pour appuyer.
+    func apprendreIR(deviceId: String, dureeCaptureMs: Int = 8000,
+                     completion: @escaping ([[UInt8]]?) -> Void) {
+        var ouverture: [UInt8] = [0xFF, 0x01, 0x00, 0x02, 0x80]
+        ouverture += Array("/ir/ir_cap".utf8)
+        ouverture += [0x00, 0x80, 0x52, 0x00]        // 0x52 = 'R'
+
+        let poignee: [UInt8] = [0xFF, 0xFF, 0x01, 0x01, 0x01, 0x66]
+        performOperation(deviceId: deviceId, requestHex: Self.hexString(poignee),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 3000, brut: true) { _ in
+        self.performOperation(deviceId: deviceId, requestHex: Self.hexString([0xFF, 0x00, 0x02] as [UInt8]),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 3000, brut: true) { _ in
+        self.performOperation(deviceId: deviceId, requestHex: Self.hexString(ouverture),
+                         responsePackets: 1, endPacketHex: "", timeoutMs: 5000, brut: true) { ackHex in
+            let ack = Self.bytes(fromHex: ackHex ?? "")
+            guard ack.count >= 6, ack[2] != 0xFF else {
+                log("apprentissage IR: ouverture refusée (\(ackHex ?? ""))")
+                completion(nil); return
+            }
+            let param = ack[5]
+            let credit: [UInt8] = [0xFF, 0x04, 0x01, 0x02, 0x01, param, 0x01, 0x00]
+            log("apprentissage IR: capture en cours (\(dureeCaptureMs) ms), handle=\(param)")
+
+            self.performOperation(deviceId: deviceId, requestHex: Self.hexString(credit),
+                                  responsePackets: 0x33, endPacketHex: "",
+                                  timeoutMs: dureeCaptureMs, brut: true) { payloadHex in
+                let brut = Self.bytes(fromHex: payloadHex ?? "")
+                var paquets: [[UInt8]] = []
+                var i = 0
+                while i + 64 <= brut.count {
+                    let p = Array(brut[i..<(i + 64)]); i += 64
+                    if (p[0] & 0xF0) == 0x90 { paquets.append(p) }
+                }
+                let arret: [UInt8] = [0xFF, 0x06, 0x02, 0x02, 0x01, param, 0x01, 0x06]
+                self.performOperation(deviceId: deviceId, requestHex: Self.hexString(arret),
+                                      responsePackets: 1, endPacketHex: "",
+                                      timeoutMs: 4000, brut: true) { _ in
+                    let reset: [UInt8] = [0xFF, 0x07, 0x03, 0x01, 0x01, param]
+                    self.performOperation(deviceId: deviceId, requestHex: Self.hexString(reset),
+                                          responsePackets: 1, endPacketHex: "",
+                                          timeoutMs: 3000, brut: true) { _ in
+                        log("apprentissage IR: \(paquets.count) paquet(s) capté(s)")
+                        completion(paquets.isEmpty ? nil : paquets)
+                    }
+                }
+            }
+        }
+        }
+        }
+    }
+
     /// Écrit un fichier quelconque de la télécommande (même séquence que
     /// `writeHLAPI`, avec un chemin libre).
     ///
