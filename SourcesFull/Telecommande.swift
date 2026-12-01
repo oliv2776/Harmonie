@@ -130,7 +130,12 @@ final class Telecommande: ObservableObject {
             position += morceau.utf8.count
             morceaux += 1
             hid.writeHLAPI(deviceId: id, texte: morceau) { ok in
-                if !ok { toutAccepte = false }
+                guard ok else {
+                    // On ARRÊTE au premier refus : continuer à écrire sur une
+                    // télécommande muette l'a bloquée plusieurs fois.
+                    log("morcelé: refus au morceau \(morceaux) — envoi interrompu")
+                    completion(false); return
+                }
                 usleep(150_000)
                 suivant()
             }
