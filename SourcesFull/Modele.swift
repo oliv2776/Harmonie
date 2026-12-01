@@ -445,19 +445,24 @@ extension Modele {
     /// Le format attendu par le matériel est la réponse proxy de Logitech :
     /// en-tête `vnd.logitech.proxy/vnd.logitech.response?write&sessionId=…`
     /// puis le corps encodé en URL, précédé de `Content-Length`.
-    func ecrireDansLaTelecommande(_ telecommande: Telecommande) {
+    func ecrireDansLaTelecommande(
+        _ telecommande: Telecommande,
+        completion: @escaping (ResultatSynchro) -> Void = { _ in }
+    ) {
         guard let contenu = construireConfiguration() else {
             journal = "Aucune configuration à écrire : importez d'abord une configuration."
+            completion(ResultatSynchro(etat: .echec, rapport: journal))
             return
         }
         _ = contenu
         statut = "Synchronisation en cours…"
         journal = "Synchronisation avec la télécommande…"
-        telecommande.synchroniser(ressources: Repondeur.ressources(de: configurationAEnvoyer)) { rapport in
-            self.statut = rapport.contains("terminée") ? "Configuration appliquée"
-                                                      : "Synchronisation terminée"
-            self.journal = rapport + "\n\n\(self.appareils.count) appareil(s), "
-                + "\(self.activites.count) activité(s) transmis."
+        telecommande.synchroniserAvecResultat(
+            ressources: Repondeur.ressources(de: configurationAEnvoyer)) { resultat in
+            self.statut = resultat.resume
+            self.journal = resultat.rapport + "\n\n\(self.appareils.count) appareil(s), "
+                + "\(self.activites.count) activité(s) dans la configuration."
+            completion(resultat)
         }
     }
 }

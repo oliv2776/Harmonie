@@ -489,6 +489,7 @@ struct BandeauSynchronisation: View {
     @ObservedObject var telecommande: Telecommande
     @State private var enCours = false
     @State private var resultat = ""
+    @State private var jetonSynchro = UUID()
 
     var body: some View {
         HStack(spacing: 14) {
@@ -514,10 +515,20 @@ struct BandeauSynchronisation: View {
             Button {
                 enCours = true
                 resultat = "Synchronisation…"
-                modele.ecrireDansLaTelecommande(telecommande)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+                let jeton = UUID()
+                jetonSynchro = jeton
+                // Le verdict vient de la télécommande, pas d'un minuteur.
+                modele.ecrireDansLaTelecommande(telecommande) { verdict in
+                    guard jetonSynchro == jeton else { return }
                     enCours = false
-                    resultat = "Terminé"
+                    resultat = verdict.resume
+                }
+                // Garde-fou : si aucun retour n'arrive, on le dit au lieu
+                // d'afficher un faux succès.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 240) {
+                    guard enCours, jetonSynchro == jeton else { return }
+                    enCours = false
+                    resultat = "Aucune confirmation : état de la télécommande inconnu"
                 }
             } label: {
                 HStack(spacing: 8) {

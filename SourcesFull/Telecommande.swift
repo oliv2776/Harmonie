@@ -1,5 +1,34 @@
 import Foundation
 
+/// Verdict d'une synchronisation. L'interface ne doit afficher « appliquée »
+/// que si la télécommande a réellement confirmé la fin (`proxy://Finished`)
+/// et que toutes les ressources demandées ont été transmises sans refus.
+struct ResultatSynchro {
+    enum Etat { case appliquee, partielle, echec }
+    var etat: Etat
+    var rapport: String
+    /// Ressources transmises intégralement (morceaux tous acceptés).
+    var servies: [String] = []
+    /// Ressources dont au moins un morceau a été refusé.
+    var incompletes: [String] = []
+    /// Ressources demandées que la configuration locale ne contient pas.
+    var absentes: [String] = []
+
+    var resume: String {
+        switch etat {
+        case .appliquee:
+            return "Configuration appliquée"
+        case .partielle:
+            if !incompletes.isEmpty {
+                return "Incomplète : \(incompletes.count) ressource(s) refusée(s)"
+            }
+            return "Non confirmée par la télécommande"
+        case .echec:
+            return "Échec : la télécommande n'a rien demandé"
+        }
+    }
+}
+
 /// Accès à la télécommande branchée en USB, **sans page web ni serveur**.
 ///
 /// Sert à écrire la configuration locale dans le matériel, par le protocole
@@ -227,18 +256,46 @@ final class Telecommande: ObservableObject {
     /// les demandes de la télécommande et y répond avec les ressources locales.
     nonisolated func synchroniser(ressources: [String: Any],
                       completion: @escaping (String) -> Void) {
+        synchroniserAvecResultat(ressources: ressources) { completion($0.rapport) }
+    }
+
+    /// Même synchronisation, avec un verdict structuré (voir `ResultatSynchro`).
+    nonisolated func synchroniserAvecResultat(ressources: [String: Any],
+                      completion: @escaping (ResultatSynchro) -> Void) {
         guard let id = hid.firstReadyDeviceId() else {
-            completion("Télécommande absente."); return
+            completion(ResultatSynchro(etat: .echec, rapport: "Télécommande absente.")); return
         }
         var journal: [String] = []
         func noter(_ ligne: String) { journal.append(ligne); log("SYNC " + ligne) }
         var tour = 0
-        var servies: Set<String> = []
+        var servies: [String] = []
+        var incompletes: [String] = []
+        var absentes: [String] = []
+        var clotureAcceptee = true
+
+        /// Verdict final, d'après ce qui s'est réellement passé : jamais
+        /// « appliquée » sans fin confirmée par la télécommande.
+        func terminer(finRecue: Bool) {
+            let etat: ResultatSynchro.Etat
+            if finRecue && incompletes.isEmpty && clotureAcceptee {
+                etat = .appliquee
+            } else if !finRecue && servies.isEmpty && incompletes.isEmpty {
+                etat = .echec
+            } else {
+                etat = .partielle
+            }
+            noter("verdict : \(etat) — servies \(servies.count), incomplètes \(incompletes.count), "
+                + "absentes \(absentes.count), fin confirmée \(finRecue)")
+            let resultat = ResultatSynchro(etat: etat, rapport: journal.joined(separator: "\n"),
+                                           servies: servies, incompletes: incompletes,
+                                           absentes: absentes)
+            Task { @MainActor in completion(resultat) }
+        }
 
         func boucle() {
             guard tour < 14 else {
-                noter("fin de boucle après \(tour) tours")
-                Task { @MainActor in completion(journal.joined(separator: "\n")) }
+                noter("délai dépassé après \(tour) tours : fin non signalée par la télécommande")
+                terminer(finRecue: false)
                 return
             }
             tour += 1
@@ -287,14 +344,12 @@ final class Telecommande: ObservableObject {
                             + session + "&responses=" + encode
                         self.hid.writeHLAPI(deviceId: id, texte: charge) { ok in
                             noter("réponse à proxy://Finished → \(ok ? "acceptée" : "refusée")")
+                            clotureAcceptee = ok
                             usleep(500_000)
                             self.hid.lireHlapiComplet(deviceId: id) { fin in
                                 if let fin { noter("clôture : \(fin.prefix(120))") }
-                                boucleFinale()
+                                terminer(finRecue: true)
                             }
-                        }
-                        func boucleFinale() {
-                            Task { @MainActor in completion(journal.joined(separator: "\n")) }
                         }
                         return
                     }
@@ -311,9 +366,7 @@ final class Telecommande: ObservableObject {
                             usleep(800_000)
                             self.hid.lireHlapiComplet(deviceId: id) { fin in
                                 if let fin { noter("réponse de clôture : \(fin.prefix(120))") }
-                                Task { @MainActor in
-                                    completion(journal.joined(separator: "\n"))
-                                }
+                                terminer(finRecue: true)
                             }
                         }
                         return
@@ -326,6 +379,7 @@ final class Telecommande: ObservableObject {
                         guard let corps = Repondeur.reponse(pour: demande, ressources: ressources,
                                                             etag: nouvelEtag) else {
                             noter("  · \(demande.uri) : ressource absente")
+                            absentes.append(demande.uri)
                             servir(); return
                         }
                         let encode = corps.addingPercentEncoding(
@@ -341,10 +395,22 @@ final class Telecommande: ObservableObject {
                             self.ecrireMorcele(charge) { ok in
                                 noter("  · \(demande.uri) → \(ok ? "servie" : "partielle") "
                                              + "(\(encode.count) car., \(charge.utf8.count) o.)")
-                                servies.insert(demande.uri)
+                                // L'etag n'est mémorisé que si TOUS les morceaux ont été
+                                // acceptés : sinon la vérification affirmerait que la
+                                // télécommande détient une version qu'elle n'a pas reçue
+                                // en entier. On oublie l'ancien : son état est inconnu.
+                                let cle = demande.uri.replacingOccurrences(
+                                    of: "harmony://", with: "")
                                 var etags = Repondeur.etagsServis()
-                                etags[demande.uri.replacingOccurrences(
-                                    of: "harmony://", with: "")] = nouvelEtag
+                                if ok {
+                                    servies.append(demande.uri)
+                                    // Redemandée puis servie en entier : plus incomplète.
+                                    incompletes.removeAll { $0 == demande.uri }
+                                    etags[cle] = nouvelEtag
+                                } else {
+                                    incompletes.append(demande.uri)
+                                    etags.removeValue(forKey: cle)
+                                }
                                 Repondeur.enregistrer(etags: etags)
                                 usleep(400_000)
                                 servir()
