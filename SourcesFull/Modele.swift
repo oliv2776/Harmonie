@@ -614,13 +614,28 @@ final class Modele: ObservableObject {
                 guard let uri = r["uri"] as? String, uri.contains("/Settings"),
                       var res = r["resource"] as? [String: Any],
                       var reglages = res["Settings"] as? [[String: Any]] else { continue }
-                for (k, reglage) in reglages.enumerated()
-                where (reglage["Name"] as? String) == "BackgroundImage" {
-                    var modifie = reglage
-                    modifie["DefaultValue"] = cle
-                    modifie["Values"] = [cle]
-                    reglages[k] = modifie
-                    journal = "Fond d'écran appliqué : \(cle)"
+                for (k, reglage) in reglages.enumerated() {
+                    switch reglage["Name"] as? String {
+                    case "BackgroundImage":
+                        // La page officielle écrit « Values[0] » ; on aligne
+                        // aussi DefaultValue, les deux lectures existant.
+                        var modifie = reglage
+                        modifie["Values"] = [cle]
+                        modifie["DefaultValue"] = cle
+                        reglages[k] = modifie
+                        journal = "Fond d'écran appliqué : \(cle)"
+                    case "UserImages":
+                        // La télécommande n'accepte que les images listées ici :
+                        // sans cette entrée, le fond est ignoré.
+                        var valeurs = (reglage["Values"] as? [String]) ?? []
+                        if !valeurs.contains(cle) { valeurs.append(cle) }
+                        var modifie = reglage
+                        modifie["Values"] = valeurs
+                        reglages[k] = modifie
+                        journal += " · ajouté à UserImages"
+                    default:
+                        break
+                    }
                 }
                 res["Settings"] = reglages
                 nouvelles[i]["resource"] = res
