@@ -251,6 +251,7 @@ struct ListeLaterale<Contenu: View>: View {
 
 struct LigneListe: View {
     let symbole: String
+    var image: NSImage? = nil
     let titre: String
     let sousTitre: String
     let selectionne: Bool
@@ -259,10 +260,19 @@ struct LigneListe: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: symbole).font(.system(size: 17))
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(Theme.accent.opacity(0.14)))
-                    .foregroundStyle(Theme.accent)
+                Group {
+                    if let image {
+                        Image(nsImage: image).resizable().interpolation(.high)
+                            .frame(width: 30, height: 30)
+                    } else {
+                        Image(systemName: symbole).font(.system(size: 17))
+                            .foregroundStyle(Theme.accent)
+                    }
+                }
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 9)
+                    .fill(image == nil ? Theme.accent.opacity(0.14)
+                                       : Color.white.opacity(0.92)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(titre).font(.headline).lineLimit(1)
                     Text(sousTitre).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -414,6 +424,8 @@ struct VueActivites: View {
                           action: { ajout = true }) {
                 ForEach(modele.activites) { activite in
                     LigneListe(symbole: TypesActivite(rawValue: activite.type)?.symbole ?? "play.circle",
+                               image: IconesActivite.icone(pour: activite.icone
+                                        ?? TypesActivite(rawValue: activite.type)?.icone)?.image,
                                titre: activite.nom,
                                sousTitre: "\(activite.etapes.count) appareil(s)",
                                selectionne: activite.id == courante?.id,

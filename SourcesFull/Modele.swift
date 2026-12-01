@@ -38,11 +38,13 @@ struct Activite: Identifiable, Codable, Hashable {
     var id = UUID()
     var nom: String
     var type: Int = 9            // TypesActivite (9 = Apple TV par défaut)
+    /// Identifiant de l'activité dans la configuration d'origine (`Id-`).
+    var idOrigine: Int?
     /// Identifiant de l'icône officielle choisie (champ `Icon` de Logitech).
     var icone: String?
     var etapes: [Etape] = []
 
-    enum CodingKeys: String, CodingKey { case id, nom, type, etapes }
+    enum CodingKeys: String, CodingKey { case id, nom, type, etapes, idOrigine, icone }
 }
 
 extension Activite {
@@ -123,6 +125,8 @@ final class Modele: ObservableObject {
         // d'`idOrigine` : on le retrouve en comparant fabricant et modèle à la
         // configuration d'origine, pour ne pas les recréer à chaque envoi.
         reparerIdentites()
+        reparerIdentitesActivites()
+        forcerSauvegarde()
     }
 
     /// Dossier des configurations capturées par l'application de synchronisation.
@@ -211,7 +215,8 @@ final class Modele: ObservableObject {
                         nom = "Activité \(i + 1)"
                     }
                     let typeExistant = a["Type"] as? Int ?? 5
-                    var nouvelle = Activite(nom: nom, type: typeExistant, etapes: [])
+                    var nouvelle = Activite(nom: nom, type: typeExistant,
+                                            idOrigine: a["Id-"] as? Int, etapes: [])
                     nouvelle.icone = a["Icon"] as? String
                     nouvellesActivites.append(nouvelle)
                 }
@@ -321,6 +326,13 @@ final class Modele: ObservableObject {
 
     // MARK: Appareils
 
+    /// Écrit la configuration sur le disque sans dépendre des observateurs.
+    func forcerSauvegarde() {
+        let config = Configuration(appareils: appareils, activites: activites)
+        guard let donnees = try? JSONEncoder().encode(config) else { return }
+        try? donnees.write(to: Self.fichier)
+    }
+
     /// Rétablit l'identité d'origine des appareils qui n'en ont pas encore,
     /// en comparant fabricant et modèle avec la configuration de référence.
     func reparerIdentites() {
@@ -354,6 +366,37 @@ final class Modele: ObservableObject {
             }) {
                 appareils[i].idOrigine = trouve.id
                 utilises.insert(trouve.id)
+            }
+        }
+    }
+
+    /// Rétablit l'identité d'origine des activités qui n'en ont pas encore,
+    /// en comparant le nom à celui de la configuration de référence.
+    func reparerIdentitesActivites() {
+        guard let reponses = brute?["responses"] as? [[String: Any]] else {
+            log("réparation activités : pas de configuration de référence"); return
+        }
+        var candidats: [(id: Int, nom: String)] = []
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("ActivityList"),
+                  let res = r["resource"] as? [String: Any],
+                  let liste = res["Activities"] as? [[String: Any]] else { continue }
+            for a in liste {
+                guard let id = a["Id-"] as? Int else { continue }
+                let nom = (a["Name"] as? String) ?? (a["ActivityDisplayName"] as? String) ?? ""
+                candidats.append((id, nom.lowercased()))
+            }
+        }
+        log("réparation activités : \(candidats.count) candidate(s) dans la référence, "
+            + "\(activites.count) activité(s) locale(s)")
+        guard !candidats.isEmpty else { return }
+        var utilises = Set(activites.compactMap { $0.idOrigine })
+        for i in activites.indices where activites[i].idOrigine == nil {
+            let nom = activites[i].nom.lowercased()
+            if let t = candidats.first(where: { $0.nom == nom && !utilises.contains($0.id) }) {
+                activites[i].idOrigine = t.id
+                utilises.insert(t.id)
+                log("identité d'activité rétablie : « \(activites[i].nom) » -> \(t.id)")
             }
         }
     }
@@ -504,23 +547,34 @@ final class Modele: ObservableObject {
                var liste = ressource["Activities"] as? [[String: Any]] {
                 // Le nom affiché par la télécommande est le champ « Name » ;
                 // « ActivityDisplayName » est nul dans la base d'origine.
-                for (index, activite) in activites.enumerated() where index < liste.count {
-                    var a = liste[index]
-                    a["Name"] = activite.nom
-                    // L'icône est le TYPE de l'activité : on ne le réécrit que s'il
-                    // a changé, pour ne pas toucher aux activités d'origine.
-                    if (a["Type"] as? Int) != activite.type {
-                        a["Type"] = activite.type
-                        a["SuggestedDisplay"] = TypesActivite(rawValue: activite.type)?.code ?? "Custom"
-                    }
-                    liste[index] = a
+                // Appariement PAR IDENTITÉ, comme pour les appareils : une
+                // activité supprimée dans l'application disparaît, et les
+                // autres ne se décalent pas.
+                var restantes: [[String: Any]] = []
+                for a0 in liste {
+                    var a = a0
+                    let identifiant = a["Id-"] as? Int
+                    guard let identifiant,
+                          let notre = activites.first(where: { $0.idOrigine == identifiant })
+                    else { continue }        // supprimée dans l'application
+                    a["Name"] = notre.nom
+                    let type = TypesActivite(rawValue: notre.type)
+                    a["Type"] = notre.type
+                    a["SuggestedDisplay"] = type?.code ?? "Custom"
+                    // L'ICÔNE est TOUJOURS transmise : c'était l'oubli qui
+                    // laissait les icônes d'origine sur la télécommande.
+                    a["Icon"] = notre.icone
+                        ?? type?.icone
+                        ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+                    restantes.append(a)
                 }
+                liste = restantes
                 // Une activité doit être complète (Id-, Roles, Type, dates…).
                 // On clone donc une activité valide et on l'adapte : c'est la
                 // seule forme que la télécommande accepte.
-                if activites.count > liste.count, let modele = liste.first {
+                if let modele = liste.first {
                     var prochainId = (liste.compactMap { $0["Id-"] as? Int }.max() ?? 54050008) + 1
-                    for activite in activites[liste.count...] {
+                    for activite in activites where activite.idOrigine == nil {
                         var clone = modele
                         clone["Id-"] = prochainId
                         prochainId += 1
