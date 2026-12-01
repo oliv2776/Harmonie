@@ -33,6 +33,7 @@ struct Activite: Identifiable, Codable, Hashable {
     }
     var id = UUID()
     var nom: String
+    var type: Int = 9            // TypesActivite (9 = Apple TV par défaut)
     var etapes: [Etape] = []
 }
 
@@ -175,7 +176,8 @@ final class Modele: ObservableObject {
                     if nom.trimmingCharacters(in: .whitespaces).isEmpty {
                         nom = "Activité \(i + 1)"
                     }
-                    nouvellesActivites.append(Activite(nom: nom, etapes: []))
+                    let typeExistant = a["Type"] as? Int ?? 5
+                    nouvellesActivites.append(Activite(nom: nom, type: typeExistant, etapes: []))
                 }
             }
         }
@@ -310,14 +312,14 @@ final class Modele: ObservableObject {
 
     // MARK: Activités
 
-    func ajouterActivite(nom: String, appareilIDs: [UUID]) {
+    func ajouterActivite(nom: String, type: Int = 5, appareilIDs: [UUID]) {
         let etapes = appareilIDs.compactMap { id -> Activite.Etape? in
             guard let appareil = appareils.first(where: { $0.id == id }),
                   let power = appareil.power else { return nil }
             return Activite.Etape(appareilID: id, commandeID: power.id,
                                   libelle: "Allumer \(appareil.nomAffiche)")
         }
-        activites.append(Activite(nom: nom, etapes: etapes))
+        activites.append(Activite(nom: nom, type: type, etapes: etapes))
         journal = "Activité créée : \(nom) (\(etapes.count) étape(s))."
     }
 
@@ -409,6 +411,10 @@ final class Modele: ObservableObject {
                         prochainId += 1
                         clone["Name"] = activite.nom
                         clone["ActivityDisplayName"] = NSNull()
+                        // Le TYPE détermine l'icône affichée par la télécommande.
+                        let type = TypesActivite(rawValue: activite.type)
+                        clone["Type"] = activite.type
+                        clone["SuggestedDisplay"] = type?.code ?? "Custom"
                         let ordre = (liste.compactMap { $0["ActivityOrder"] as? Int }.max() ?? 0) + 1
                         clone["ActivityOrder"] = ordre
                         let maintenant = Int(Date().timeIntervalSince1970 * 1000)

@@ -436,6 +436,7 @@ struct FeuilleAjoutActivite: View {
     @Binding var ouvert: Bool
     @State private var nom = ""
     @State private var choisis: Set<UUID> = []
+    @State private var type: TypesActivite = .personnalise
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -444,6 +445,12 @@ struct FeuilleAjoutActivite: View {
                 .font(.caption).foregroundStyle(.secondary)
             TextField("Nom (ex. Regarder la TV)", text: $nom)
                 .textFieldStyle(.roundedBorder)
+            Picker("Icône de l'activité", selection: $type) {
+                ForEach(TypesActivite.allCases) { t in
+                    Label(t.libelle, systemImage: t.symbole).tag(t)
+                }
+            }
+            .pickerStyle(.menu)
             List {
                 ForEach(modele.appareils) { appareil in
                     Toggle(isOn: Binding(
@@ -461,6 +468,7 @@ struct FeuilleAjoutActivite: View {
                 Button("Annuler") { ouvert = false }
                 Button("Créer") {
                     modele.ajouterActivite(nom: nom.isEmpty ? "Activité" : nom,
+                                           type: type.rawValue,
                                            appareilIDs: Array(choisis))
                     ouvert = false
                 }

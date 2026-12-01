@@ -64,13 +64,13 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                     let tv = m.appareils.first { $0.nomAffiche.lowercased().contains("tv") }
                     let apple = m.appareils.first { $0.nomAffiche.lowercased().contains("apple") }
                     if !noms.contains("Vinyle"), let r = recepteur {
-                        m.ajouterActivite(nom: "Vinyle", appareilIDs: [r.id])
+                        m.ajouterActivite(nom: "Vinyle", type: 4, appareilIDs: [r.id])
                         log("ACT: « Vinyle » créée")
                     }
                     if !noms.contains("Regarder Netflix"), let t = tv {
                         var ids = [t.id]
                         if let a = apple { ids.append(a.id) }
-                        m.ajouterActivite(nom: "Regarder Netflix", appareilIDs: ids)
+                        m.ajouterActivite(nom: "Regarder Netflix", type: 12, appareilIDs: ids)
                         log("ACT: « Regarder Netflix » créée")
                     }
                     m.enregistrer()
