@@ -4,10 +4,26 @@
 #include <IRrecv.h>
 #include <IRutils.h>
 
-// ESP32 DevKit (VSPI) defaults. Confirm your board before wiring.
-static constexpr uint8_t NRF_CE = 4;
-static constexpr uint8_t NRF_CSN = 5;
-static constexpr uint8_t IR_RX_PIN = 27;
+// Defaults are per chip family, not per physical board. Verify pin availability
+// and override these values for unusual DevKit layouts before wiring peripherals.
+#if CONFIG_IDF_TARGET_ESP32
+static constexpr uint8_t NRF_CE = 4, NRF_CSN = 5, SPI_SCK = 18, SPI_MISO = 19, SPI_MOSI = 23, IR_RX_PIN = 27;
+static constexpr const char *CHIP_FAMILY = "ESP32";
+#elif CONFIG_IDF_TARGET_ESP32S2
+static constexpr uint8_t NRF_CE = 7, NRF_CSN = 10, SPI_SCK = 12, SPI_MISO = 13, SPI_MOSI = 11, IR_RX_PIN = 6;
+static constexpr const char *CHIP_FAMILY = "ESP32-S2";
+#elif CONFIG_IDF_TARGET_ESP32S3
+static constexpr uint8_t NRF_CE = 7, NRF_CSN = 10, SPI_SCK = 12, SPI_MISO = 13, SPI_MOSI = 11, IR_RX_PIN = 6;
+static constexpr const char *CHIP_FAMILY = "ESP32-S3";
+#elif CONFIG_IDF_TARGET_ESP32C3
+static constexpr uint8_t NRF_CE = 7, NRF_CSN = 10, SPI_SCK = 4, SPI_MISO = 5, SPI_MOSI = 6, IR_RX_PIN = 3;
+static constexpr const char *CHIP_FAMILY = "ESP32-C3";
+#elif CONFIG_IDF_TARGET_ESP32C6
+static constexpr uint8_t NRF_CE = 7, NRF_CSN = 10, SPI_SCK = 4, SPI_MISO = 5, SPI_MOSI = 6, IR_RX_PIN = 3;
+static constexpr const char *CHIP_FAMILY = "ESP32-C6";
+#else
+#error "Unsupported ESP32 target: add a verified pin map before building."
+#endif
 
 RF24 radio(NRF_CE, NRF_CSN);
 IRrecv irrecv(IR_RX_PIN, 1024, 50, true);
@@ -22,7 +38,8 @@ static void result(const char *test, const char *status, const String &detail = 
 
 static void testNrfSpi() {
   Serial.println("{\"event\":\"TEST_START\",\"test\":\"NRF24_SPI\"}");
-  if (!radio.begin()) {
+  SPI.begin(SPI_SCK, SPI_MISO, SPI_MOSI, NRF_CSN);
+  if (!radio.begin(&SPI)) {
     result("NRF24_SPI", "FAIL", "radio.begin() failed; check 3.3V, GND, CE, CSN and SPI wiring");
     return;
   }
@@ -46,21 +63,27 @@ static void testIrListen() {
     }
     delay(5);
   }
-  if (!seen) result("IR_RECEIVE", "NO_SIGNAL", "No IR frame in 30s; point the remote at the VS1838B and press a key");
+  if (!seen) result("IR_RECEIVE", "NO_SIGNAL", "No IR frame in 30s; point the remote at the IR receiver and press a key");
   irrecv.disableIRIn();
 }
 
 void setup() {
   Serial.begin(115200);
   delay(1200);
-  Serial.println("{\"event\":\"HARMONIE_DIAG_BOOT\",\"version\":\"0.1.0\",\"board\":\"esp32dev\"}");
-  Serial.println("{\"event\":\"PINMAP\",\"nrf_ce\":4,\"nrf_csn\":5,\"nrf_sck\":18,\"nrf_miso\":19,\"nrf_mosi\":23,\"ir_rx\":27}");
+  Serial.print("{\"event\":\"HARMONIE_DIAG_BOOT\",\"version\":\"0.2.0\",\"chip\":\"");
+  Serial.print(CHIP_FAMILY);
+  Serial.println("\"}");
+  Serial.print("{\"event\":\"PINMAP\",\"nrf_ce\":"); Serial.print(NRF_CE);
+  Serial.print(",\"nrf_csn\":"); Serial.print(NRF_CSN);
+  Serial.print(",\"nrf_sck\":"); Serial.print(SPI_SCK);
+  Serial.print(",\"nrf_miso\":"); Serial.print(SPI_MISO);
+  Serial.print(",\"nrf_mosi\":"); Serial.print(SPI_MOSI);
+  Serial.print(",\"ir_rx\":"); Serial.print(IR_RX_PIN);
+  Serial.println("}");
   testNrfSpi();
   Serial.println("{\"event\":\"INFO\",\"detail\":\"RF link test skipped: a second nRF24 plus a second MCU is required\"}");
   testIrListen();
   Serial.println("{\"event\":\"DIAGNOSTICS_DONE\"}");
 }
 
-void loop() {
-  delay(1000);
-}
+void loop() { delay(1000); }
