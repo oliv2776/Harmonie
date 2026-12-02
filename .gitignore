@@ -20,3 +20,8 @@ reference-complete.log.gz
 # artefacts de compilation PlatformIO
 .pio/
 tools/ESP32Controller/.pio/
+
+# Python et traces locales
+__pycache__/
+*.pyc
+*.log.gz
