@@ -45,6 +45,25 @@ uint16_t sniffDwellMs = 150;
 uint32_t sniffLastHop = 0;
 uint32_t sniffSweeps = 0;
 uint32_t sniffPackets = 0;
+
+static void stopRf();
+
+// --- Mode appairage : l'ESP32 joue le role du hub -------------------------
+// La telecommande emet sa trame de 22 octets vers l'adresse commune, et c'est
+// la reponse en ACK payload qui lui attribue son adresse reseau (Harmoino).
+bool pairMode = false;
+uint64_t pairAddress = 0;
+uint8_t pairChannelIndex = 0;
+uint32_t pairLastHop = 0;
+uint32_t pairFrames = 0;
+uint32_t pairShortFrames = 0;
+uint8_t pairResponse[22] = {};
+// Dernière trame d'appairage reçue : elle sert de modèle pour la réponse, car
+// la télécommande attend probablement un écho de son identifiant de burst.
+uint8_t pairLastFrame[32] = {};
+uint8_t pairLastLength = 0;
+bool pairReponsePrete = false;
+uint8_t pairVariante = 2;
 char serialLine[SERIAL_LINE_MAX];
 size_t serialLength = 0;
 
@@ -195,6 +214,123 @@ static bool startRfSniffPair(char *arguments) {
   return true;
 }
 
+/// Compose la trame de 22 octets qui attribue l'adresse a la telecommande.
+static void construireReponseAppairage(uint64_t adresse, uint8_t variante) {
+  static const uint8_t modele[22] = {
+      0xF2, 0x5F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x28, 0x40, 0x1E, 0x04, 0x02, 0x07, 0x0C,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  memcpy(pairResponse, modele, sizeof(modele));
+  // Variante 2 : on part de la trame réellement reçue (écho de l'identifiant).
+  if (variante == 2 && pairLastLength == 22) {
+    memcpy(pairResponse, pairLastFrame, 22);
+  }
+  for (int i = 0; i < 5; ++i) {
+    pairResponse[3 + i] = static_cast<uint8_t>((adresse >> (32 - i * 8)) & 0xFF);
+  }
+  if (variante == 1) pairResponse[7] = static_cast<uint8_t>(pairResponse[7] + 1);
+  if (variante == 3 && pairLastLength > 0) {
+    pairResponse[0] = pairLastFrame[0];          // écho de l'identifiant courant
+    pairResponse[1] = pairLastFrame[1];
+    pairResponse[2] = pairLastFrame[2];
+  } else if (variante != 2) {
+    pairResponse[0] = static_cast<uint8_t>(adresse & 0xFF);
+  }
+  if (variante == 4 && pairLastLength > 0) {
+    // La télécommande proposerait l'octet de poids faible de l'adresse dans le
+    // premier octet de sa trame ; le hub confirme le reste.
+    const uint64_t adresse4 = (adresse & 0xFFFFFFFF00ULL) | pairLastFrame[0];
+    for (int i = 0; i < 5; ++i) {
+      pairResponse[3 + i] = static_cast<uint8_t>((adresse4 >> (32 - i * 8)) & 0xFF);
+    }
+    pairResponse[0] = pairLastFrame[0];
+  }
+  if (variante == 3 || variante == 4) {
+    uint8_t somme3 = 0;
+    for (int i = 0; i < 21; ++i) somme3 = static_cast<uint8_t>(somme3 + pairResponse[i]);
+    pairResponse[21] = static_cast<uint8_t>(0x100 - somme3);
+    return;
+  }
+  uint8_t somme = 0;
+  for (int i = 0; i < 21; ++i) somme = static_cast<uint8_t>(somme + pairResponse[i]);
+  pairResponse[21] = static_cast<uint8_t>(0x100 - somme);
+}
+
+static void armerReponseAppairage() {
+  radio.writeAckPayload(1, pairResponse, sizeof(pairResponse));
+}
+
+static bool startRfPair(char *arguments) {
+  uint64_t adresse = 0xF305984508ULL;
+  uint8_t variante = 2;   // par défaut : écho de la trame reçue
+  if (arguments && *arguments) {
+    char *end = nullptr;
+    adresse = strtoull(arguments, &end, 0);
+    if (end == arguments || adresse == 0 || adresse > 0xFFFFFFFFFFULL) return false;
+    if (*end == ',') variante = static_cast<uint8_t>(strtol(end + 1, nullptr, 10));
+  }
+  if (!radio.begin()) {
+    emitError("nRF24 not responding on SPI; check 3.3V, GND and pinout");
+    return false;
+  }
+  stopRf();
+  radio.setDataRate(RF24_2MBPS);
+  radio.setAddressWidth(5);
+  radio.enableDynamicPayloads();
+  radio.setCRCLength(RF24_CRC_16);
+  radio.enableAckPayload();
+  radio.openReadingPipe(1, PAIR_ADDRESS);
+  pairVariante = variante;
+  pairLastLength = 0;
+  construireReponseAppairage(adresse, variante);
+  armerReponseAppairage();
+  pairAddress = adresse;
+  pairChannelIndex = 0;
+  pairFrames = 0;
+  pairShortFrames = 0;
+  rfChannel = HUB_CHANNELS[0];
+  radio.setChannel(rfChannel);
+  radio.startListening();
+  rfListening = true;
+  pairMode = true;
+  pairLastHop = millis();
+  Serial.print(F("{\"event\":\"RF_PAIRING\",\"adresse\":\"0x"));
+  for (int i = 4; i >= 0; --i) {
+    const uint8_t octet = static_cast<uint8_t>((adresse >> (i * 8)) & 0xFF);
+    if (octet < 16) Serial.print('0');
+    Serial.print(octet, HEX);
+  }
+  Serial.print(F("\",\"variante\":"));
+  Serial.print(variante);
+  Serial.print(F(",\"reponse_hex\":\""));
+  for (uint8_t i = 0; i < sizeof(pairResponse); ++i) {
+    if (pairResponse[i] < 16) Serial.print('0');
+    Serial.print(pairResponse[i], HEX);
+  }
+  Serial.println(F("\"}"));
+  return true;
+}
+
+static void hopPairing() {
+  if (!pairMode || millis() - pairLastHop < 400) return;
+  pairLastHop = millis();
+  pairChannelIndex = static_cast<uint8_t>((pairChannelIndex + 1) % 12);
+  radio.stopListening();
+  rfChannel = HUB_CHANNELS[pairChannelIndex];
+  radio.setChannel(rfChannel);
+  radio.startListening();
+  armerReponseAppairage();
+}
+
+static void stopPairing() {
+  if (pairMode) {
+    radio.stopListening();
+    pairMode = false;
+    rfListening = false;
+    Serial.println(F("{\"event\":\"RF_PAIRING_STOPPED\"}"));
+  }
+}
+
 static void hopSniff() {
   if (!rfSniffing || millis() - sniffLastHop < sniffDwellMs) return;
   sniffLastHop = millis();
@@ -217,6 +353,7 @@ static void stopRf() {
   if (rfListening) radio.stopListening();
   rfListening = false;
   rfSniffing = false;
+  pairMode = false;
   Serial.println(F("{\"event\":\"RF_STOPPED\"}"));
 }
 
@@ -233,6 +370,34 @@ static void handleRfReceive() {
   uint8_t payload[32] = {};
   radio.read(payload, length);
   ++sniffPackets;
+  if (pairMode) {
+    if (length == 22) {
+      ++pairFrames;
+      if (length <= sizeof(pairLastFrame)) {
+        memcpy(pairLastFrame, payload, length);
+        pairLastLength = length;
+        construireReponseAppairage(pairAddress, pairVariante);
+      }
+    } else if (length == 5) {
+      ++pairShortFrames;
+    }
+    if ((pairVariante == 3 || pairVariante == 4) && length <= sizeof(pairLastFrame)) {
+      memcpy(pairLastFrame, payload, length);
+      pairLastLength = length;
+      construireReponseAppairage(pairAddress, pairVariante);
+    }
+    Serial.print(F("{\"event\":\"RF_PAIR_RX\",\"channel\":"));
+    Serial.print(rfChannel);
+    Serial.print(F(",\"length\":"));
+    Serial.print(length);
+    Serial.print(F(",\"payload_hex\":\""));
+    for (uint8_t i = 0; i < length; ++i) {
+      if (payload[i] < 16) Serial.print('0');
+      Serial.print(payload[i], HEX);
+    }
+    Serial.println(F("\"}"));
+    armerReponseAppairage();
+  }
   Serial.print(F("{\"event\":\"RF_RX\",\"channel\":"));
   Serial.print(rfChannel);
   Serial.print(F(",\"checksum_ok\":"));
@@ -262,6 +427,10 @@ static void processLine(char *line) {
     if (!sendRawCommand(separator)) emitError("invalid IR_SEND_RAW; expected khz,duration_us,...");
   } else if (strcmp(line, "RF_SNIFF_PAIR") == 0) {
     if (!startRfSniffPair(separator)) emitError("invalid RF_SNIFF_PAIR; expected optional dwell_ms 50-2000");
+  } else if (strcmp(line, "RF_PAIR") == 0) {
+    if (!startRfPair(separator)) emitError("invalid RF_PAIR; expected optional 40_bit_address[,variante]");
+  } else if (strcmp(line, "RF_PAIR_STOP") == 0) {
+    stopPairing();
   } else if (strcmp(line, "RF_STOP") == 0) {
     stopRf();
   } else if (strcmp(line, "RF_LISTEN") == 0 && separator) {
@@ -294,7 +463,7 @@ void setup() {
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
   irsend.begin();
   Serial.println(F("{\"event\":\"BOOT\",\"firmware\":\"harmonie-controller-0.1\",\"chip\":\"ESP32\"}"));
-  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_STOP\"}"));
+  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_STOP\"}"));
 }
 
 void loop() {
@@ -302,5 +471,6 @@ void loop() {
   handleIrReceive();
   handleRfReceive();
   hopSniff();
+  hopPairing();
   delay(1);
 }
