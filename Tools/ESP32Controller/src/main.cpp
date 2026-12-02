@@ -307,6 +307,7 @@ static void construireReponseAppairage(uint64_t adresse, uint8_t variante) {
 }
 
 static void armerReponseAppairage() {
+  radio.flush_tx();   // ne jamais laisser une reponse perimee en file
   radio.writeAckPayload(1, pairResponse, sizeof(pairResponse));
 }
 
@@ -712,7 +713,10 @@ static void hopSniff() {
   }
 }
 
+#include "hub_unifying.h"
+
 static void stopRf() {
+  hubPairMode = false;
   if (rfListening) radio.stopListening();
   rfListening = false;
   rfSniffing = false;
@@ -735,6 +739,7 @@ static void handleRfReceive() {
   uint8_t payload[32] = {};
   radio.read(payload, length);
   ++sniffPackets;
+  if (hubPairMode) hpRecevoir(pipe, payload, length);
   if (watchMode) {
     Serial.print(F("{\"event\":\"WATCH_RX\",\"channel\":"));
     Serial.print(rfChannel);
@@ -846,6 +851,10 @@ static void processLine(char *line) {
     if (!startWatch(separator)) emitError("invalid RF_WATCH; expected optional dwell[,address]");
   } else if (strcmp(line, "RF_HUB") == 0) {
     if (!startHub(separator)) emitError("invalid RF_HUB; expected 40_bit_address");
+  } else if (strcmp(line, "RF_DUMP") == 0) {
+    radio.printPrettyDetails();
+  } else if (strcmp(line, "RF_HUB_PAIR") == 0) {
+    if (!startHubPair(separator)) emitError("invalid RF_HUB_PAIR; expected optional 40_bit_address[,wpid]");
   } else if (strcmp(line, "RF_HUB_STOP") == 0) {
     hubMode = false; stopRf();
   } else if (strcmp(line, "RF_RAW") == 0) {
@@ -886,7 +895,7 @@ void setup() {
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
   irsend.begin();
   Serial.println(F("{\"event\":\"BOOT\",\"firmware\":\"harmonie-controller-0.1\",\"chip\":\"ESP32\"}"));
-  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_RAW,RF_WATCH,RF_HUB,RF_HUB_STOP,RF_STOP\"}"));
+  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_RAW,RF_WATCH,RF_HUB,RF_HUB_PAIR,RF_HUB_STOP,RF_STOP\"}"));
 }
 
 void loop() {
@@ -897,6 +906,7 @@ void loop() {
   hopPairing();
   hopHub();
   hopWatch();
+  hopHubPair();
   if (pairSweep) {
     // une variante toutes les 4 secondes
     const uint16_t attendu = static_cast<uint16_t>((millis() - pairSweepDebut) / 4000);
