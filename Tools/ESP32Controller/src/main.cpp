@@ -181,13 +181,22 @@ static bool checksumOk(const uint8_t *payload, uint8_t length) {
 /// radio que celui décrit par Harmoino. Rien d'autre n'est émis que les
 /// acquittements automatiques du nRF24 (sans données) : l'acquittement
 /// automatique est obligatoire pour recevoir des longueurs dynamiques.
+static uint64_t sniffAddress = 0xBB0ADCA575ULL;   // adresse écoutée
+
 static bool startRfSniffPair(char *arguments) {
   uint16_t dwell = 150;
+  sniffAddress = PAIR_ADDRESS;
   if (arguments && *arguments) {
     char *end = nullptr;
     const long value = strtol(arguments, &end, 10);
-    if (end == arguments || *end != '\0' || value < 50 || value > 2000) return false;
+    if (end == arguments || value < 50 || value > 2000) return false;
     dwell = static_cast<uint16_t>(value);
+    // adresse facultative après la virgule : RF_SNIFF_PAIR,150,0xA9A9964208
+    if (*end == ',') {
+      char *fin2 = nullptr;
+      const uint64_t a = strtoull(end + 1, &fin2, 0);
+      if (a != 0 && a <= 0xFFFFFFFFFFULL) sniffAddress = a;
+    }
   }
   if (!radio.begin()) {
     emitError("nRF24 not responding on SPI; check 3.3V, GND and pinout");
@@ -197,7 +206,8 @@ static bool startRfSniffPair(char *arguments) {
   radio.setAddressWidth(5);
   radio.enableDynamicPayloads();
   radio.setCRCLength(RF24_CRC_16);
-  radio.openReadingPipe(1, PAIR_ADDRESS);
+  radio.openReadingPipe(1, sniffAddress);
+  radio.openReadingPipe(2, sniffAddress & 0xFFFFFFFF00ULL);
   sniffDwellMs = dwell;
   sniffIndex = 0;
   sniffSweeps = 0;
@@ -208,7 +218,13 @@ static bool startRfSniffPair(char *arguments) {
   rfListening = true;
   rfSniffing = true;
   sniffLastHop = millis();
-  Serial.print(F("{\"event\":\"RF_SNIFF_PAIR\",\"address\":\"0xBB0ADCA575\",\"dwell_ms\":"));
+  Serial.print(F("{\"event\":\"RF_SNIFF_PAIR\",\"address\":\"0x"));
+  for (int i = 4; i >= 0; --i) {
+    const uint8_t o = static_cast<uint8_t>((sniffAddress >> (i * 8)) & 0xFF);
+    if (o < 16) Serial.print('0');
+    Serial.print(o, HEX);
+  }
+  Serial.print(F("\",\"dwell_ms\":"));
   Serial.print(dwell);
   Serial.println(F(",\"channels\":[5,8,14,17,32,35,41,44,62,65,71,74]}"));
   return true;
@@ -472,6 +488,82 @@ static bool startRfPairSweep(char *arguments) {
   return true;
 }
 
+/// Mode hub : écoute une adresse de routine et répond aux keep-alives par un
+/// ACK payload, comme le fait un récepteur Unifying. Si la télécommande accepte,
+/// elle cesse de chercher son hub et envoie ses appuis de touches.
+bool hubMode = false;
+uint64_t hubAddress = 0;
+uint16_t hubChannelIndex = 0;
+uint32_t hubLastHop = 0;
+uint32_t hubKeepAlive = 0;
+uint8_t hubTrame[10] = {};
+
+static void armerHub(uint8_t sequence) {
+  // Réponse de hub observée dans les traces : 00 40 00 <seq> <somme>
+  hubTrame[0] = 0x00;
+  hubTrame[1] = 0x40;          // type KEEP_ALIVE
+  hubTrame[2] = 0x00;
+  hubTrame[3] = sequence;
+  hubTrame[4] = 0x00;
+  uint8_t somme = 0;
+  for (int i = 0; i < 4; ++i) somme = static_cast<uint8_t>(somme + hubTrame[i]);
+  hubTrame[4] = static_cast<uint8_t>(0x100 - somme);
+  radio.writeAckPayload(1, hubTrame, 5);
+}
+
+static bool startHub(char *arguments) {
+  uint64_t adresse = 0;
+  if (arguments && *arguments) {
+    char *end = nullptr;
+    adresse = strtoull(arguments, &end, 0);
+  }
+  if (adresse == 0 || adresse > 0xFFFFFFFFFFULL) {
+    emitError("RF_HUB; expected 40_bit_address");
+    return false;
+  }
+  if (!radio.begin()) {
+    emitError("nRF24 not responding on SPI; check 3.3V, GND and pinout");
+    return false;
+  }
+  stopRf();
+  radio.setDataRate(RF24_2MBPS);
+  radio.setAddressWidth(5);
+  radio.enableDynamicPayloads();
+  radio.setCRCLength(RF24_CRC_16);
+  radio.enableAckPayload();
+  radio.setAutoAck(true);
+  radio.openReadingPipe(1, adresse);
+  hubAddress = adresse;
+  hubKeepAlive = 0;
+  hubChannelIndex = 0;
+  rfChannel = HUB_CHANNELS[0];
+  radio.setChannel(rfChannel);
+  radio.startListening();
+  armerHub(0);
+  rfListening = true;
+  hubMode = true;
+  hubLastHop = millis();
+  Serial.print(F("{\"event\":\"RF_HUB\",\"adresse\":\"0x"));
+  for (int i = 4; i >= 0; --i) {
+    const uint8_t o = static_cast<uint8_t>((adresse >> (i * 8)) & 0xFF);
+    if (o < 16) Serial.print('0');
+    Serial.print(o, HEX);
+  }
+  Serial.println(F("\"}"));
+  return true;
+}
+
+static void hopHub() {
+  if (!hubMode || millis() - hubLastHop < 300) return;
+  hubLastHop = millis();
+  hubChannelIndex = static_cast<uint8_t>((hubChannelIndex + 1) % 12);
+  radio.stopListening();
+  rfChannel = HUB_CHANNELS[hubChannelIndex];
+  radio.setChannel(rfChannel);
+  radio.startListening();
+  armerHub(static_cast<uint8_t>(hubKeepAlive));
+}
+
 static void hopSniff() {
   if (!rfSniffing || millis() - sniffLastHop < sniffDwellMs) return;
   sniffLastHop = millis();
@@ -495,6 +587,7 @@ static void stopRf() {
   rfListening = false;
   rfSniffing = false;
   pairMode = false;
+  hubMode = false;
   Serial.println(F("{\"event\":\"RF_STOPPED\"}"));
 }
 
@@ -511,6 +604,20 @@ static void handleRfReceive() {
   uint8_t payload[32] = {};
   radio.read(payload, length);
   ++sniffPackets;
+  if (hubMode) {
+    ++hubKeepAlive;
+    armerHub(static_cast<uint8_t>(hubKeepAlive));
+    Serial.print(F("{\"event\":\"HUB_RX\",\"channel\":"));
+    Serial.print(rfChannel);
+    Serial.print(F(",\"length\":"));
+    Serial.print(length);
+    Serial.print(F(",\"payload_hex\":\""));
+    for (uint8_t i = 0; i < length; ++i) {
+      if (payload[i] < 16) Serial.print('0');
+      Serial.print(payload[i], HEX);
+    }
+    Serial.println(F("\"}"));
+  }
   if (pairMode) {
     if (length == 22) {
       ++pairFrames;
@@ -592,6 +699,10 @@ static void processLine(char *line) {
     if (!startRfPair(separator)) emitError("invalid RF_PAIR; expected optional 40_bit_address[,variante]");
   } else if (strcmp(line, "RF_PAIR_SWEEP") == 0) {
     if (!startRfPairSweep(separator)) emitError("invalid RF_PAIR_SWEEP; expected optional 40_bit_address");
+  } else if (strcmp(line, "RF_HUB") == 0) {
+    if (!startHub(separator)) emitError("invalid RF_HUB; expected 40_bit_address");
+  } else if (strcmp(line, "RF_HUB_STOP") == 0) {
+    hubMode = false; stopRf();
   } else if (strcmp(line, "RF_TEST_ACK") == 0) {
     testerAckPayload();
   } else if (strcmp(line, "RF_PAIR_STOP") == 0) {
@@ -628,7 +739,7 @@ void setup() {
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
   irsend.begin();
   Serial.println(F("{\"event\":\"BOOT\",\"firmware\":\"harmonie-controller-0.1\",\"chip\":\"ESP32\"}"));
-  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_STOP\"}"));
+  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_HUB,RF_HUB_STOP,RF_STOP\"}"));
 }
 
 void loop() {
@@ -637,6 +748,7 @@ void loop() {
   handleRfReceive();
   hopSniff();
   hopPairing();
+  hopHub();
   if (pairSweep) {
     // une variante toutes les 4 secondes
     const uint16_t attendu = static_cast<uint16_t>((millis() - pairSweepDebut) / 4000);
