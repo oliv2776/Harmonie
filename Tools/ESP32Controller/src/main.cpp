@@ -564,6 +564,73 @@ static void hopHub() {
   armerHub(static_cast<uint8_t>(hubKeepAlive));
 }
 
+/// Envoie une trame brute à l'adresse d'appairage sur les 11 canaux, et rapporte
+/// la réponse reçue dans l'ACK. C'est le moyen d'obtenir les octets exacts que
+/// le récepteur renvoie à une trame d'appairage donnée.
+static void envoyerTrameBrute(char *arguments) {
+  if (!arguments || !*arguments) {
+    emitError("RF_RAW; expected hex payload");
+    return;
+  }
+  uint8_t trame[32] = {};
+  uint8_t longueur = 0;
+  const char *p = arguments;
+  while (*p && longueur < sizeof(trame)) {
+    while (*p == ' ' || *p == ':') ++p;
+    if (!*p) break;
+    char duo[3] = {p[0], p[1] ? p[1] : '0', 0};
+    trame[longueur++] = static_cast<uint8_t>(strtol(duo, nullptr, 16));
+    p += (p[1] ? 2 : 1);
+  }
+  if (longueur < 5) {
+    emitError("RF_RAW; payload too short");
+    return;
+  }
+  if (!radio.begin()) {
+    emitError("nRF24 not responding on SPI; check 3.3V, GND and pinout");
+    return;
+  }
+  stopRf();
+  radio.setDataRate(RF24_2MBPS);
+  radio.setAddressWidth(5);
+  radio.enableDynamicPayloads();
+  radio.setCRCLength(RF24_CRC_16);
+  radio.enableAckPayload();
+  radio.setAutoAck(true);
+  radio.openWritingPipe(PAIR_ADDRESS);
+  Serial.print(F("{\"event\":\"RF_RAW_DEBUT\",\"longueur\":"));
+  Serial.print(longueur);
+  Serial.println('}');
+  for (uint8_t i = 0; i < 11; ++i) {
+    radio.setChannel(HUB_CHANNELS[i]);
+    delay(3);
+    const bool ecrit = radio.write(trame, longueur);
+    Serial.print(F("{\"event\":\"RF_RAW_ESSAI\",\"canal\":"));
+    Serial.print(HUB_CHANNELS[i]);
+    Serial.print(F(",\"ecriture\":"));
+    Serial.print(ecrit ? F("true") : F("false"));
+    Serial.print(F(",\"ack_payload\":"));
+    if (radio.isAckPayloadAvailable()) {
+      const uint8_t taille = radio.getDynamicPayloadSize();
+      uint8_t reponse[32] = {};
+      radio.read(reponse, taille);
+      Serial.print(F("\""));
+      for (uint8_t k = 0; k < taille; ++k) {
+        if (reponse[k] < 16) Serial.print('0');
+        Serial.print(reponse[k], HEX);
+      }
+      Serial.print(F("\",\"taille\":"));
+      Serial.print(taille);
+      Serial.println('}');
+      Serial.println(F("{\"event\":\"RF_RAW_TROUVE\"}"));
+      return;
+    }
+    Serial.println(F("null,\"taille\":0}"));
+    delay(120);
+  }
+  Serial.println(F("{\"event\":\"RF_RAW_FIN\"}"));
+}
+
 static void hopSniff() {
   if (!rfSniffing || millis() - sniffLastHop < sniffDwellMs) return;
   sniffLastHop = millis();
@@ -703,6 +770,8 @@ static void processLine(char *line) {
     if (!startHub(separator)) emitError("invalid RF_HUB; expected 40_bit_address");
   } else if (strcmp(line, "RF_HUB_STOP") == 0) {
     hubMode = false; stopRf();
+  } else if (strcmp(line, "RF_RAW") == 0) {
+    envoyerTrameBrute(separator);
   } else if (strcmp(line, "RF_TEST_ACK") == 0) {
     testerAckPayload();
   } else if (strcmp(line, "RF_PAIR_STOP") == 0) {
@@ -739,7 +808,7 @@ void setup() {
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
   irsend.begin();
   Serial.println(F("{\"event\":\"BOOT\",\"firmware\":\"harmonie-controller-0.1\",\"chip\":\"ESP32\"}"));
-  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_HUB,RF_HUB_STOP,RF_STOP\"}"));
+  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_RAW,RF_HUB,RF_HUB_STOP,RF_STOP\"}"));
 }
 
 void loop() {
