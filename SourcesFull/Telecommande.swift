@@ -293,6 +293,10 @@ final class Telecommande: ObservableObject {
         // Progression : 0 au départ, puis un pas par ressource servie.
         var servisPourcent = 0.0
         var toursMuets = 0
+        /// La télécommande a émis son POST « proxy://Finished » : la session
+        /// doit être close par la RÉPONSE à ce POST (c'est ce qui faisait
+        /// redémarrer la télécommande quand ça fonctionnait).
+        var finishedVu = false
         // Une ressource refusée deux fois est abandonnée : insister faisait
         // « tourner en boucle » la synchronisation.
         var tentatives: [String: Int] = [:]
@@ -369,7 +373,7 @@ final class Telecommande: ObservableObject {
                     var aServir: [Repondeur.Demande] = []
                     var clore = false
                     for d in demandes {
-                        if d.uri.contains("Finished") { clore = true; continue }
+                        if d.uri.contains("Finished") { clore = true; finishedVu = true; continue }
                         let n = (tentatives[d.uri] ?? 0) + 1
                         tentatives[d.uri] = n
                         if n > 2 {
@@ -412,7 +416,14 @@ final class Telecommande: ObservableObject {
                         return
                     }
                     if aServir.isEmpty {
-                        noter("toutes les ressources servies (Finished)")
+                        if finishedVu {
+                            // Clôture CORRECTE (celle qui fonctionnait) :
+                            // répondre au POST proxy://Finished. On réutilise
+                            // le chemin de `clore` ci-dessous.
+                            noter("plus rien à servir, Finished déjà signalé → clôture")
+                            clore = true
+                        } else {
+                            noter("toutes les ressources servies (Finished)")
                         // Clôture : l'application officielle envoie cette commande
                         // pour que la télécommande applique et sorte du mode
                         // synchronisation. Sans elle, il faut un redémarrage
@@ -428,6 +439,7 @@ final class Telecommande: ObservableObject {
                             }
                         }
                         return
+                        }
                     }
                     var index = 0
                     func servir() {
