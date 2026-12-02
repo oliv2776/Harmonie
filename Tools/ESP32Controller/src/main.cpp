@@ -241,7 +241,7 @@ static void construireReponseAppairage(uint64_t adresse, uint8_t variante) {
     // courte de l'appareil (verifie par ludevice::pair_radiotransact), puis
     // l'adresse attribuee aux octets 3 a 7.
     static const uint8_t rsp6[22] = {
-        0x00, 0x5F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x1F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x14, 0x40, 0x0B, 0x04, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
     memcpy(pairResponse, rsp6, sizeof(rsp6));
@@ -258,7 +258,7 @@ static void construireReponseAppairage(uint64_t adresse, uint8_t variante) {
     // Reponse de recepteur Unifying (RSP1) : l'appareil n'en lit que
     // l'adresse (octets 3 a 7) et le WPID du recepteur (octets 9 et 10).
     static const uint8_t rsp1[22] = {
-        0x00, 0x5F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x1F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x14, 0x40, 0x0B, 0x04, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
     memcpy(pairResponse, rsp1, sizeof(rsp1));
@@ -365,6 +365,113 @@ static void stopPairing() {
   }
 }
 
+/// Test décisif : émet une trame vers l'adresse d'appairage et indique si une
+/// réponse arrive dans l'ACK. C'est ce qui manquait pour savoir si le mécanisme
+/// ACK payload fonctionne, indépendamment du contenu de la trame.
+static void testerAckPayload() {
+  if (!radio.begin()) {
+    emitError("nRF24 not responding on SPI; check 3.3V, GND and pinout");
+    return;
+  }
+  stopRf();
+  radio.setDataRate(RF24_2MBPS);
+  radio.setAddressWidth(5);
+  radio.enableDynamicPayloads();
+  radio.setCRCLength(RF24_CRC_16);
+  radio.enableAckPayload();
+  radio.setAutoAck(true);
+  radio.setChannel(HUB_CHANNELS[0]);
+  radio.openWritingPipe(PAIR_ADDRESS);
+  uint8_t trame[22];
+  for (uint8_t i = 0; i < sizeof(trame); ++i) trame[i] = i;
+  Serial.print(F("{\"event\":\"ACK_TEST_DEBUT\",\"canal\":"));
+  Serial.print(HUB_CHANNELS[0]);
+  Serial.print(F(",\"trame_hex\":\""));
+  for (uint8_t i = 0; i < sizeof(trame); ++i) {
+    if (trame[i] < 16) Serial.print('0');
+    Serial.print(trame[i], HEX);
+  }
+  Serial.println(F("\"}"));
+  for (uint8_t essai = 0; essai < 5; ++essai) {
+    const bool ecrit = radio.write(trame, sizeof(trame));
+    Serial.print(F("{\"event\":\"ACK_TEST_ESSAI\",\"numero\":"));
+    Serial.print(essai + 1);
+    Serial.print(F(",\"ecriture\":"));
+    Serial.print(ecrit ? F("true") : F("false"));
+    Serial.print(F(",\"ack_payload\":"));
+    if (radio.isAckPayloadAvailable()) {
+      const uint8_t taille = radio.getDynamicPayloadSize();
+      uint8_t reponse[32] = {};
+      radio.read(reponse, taille);
+      Serial.print(F("\""));
+      for (uint8_t i = 0; i < taille; ++i) {
+        if (reponse[i] < 16) Serial.print('0');
+        Serial.print(reponse[i], HEX);
+      }
+      Serial.print(F("\",\"taille\":"));
+      Serial.print(taille);
+    } else {
+      Serial.print(F("null,\"taille\":0"));
+    }
+    Serial.println('}');
+    delay(400);
+  }
+  Serial.println(F("{\"event\":\"ACK_TEST_FIN\"}"));
+}
+
+/// Balayage automatique des variantes de réponse RSP1.
+/// La télécommande ne passe à la phase 2 que si elle accepte notre réponse :
+/// on surveille donc l'octet 2 des trames de 22 octets (01 = phase 1, 02 = phase 2)
+/// et l'adresse (octets 3 à 7), qui doit quitter l'état nul.
+bool pairSweep = false;
+uint16_t pairSweepIndex = 0;
+uint32_t pairSweepDebut = 0;
+
+static void construireVariante(uint16_t index, uint64_t adresse) {
+  // 2 préfixes x 2 types de rapport x 2 keep-alive x 3 WPID = 24 combinaisons
+  const uint8_t prefixes[2] = {0x00, 0xE1};
+  // 0x1F = reponse du recepteur (LOGITacker) ; 0x5F/0xDF = trames d'appareil
+  const uint8_t rapports[3] = {0x1F, 0x5F, 0xDF};
+  const uint8_t keepalive[2] = {0x14, 0x28};
+  const uint8_t wpids[3][2] = {{0x40, 0x0B}, {0x40, 0x21}, {0x00, 0x04}};
+  const uint8_t p = prefixes[index % 2];
+  const uint8_t r = rapports[(index / 2) % 3];
+  const uint8_t k = keepalive[(index / 4) % 2];
+  const uint8_t w = (index / 8) % 3;
+  uint8_t t[22] = {};
+  t[0] = p;
+  t[1] = r;
+  t[2] = 0x01;
+  for (int i = 0; i < 5; ++i) t[3 + i] = (adresse >> (32 - i * 8)) & 0xFF;
+  t[8] = k;
+  t[9] = wpids[w][0];
+  t[10] = wpids[w][1];
+  t[11] = 0x04;
+  uint8_t somme = 0;
+  for (int i = 0; i < 21; ++i) somme = static_cast<uint8_t>(somme + t[i]);
+  t[21] = static_cast<uint8_t>(0x100 - somme);
+  memcpy(pairResponse, t, 22);
+}
+
+static bool startRfPairSweep(char *arguments) {
+  uint64_t adresse = 0xF305984508ULL;
+  if (arguments && *arguments) {
+    char *end = nullptr;
+    adresse = strtoull(arguments, &end, 0);
+    if (end == arguments || adresse == 0) return false;
+  }
+  if (!startRfPair(nullptr)) return false;
+  pairAddress = adresse;
+  pairVariante = 7;
+  pairSweep = true;
+  pairSweepIndex = 0;
+  pairSweepDebut = millis();
+  construireVariante(0, adresse);
+  armerReponseAppairage();
+  Serial.println(F("{\"event\":\"RF_SWEEP_DEBUT\",\"variantes\":24}"));
+  return true;
+}
+
 static void hopSniff() {
   if (!rfSniffing || millis() - sniffLastHop < sniffDwellMs) return;
   sniffLastHop = millis();
@@ -407,6 +514,20 @@ static void handleRfReceive() {
   if (pairMode) {
     if (length == 22) {
       ++pairFrames;
+      // Acceptation = la telecommande passe en phase 2 ou reprend une adresse
+      const bool phase2 = (payload[2] == 0x02);
+      bool adresseNonNulle = false;
+      for (uint8_t i = 3; i < 8; ++i) if (payload[i] != 0) adresseNonNulle = true;
+      if (pairSweep && (phase2 || adresseNonNulle)) {
+        Serial.print(F("{\"event\":\"RF_SWEEP_ACCEPTE\",\"variante\":"));
+        Serial.print(pairSweepIndex);
+        Serial.print(F(",\"adresse\":\""));
+        for (uint8_t i = 3; i < 8; ++i) { if (payload[i] < 16) Serial.print('0'); Serial.print(payload[i], HEX); }
+        Serial.print(F("\",\"phase2\":"));
+        Serial.print(phase2 ? F("true") : F("false"));
+        Serial.println('}');
+        pairSweep = false;
+      }
       if (length <= sizeof(pairLastFrame)) {
         memcpy(pairLastFrame, payload, length);
         pairLastLength = length;
@@ -469,6 +590,10 @@ static void processLine(char *line) {
     if (!startRfSniffPair(separator)) emitError("invalid RF_SNIFF_PAIR; expected optional dwell_ms 50-2000");
   } else if (strcmp(line, "RF_PAIR") == 0) {
     if (!startRfPair(separator)) emitError("invalid RF_PAIR; expected optional 40_bit_address[,variante]");
+  } else if (strcmp(line, "RF_PAIR_SWEEP") == 0) {
+    if (!startRfPairSweep(separator)) emitError("invalid RF_PAIR_SWEEP; expected optional 40_bit_address");
+  } else if (strcmp(line, "RF_TEST_ACK") == 0) {
+    testerAckPayload();
   } else if (strcmp(line, "RF_PAIR_STOP") == 0) {
     stopPairing();
   } else if (strcmp(line, "RF_STOP") == 0) {
@@ -503,7 +628,7 @@ void setup() {
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
   irsend.begin();
   Serial.println(F("{\"event\":\"BOOT\",\"firmware\":\"harmonie-controller-0.1\",\"chip\":\"ESP32\"}"));
-  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_STOP\"}"));
+  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_STOP\"}"));
 }
 
 void loop() {
@@ -512,5 +637,22 @@ void loop() {
   handleRfReceive();
   hopSniff();
   hopPairing();
+  if (pairSweep) {
+    // une variante toutes les 4 secondes
+    const uint16_t attendu = static_cast<uint16_t>((millis() - pairSweepDebut) / 4000);
+    if (attendu != pairSweepIndex && millis() - pairSweepDebut > 4000) {
+      pairSweepIndex = attendu % 24;
+      construireVariante(pairSweepIndex, pairAddress);
+      armerReponseAppairage();
+      Serial.print(F("{\"event\":\"RF_SWEEP_VARIANTE\",\"index\":"));
+      Serial.print(pairSweepIndex);
+      Serial.print(F(",\"reponse_hex\":\""));
+      for (uint8_t i = 0; i < 22; ++i) {
+        if (pairResponse[i] < 16) Serial.print('0');
+        Serial.print(pairResponse[i], HEX);
+      }
+      Serial.println(F("\"}"));
+    }
+  }
   delay(1);
 }
