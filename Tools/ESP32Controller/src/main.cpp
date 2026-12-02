@@ -635,6 +635,65 @@ static void envoyerTrameBrute(char *arguments) {
   Serial.println(F("{\"event\":\"RF_RAW_FIN\"}"));
 }
 
+/// Observateur pur : écoute sans JAMAIS accuser réception, pour ne pas
+/// perturber une conversation entre la télécommande et un vrai récepteur.
+bool watchMode = false;
+uint8_t watchIndex = 0;
+uint32_t watchLastHop = 0;
+
+static bool startWatch(char *arguments) {
+  uint64_t adresse = PAIR_ADDRESS;
+  uint16_t dwell = 120;
+  if (arguments && *arguments) {
+    char *end = nullptr;
+    const long v = strtol(arguments, &end, 10);
+    if (end != arguments && v >= 50 && v <= 2000) dwell = static_cast<uint16_t>(v);
+    if (end && *end == ',') {
+      char *fin = nullptr;
+      const uint64_t a = strtoull(end + 1, &fin, 0);
+      if (a != 0 && a <= 0xFFFFFFFFFFULL) adresse = a;
+    }
+  }
+  if (!radio.begin()) {
+    emitError("nRF24 not responding on SPI; check 3.3V, GND and pinout");
+    return false;
+  }
+  stopRf();
+  radio.setDataRate(RF24_2MBPS);
+  radio.setAddressWidth(5);
+  radio.enableDynamicPayloads();
+  radio.setCRCLength(RF24_CRC_16);
+  radio.setAutoAck(false);          // <<< aucune réponse émise
+  radio.openReadingPipe(1, adresse);
+  radio.openReadingPipe(2, adresse & 0xFFFFFFFF00ULL);
+  sniffDwellMs = dwell;
+  watchIndex = 0;
+  rfChannel = HUB_CHANNELS[0];
+  radio.setChannel(rfChannel);
+  radio.startListening();
+  rfListening = true;
+  watchMode = true;
+  watchLastHop = millis();
+  Serial.print(F("{\"event\":\"RF_WATCH\",\"adresse\":\"0x"));
+  for (int i = 4; i >= 0; --i) {
+    const uint8_t o = static_cast<uint8_t>((adresse >> (i * 8)) & 0xFF);
+    if (o < 16) Serial.print('0');
+    Serial.print(o, HEX);
+  }
+  Serial.println(F("\",\"ack_desactive\":true}"));
+  return true;
+}
+
+static void hopWatch() {
+  if (!watchMode || millis() - watchLastHop < sniffDwellMs) return;
+  watchLastHop = millis();
+  watchIndex = static_cast<uint8_t>((watchIndex + 1) % 12);
+  radio.stopListening();
+  rfChannel = HUB_CHANNELS[watchIndex];
+  radio.setChannel(rfChannel);
+  radio.startListening();
+}
+
 static void hopSniff() {
   if (!rfSniffing || millis() - sniffLastHop < sniffDwellMs) return;
   sniffLastHop = millis();
@@ -659,6 +718,7 @@ static void stopRf() {
   rfSniffing = false;
   pairMode = false;
   hubMode = false;
+  watchMode = false;
   Serial.println(F("{\"event\":\"RF_STOPPED\"}"));
 }
 
@@ -675,6 +735,18 @@ static void handleRfReceive() {
   uint8_t payload[32] = {};
   radio.read(payload, length);
   ++sniffPackets;
+  if (watchMode) {
+    Serial.print(F("{\"event\":\"WATCH_RX\",\"channel\":"));
+    Serial.print(rfChannel);
+    Serial.print(F(",\"length\":"));
+    Serial.print(length);
+    Serial.print(F(",\"payload_hex\":\""));
+    for (uint8_t i = 0; i < length; ++i) {
+      if (payload[i] < 16) Serial.print('0');
+      Serial.print(payload[i], HEX);
+    }
+    Serial.println(F("\"}"));
+  }
   if (hubMode) {
     ++hubKeepAlive;
     armerHub(static_cast<uint8_t>(hubKeepAlive));
@@ -770,6 +842,8 @@ static void processLine(char *line) {
     if (!startRfPair(separator)) emitError("invalid RF_PAIR; expected optional 40_bit_address[,variante]");
   } else if (strcmp(line, "RF_PAIR_SWEEP") == 0) {
     if (!startRfPairSweep(separator)) emitError("invalid RF_PAIR_SWEEP; expected optional 40_bit_address");
+  } else if (strcmp(line, "RF_WATCH") == 0) {
+    if (!startWatch(separator)) emitError("invalid RF_WATCH; expected optional dwell[,address]");
   } else if (strcmp(line, "RF_HUB") == 0) {
     if (!startHub(separator)) emitError("invalid RF_HUB; expected 40_bit_address");
   } else if (strcmp(line, "RF_HUB_STOP") == 0) {
@@ -812,7 +886,7 @@ void setup() {
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
   irsend.begin();
   Serial.println(F("{\"event\":\"BOOT\",\"firmware\":\"harmonie-controller-0.1\",\"chip\":\"ESP32\"}"));
-  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_RAW,RF_HUB,RF_HUB_STOP,RF_STOP\"}"));
+  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_RAW,RF_WATCH,RF_HUB,RF_HUB_STOP,RF_STOP\"}"));
 }
 
 void loop() {
@@ -822,6 +896,7 @@ void loop() {
   hopSniff();
   hopPairing();
   hopHub();
+  hopWatch();
   if (pairSweep) {
     // une variante toutes les 4 secondes
     const uint16_t attendu = static_cast<uint16_t>((millis() - pairSweepDebut) / 4000);
