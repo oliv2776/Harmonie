@@ -236,6 +236,40 @@ static void construireReponseAppairage(uint64_t adresse, uint8_t variante) {
   } else if (variante != 2) {
     pairResponse[0] = static_cast<uint8_t>(adresse & 0xFF);
   }
+  if (variante == 6 && pairLastLength > 0) {
+    // RSP1 : le recepteur doit renvoyer en tete l'octet prefixe de la trame
+    // courte de l'appareil (verifie par ludevice::pair_radiotransact), puis
+    // l'adresse attribuee aux octets 3 a 7.
+    static const uint8_t rsp6[22] = {
+        0x00, 0x5F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x14, 0x40, 0x0B, 0x04, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    memcpy(pairResponse, rsp6, sizeof(rsp6));
+    pairResponse[0] = pairLastFrame[0];      // préfixe : celui de la trame reçue
+    for (int i = 0; i < 5; ++i) {
+      pairResponse[3 + i] = static_cast<uint8_t>((adresse >> (32 - i * 8)) & 0xFF);
+    }
+    uint8_t s6 = 0;
+    for (int i = 0; i < 21; ++i) s6 = static_cast<uint8_t>(s6 + pairResponse[i]);
+    pairResponse[21] = static_cast<uint8_t>(0x100 - s6);
+    return;
+  }
+  if (variante == 5) {
+    // Reponse de recepteur Unifying (RSP1) : l'appareil n'en lit que
+    // l'adresse (octets 3 a 7) et le WPID du recepteur (octets 9 et 10).
+    static const uint8_t rsp1[22] = {
+        0x00, 0x5F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x14, 0x40, 0x0B, 0x04, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    memcpy(pairResponse, rsp1, sizeof(rsp1));
+    for (int i = 0; i < 5; ++i) {
+      pairResponse[3 + i] = static_cast<uint8_t>((adresse >> (32 - i * 8)) & 0xFF);
+    }
+    uint8_t somme5 = 0;
+    for (int i = 0; i < 21; ++i) somme5 = static_cast<uint8_t>(somme5 + pairResponse[i]);
+    pairResponse[21] = static_cast<uint8_t>(0x100 - somme5);
+    return;
+  }
   if (variante == 4 && pairLastLength > 0) {
     // La télécommande proposerait l'octet de poids faible de l'adresse dans le
     // premier octet de sa trame ; le hub confirme le reste.
@@ -381,7 +415,13 @@ static void handleRfReceive() {
     } else if (length == 5) {
       ++pairShortFrames;
     }
-    if ((pairVariante == 3 || pairVariante == 4) && length <= sizeof(pairLastFrame)) {
+    if (pairVariante == 6 && length > 0 && length <= sizeof(pairLastFrame)) {
+      pairLastFrame[0] = payload[0];
+      pairLastLength = length;
+      construireReponseAppairage(pairAddress, pairVariante);
+    }
+    if ((pairVariante == 3 || pairVariante == 4 || pairVariante == 6) &&
+        length <= sizeof(pairLastFrame)) {
       memcpy(pairLastFrame, payload, length);
       pairLastLength = length;
       construireReponseAppairage(pairAddress, pairVariante);
