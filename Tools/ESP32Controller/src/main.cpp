@@ -509,6 +509,7 @@ static void armerHub(uint8_t sequence) {
   for (int i = 0; i < 4; ++i) somme = static_cast<uint8_t>(somme + hubTrame[i]);
   hubTrame[4] = static_cast<uint8_t>(0x100 - somme);
   radio.writeAckPayload(1, hubTrame, 5);
+  radio.writeAckPayload(2, hubTrame, 5);
 }
 
 static bool startHub(char *arguments) {
@@ -533,6 +534,9 @@ static bool startHub(char *arguments) {
   radio.enableAckPayload();
   radio.setAutoAck(true);
   radio.openReadingPipe(1, adresse);
+  // La telecommande essaie d'abord l'adresse dont le dernier octet est nul
+  // (voir Harmoino) : sans ce second tuyau, on ne recoit rien.
+  radio.openReadingPipe(2, adresse & 0xFFFFFFFF00ULL);
   hubAddress = adresse;
   hubKeepAlive = 0;
   hubChannelIndex = 0;
