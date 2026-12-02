@@ -16,3 +16,7 @@ payload.cab
 # Binaires de l'outillage
 tools/usbreset
 reference-complete.log.gz
+
+# artefacts de compilation PlatformIO
+.pio/
+tools/ESP32Controller/.pio/
