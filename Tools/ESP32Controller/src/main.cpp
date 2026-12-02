@@ -714,6 +714,7 @@ static void hopSniff() {
 }
 
 #include "hub_unifying.h"
+#include "hot_hub.h"
 
 static void stopRf() {
   hubPairMode = false;
@@ -739,7 +740,12 @@ static void handleRfReceive() {
   uint8_t payload[32] = {};
   radio.read(payload, length);
   ++sniffPackets;
-  if (hubPairMode) hpRecevoir(pipe, payload, length);
+  if (hubPairMode) {
+    hpRecevoir(pipe, payload, length);
+    if (hpPhase >= 4) hotRecevoir(pipe, payload, length);
+    aqRemplir();
+    return;   // pas de RF_RX par trame : le journal reste lisible
+  }
   if (watchMode) {
     Serial.print(F("{\"event\":\"WATCH_RX\",\"channel\":"));
     Serial.print(rfChannel);
@@ -853,6 +859,13 @@ static void processLine(char *line) {
     if (!startHub(separator)) emitError("invalid RF_HUB; expected 40_bit_address");
   } else if (strcmp(line, "RF_DUMP") == 0) {
     radio.printPrettyDetails();
+  } else if (strcmp(line, "RF_ACKQ") == 0) {
+    if (!aqAjouter(separator)) emitError("invalid RF_ACKQ; expected hex frame, queue max 24");
+    else aqRemplir();
+  } else if (strcmp(line, "RF_ACKQ_CLEAR") == 0) {
+    aqVider();
+  } else if (strcmp(line, "RF_HUB_LINK") == 0) {
+    if (!startHubLink(separator)) emitError("invalid RF_HUB_LINK; expected optional 40_bit_address[,channel]");
   } else if (strcmp(line, "RF_HUB_PAIR") == 0) {
     if (!startHubPair(separator)) emitError("invalid RF_HUB_PAIR; expected optional 40_bit_address[,wpid]");
   } else if (strcmp(line, "RF_HUB_STOP") == 0) {
@@ -895,7 +908,8 @@ void setup() {
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
   irsend.begin();
   Serial.println(F("{\"event\":\"BOOT\",\"firmware\":\"harmonie-controller-0.1\",\"chip\":\"ESP32\"}"));
-  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_RAW,RF_WATCH,RF_HUB,RF_HUB_PAIR,RF_HUB_STOP,RF_STOP\"}"));
+  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_RAW,RF_WATCH,RF_HUB,RF_HUB_PAIR,RF_HUB_LINK,RF_ACKQ,RF_ACKQ_CLEAR,RF_DUMP,RF_HUB_STOP,RF_STOP\"}"));
+  hotReprendreLiaison();   // hub autonome : reprend la telecommande appairee
 }
 
 void loop() {

@@ -14,6 +14,7 @@
 #pragma once
 
 bool hubPairMode = false;
+static void hotMemoriserLiaison(uint64_t adresse, uint8_t canal);
 static uint64_t hpAdresse = 0xF305984508ULL;
 static uint8_t hpWpid[2] = {0x88, 0x02};
 static uint8_t hpNonce[4] = {};
@@ -104,6 +105,7 @@ static void hpTrace(const char *quoi, uint8_t pipe, const uint8_t *p, uint8_t n)
 static void hpAppaire() {
   hpPhase = 4;
   radio.flush_tx();
+  hotMemoriserLiaison(hpAdresse, rfChannel);
   Serial.print(F("{\"event\":\"HUBPAIR_APPAIRE\",\"adresse\":\"0x"));
   for (int i = 4; i >= 0; --i) {
     const uint8_t o = static_cast<uint8_t>((hpAdresse >> (i * 8)) & 0xFF);
@@ -138,6 +140,7 @@ static void hpRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
     Serial.print(rfChannel);
     Serial.println('}');
   }
+  if (hpPhase >= 4) return;   // liaison etablie : la couche HOT prend le relais
   const uint8_t prefixe = p[0];
   const bool longue = (n == 22 && (p[1] & 0x1F) == 0x1F);
 
@@ -259,4 +262,91 @@ static void hopHubPair() {
   rfChannel = HUB_CHANNELS[hpChannelIndex];
   radio.setChannel(rfChannel);
   radio.startListening();
+}
+
+/// Reprend une liaison deja appairee : RF_HUB_LINK[,adresse[,canal]].
+/// Ecoute l'adresse attribuee sur un canal fixe (65 par defaut), ACK vides.
+static bool startHubLink(char *arguments) {
+  uint8_t canal = 65;
+  if (arguments && *arguments) {
+    char *end = nullptr;
+    const uint64_t a = strtoull(arguments, &end, 0);
+    if (end == arguments || a == 0 || a > 0xFFFFFFFFFFULL) return false;
+    hpAdresse = a;
+    if (*end == ',') {
+      const long c = strtol(end + 1, nullptr, 10);
+      if (c >= 0 && c <= 125) canal = static_cast<uint8_t>(c);
+    }
+  }
+  if (!radio.begin()) {
+    emitError("nRF24 not responding on SPI; check 3.3V, GND and pinout");
+    return false;
+  }
+  stopRf();
+  radio.setDataRate(RF24_2MBPS);
+  radio.setAddressWidth(5);
+  radio.enableDynamicPayloads();
+  radio.setCRCLength(RF24_CRC_16);
+  radio.setAutoAck(true);
+  radio.enableAckPayload();
+  radio.openReadingPipe(0, PAIR_ADDRESS);
+  radio.openReadingPipe(1, hpAdresse);
+  radio.openReadingPipe(2, hpAdresse & 0xFFFFFFFF00ULL);
+  radio.flush_tx();
+  radio.flush_rx();
+  hpPhase = 4;                 // deja appaire : aucune reponse d'appairage
+  hotMemoriserLiaison(hpAdresse, canal);
+  hpVerrouille = true;
+  hpLastRx = millis();
+  rfChannel = canal;
+  radio.setChannel(rfChannel);
+  radio.startListening();
+  rfListening = true;
+  hubPairMode = true;
+  Serial.print(F("{\"event\":\"HUBLINK_PRET\",\"canal\":"));
+  Serial.print(rfChannel);
+  Serial.println('}');
+  return true;
+}
+
+// --- File de reponses pilotee par le Mac -----------------------------------
+// RF_ACKQ,<hex> ajoute une trame (1 a 32 octets) a envoyer en ACK payload sur
+// le pipe 1 ; elles partent dans l'ordre, une par trame recue de la
+// telecommande. RF_ACKQ_CLEAR vide la file.
+static constexpr uint8_t AQ_MAX = 24;
+static uint8_t aqTrames[AQ_MAX][32];
+static uint8_t aqLong[AQ_MAX];
+static uint8_t aqTete = 0, aqNb = 0;
+
+static bool aqAjouter(char *hex) {
+  if (!hex || aqNb >= AQ_MAX) return false;
+  const uint8_t i = static_cast<uint8_t>((aqTete + aqNb) % AQ_MAX);
+  uint8_t n = 0;
+  while (hex[0] && hex[1] && n < 32) {
+    char o[3] = {hex[0], hex[1], 0};
+    aqTrames[i][n++] = static_cast<uint8_t>(strtoul(o, nullptr, 16));
+    hex += 2;
+  }
+  if (n == 0) return false;
+  aqLong[i] = n;
+  ++aqNb;
+  return true;
+}
+
+/// Remplit la FIFO TX du nRF24 (3 places) depuis la file.
+static void aqRemplir() {
+  while (aqNb > 0) {
+    if (!radio.writeAckPayload(1, aqTrames[aqTete], aqLong[aqTete])) break;
+    Serial.print(F("{\"event\":\"ACKQ_CHARGE\",\"hex\":\""));
+    hpHex(aqTrames[aqTete], aqLong[aqTete]);
+    Serial.println(F("\"}"));
+    aqTete = static_cast<uint8_t>((aqTete + 1) % AQ_MAX);
+    --aqNb;
+  }
+}
+
+static void aqVider() {
+  aqTete = aqNb = 0;
+  radio.flush_tx();
+  Serial.println(F("{\"event\":\"ACKQ_VIDE\"}"));
 }
