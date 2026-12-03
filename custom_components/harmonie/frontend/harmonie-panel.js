@@ -100,6 +100,15 @@ class HarmoniePanel extends HTMLElement {
     to.push(this._snap); this._cfg = migrate(JSON.parse(from.pop()));
     this._wiz = null; this._adding = false; this._editDev = null; this._sel = null; this._save(true);
   }
+  async _synchroniser() {
+    this._syncing = true; this._err = ""; this._syncMsg = ""; this._render();
+    try {
+      const r = await this._hass.callWS({ type: "harmonie/synchroniser" });
+      this._cfg = migrate(r.config); this._snap = JSON.stringify(this._cfg);
+      this._syncMsg = r.ressources + " ressources envoyées au hub : la télécommande va se synchroniser.";
+    } catch (e) { this._err = "Synchronisation impossible : " + (e.message || e.code || e); }
+    this._syncing = false; this._render();
+  }
   _render() {
     const root = this.shadowRoot; root.replaceChildren();
     root.append(h("style", {}, CSS));
@@ -112,7 +121,10 @@ class HarmoniePanel extends HTMLElement {
         h("button", { class: "sec", disabled: !(this._undo || []).length, title: "Défaire la dernière modification", onclick: () => this._history(-1) }, "↶ Défaire"),
         h("button", { class: "sec", disabled: !(this._redo || []).length, title: "Refaire", onclick: () => this._history(1) }, "↷ Refaire"),
         this._cfg.pending ? h("span", { class: "warn" }, "Modifications non envoyées à la télécommande") : null,
-        h("button", { class: "pri", disabled: true, title: "Synchronisation radio : pas encore disponible" }, "Synchroniser")));
+        this._syncMsg ? h("span", { class: "mut", role: "status" }, this._syncMsg) : null,
+        h("button", { class: "pri", disabled: this._local || this._syncing,
+          title: "Envoie la configuration au hub ; la télécommande la récupère par radio",
+          onclick: () => this._synchroniser() }, this._syncing ? "Envoi…" : "Synchroniser")));
     root.append(head, tabs);
     if (this._err) root.append(h("p", { class: "err", role: "alert" }, this._err));
     root.append({ activites: () => this._activities(), appareils: () => this._devices(), boutons: () => this._buttons(),
@@ -630,7 +642,7 @@ class HarmoniePanel extends HTMLElement {
       h("div", { class: "inl" }, gen),
       L.out ? h("div", {}, h("h3", {}, "Ressources prêtes"),
         ...L.out.ressources.map(r => h("p", { class: "mut" }, r.uri.replace(/^harmony:\/\//, "") + " · " + kb(r.octets))),
-        h("p", { class: "warn" }, "Pas encore envoyées au hub : l'envoi et le service radio ne sont pas implémentés.")) : null);
+        h("p", { class: "mut" }, "Le bouton « Synchroniser » (en haut) les envoie au hub.")) : null);
   }
 
   // ----- Fonds d'écran : jusqu'à 6 en réserve, un seul actif. 240×320 + vignette 60×80, ≤ 20 Ko

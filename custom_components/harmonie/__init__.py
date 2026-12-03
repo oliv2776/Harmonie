@@ -1,8 +1,7 @@
 """Panneau Harmony : configuration de la télécommande (activités, appareils) dans Home Assistant.
 
-Stockage, interface et génération des ressources à partir d'un lot capturé (`lot.py`).
-L'envoi de ces ressources au hub, puis par radio à la télécommande, n'est pas encore
-branché (voir Documentation/HA/ARCHITECTURE-CONFIG.md).
+Stockage, interface et génération des ressources à partir d'un lot capturé (`lot.py`),
+puis envoi au hub ESPHome (`hubpush.py`) : la télécommande les récupère par radio.
 """
 from __future__ import annotations
 
@@ -230,6 +229,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         connection.send_result(msg["id"], {"ressources": resume, "inventaire": lotmod.inventaire(nouveau),
                                            "envoye_au_hub": False})
 
+    def _trouver_node() -> str:
+        """Nom du hub ESPHome : celui qui expose l'action <node>_ressource_debut."""
+        noms = [n[:-len("_ressource_debut")] for n in hass.services.async_services().get("esphome", {})
+                if n.endswith("_ressource_debut")]
+        if not noms:
+            raise ValueError("hub introuvable : ajoutez le hub ESPHome (harmony-hub.yaml) à Home Assistant")
+        if len(noms) > 1:
+            raise ValueError("plusieurs hubs trouvés (" + ", ".join(sorted(noms)) + ") : précisez node")
+        return noms[0]
+
+    async def _synchroniser(node: str | None) -> dict:
+        """Génère les ressources depuis la configuration et les envoie au hub."""
+        if not state.get("lot"):
+            raise ValueError("importez d'abord un lot (onglet Lot)")
+        node = node or _trouver_node()
+        nouveau = lotmod.appliquer(state["lot"], state["data"])
+        state["a_servir"] = lotmod.a_servir(nouveau, state["lot"])
+        appels = await _pousser(node)
+        data = dict(state["data"])
+        data["pending"] = False
+        state["data"] = data
+        await store.async_save(data)
+        return {"node": node, "appels": appels, "ressources": len(state["a_servir"]), "config": data}
+
     async def _pousser(node: str):
         if not state.get("a_servir"):
             raise ValueError("rien a envoyer : exportez d'abord le lot")
@@ -251,12 +274,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
         connection.send_result(msg["id"], {"appels": n})
 
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/synchroniser",
+                                      vol.Optional("node"): vol.All(str, vol.Match(r"^[a-z0-9_]{1,40}$"))})
+    @websocket_api.async_response
+    async def ws_synchroniser(hass, connection, msg):
+        """Bouton « Synchroniser » du panneau : génère les ressources et les envoie au hub."""
+        try:
+            r = await _synchroniser(msg.get("node"))
+        except Exception as err:  # noqa: BLE001 - renvoye tel quel a l'interface
+            connection.send_error(msg["id"], "sync_failed", str(err))
+            return
+        connection.send_result(msg["id"], r)
+
     async def _service_synchroniser(call):
-        await _pousser(call.data["node"])
+        await _synchroniser(call.data.get("node"))
     hass.services.async_register(DOMAIN, "synchroniser", _service_synchroniser,
-                                 schema=vol.Schema({vol.Required("node"): vol.Match(r"^[a-z0-9_]{1,40}$")}))
+                                 schema=vol.Schema({vol.Optional("node"): vol.Match(r"^[a-z0-9_]{1,40}$")}))
 
     websocket_api.async_register_command(hass, ws_pousser)
+    websocket_api.async_register_command(hass, ws_synchroniser)
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_save)
     websocket_api.async_register_command(hass, ws_import_lot)
