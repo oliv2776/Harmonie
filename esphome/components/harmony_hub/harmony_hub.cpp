@@ -127,6 +127,7 @@ static int hub_state() {
 }
 
 void HarmonyHub::setup() {
+  RES_VERROU(); RES_DEVERROU();   // cree le semaphore des ressources avant tout acces concurrent
   g_ir_queue = xQueueCreate(4, sizeof(IrMsg));
   // 8 Ko de pile : zlib (decompresseur statique) + JSON
   xTaskCreatePinnedToCore(radio_task, "harmony_rf", 8192, nullptr, 5, nullptr, 1);
@@ -136,6 +137,40 @@ void HarmonyHub::dump_config() {
   ESP_LOGCONFIG(TAG, "Harmony Hub (nRF24L01+ Unifying/HOT)");
   ESP_LOGCONFIG(TAG, "  CE: GPIO%u  CSN: GPIO%u", ce_pin_, csn_pin_);
   ESP_LOGCONFIG(TAG, "  Emetteur IR: %s", tx_ ? (forward_ir_ ? "oui" : "present, retransmission coupee") : "non");
+}
+
+bool HarmonyHub::ressource_debut(const std::string &nom, const std::string &etag, const std::string &hetag,
+                                 int max_age, int def_len, int raw_len, int64_t adler) {
+  RES_VERROU();
+  const bool ok = def_len > 0 && raw_len > 0 && resDebut(nom.c_str(), etag.c_str(), hetag.c_str(), max_age, def_len,
+                                                         raw_len, static_cast<uint32_t>(adler));
+  RES_DEVERROU();
+  if (!ok) ESP_LOGW("harmony_hub", "ressource %s : debut refuse (emission en cours, table pleine ou memoire)", nom.c_str());
+  return ok;
+}
+
+bool HarmonyHub::ressource_morceau(const std::string &nom, int offset, const std::string &base64) {
+  uint8_t buf[768];
+  const int n = resBase64(base64.c_str(), buf, sizeof(buf));
+  RES_VERROU();
+  const bool ok = n > 0 && offset >= 0 && resMorceau(nom.c_str(), offset, buf, n);
+  RES_DEVERROU();
+  if (!ok) ESP_LOGW("harmony_hub", "ressource %s : morceau @%d refuse", nom.c_str(), offset);
+  return ok;
+}
+
+bool HarmonyHub::ressource_fin(const std::string &nom) {
+  RES_VERROU();
+  const bool ok = resFin(nom.c_str());
+  RES_DEVERROU();
+  ESP_LOGI("harmony_hub", "ressource %s : %s", nom.c_str(), ok ? "prete" : "INCOMPLETE");
+  return ok;
+}
+
+void HarmonyHub::ressources_effacer() {
+  RES_VERROU();
+  if (!hotOut.actif()) resToutEffacer();
+  RES_DEVERROU();
 }
 
 void HarmonyHub::request_repair() { g_repair = true; }

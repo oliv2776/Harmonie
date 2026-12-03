@@ -18,6 +18,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
+from . import hubpush
 from . import lot as lotmod
 from .const import (DOMAIN, MAX_ACTIVITIES, MAX_DEVICES, MAX_TEXT, STORAGE_KEY,
                     STORAGE_VERSION, URL_BASE)
@@ -203,6 +204,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         connection.send_result(msg["id"], {"ressources": resume, "inventaire": lotmod.inventaire(nouveau),
                                            "envoye_au_hub": False})
 
+    async def _pousser(node: str):
+        if not state.get("a_servir"):
+            raise ValueError("rien a envoyer : exportez d'abord le lot")
+
+        async def appeler(action, donnees):
+            await hass.services.async_call("esphome", f"{node}_{action}", donnees, blocking=True)
+        return await hubpush.pousser(state["a_servir"], appeler)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/pousser_hub",
+                                      vol.Required("node"): vol.All(str, vol.Match(r"^[a-z0-9_]{1,40}$"))})
+    @websocket_api.async_response
+    async def ws_pousser(hass, connection, msg):
+        """Envoie au hub les ressources exportees (services esphome.<node>_ressource_*)."""
+        try:
+            n = await _pousser(msg["node"])
+        except Exception as err:  # noqa: BLE001 - renvoye tel quel a l'interface
+            connection.send_error(msg["id"], "push_failed", str(err))
+            return
+        connection.send_result(msg["id"], {"appels": n})
+
+    async def _service_synchroniser(call):
+        await _pousser(call.data["node"])
+    hass.services.async_register(DOMAIN, "synchroniser", _service_synchroniser,
+                                 schema=vol.Schema({vol.Required("node"): vol.Match(r"^[a-z0-9_]{1,40}$")}))
+
+    websocket_api.async_register_command(hass, ws_pousser)
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_save)
     websocket_api.async_register_command(hass, ws_import_lot)
@@ -212,5 +240,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     frontend.async_remove_panel(hass, "harmonie")
+    hass.services.async_remove(DOMAIN, "synchroniser")
     hass.data.pop(DOMAIN, None)
     return True

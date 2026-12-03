@@ -17,6 +17,24 @@ logger:
 api:
   encryption:
     key: !secret api_key
+  # Poussee des ressources par Home Assistant (service harmonie.synchroniser) :
+  # visibles dans HA sous esphome.<nom>_ressource_debut / _morceau / _fin / _effacer.
+  actions:
+    - action: ressource_debut
+      variables: {nom: string, etag: string, hetag: string, max_age: int, def_len: int, raw_len: int, adler: int}
+      then:
+        - lambda: 'id(hub)->ressource_debut(nom, etag, hetag, max_age, def_len, raw_len, adler);'
+    - action: ressource_morceau
+      variables: {nom: string, offset: int, donnees: string}
+      then:
+        - lambda: 'id(hub)->ressource_morceau(nom, offset, donnees);'
+    - action: ressource_fin
+      variables: {nom: string}
+      then:
+        - lambda: 'id(hub)->ressource_fin(nom);'
+    - action: ressources_effacer
+      then:
+        - lambda: 'id(hub)->ressources_effacer();'
 ota:
   - platform: esphome
     password: !secret ota_password
@@ -43,6 +61,7 @@ remote_transmitter:
   carrier_duty_percent: 50%
 
 harmony_hub:
+  id: hub
   ce_pin: 4
   csn_pin: 5
   transmitter: ir_tx

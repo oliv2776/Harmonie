@@ -30,6 +30,12 @@ class HarmonyHub : public Component {
 
   // appelees par les boutons (thread principal)
   void request_repair();
+  // Ressources servies a la telecommande (poussees par Home Assistant, voir resource_core.h)
+  bool ressource_debut(const std::string &nom, const std::string &etag, const std::string &hetag,
+                       int max_age, int def_len, int raw_len, int64_t adler);
+  bool ressource_morceau(const std::string &nom, int offset, const std::string &base64);
+  bool ressource_fin(const std::string &nom);
+  void ressources_effacer();
   void test_ir();
 
   // appelees depuis la tache radio (via file d'attente, jamais directement)

@@ -16,6 +16,11 @@
 #include "miniz.h"
 #include <Preferences.h>
 #include "provision_core.h"
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+static SemaphoreHandle_t resMutex = nullptr;
+#define RES_VERROU() do { if (!resMutex) resMutex = xSemaphoreCreateRecursiveMutex(); xSemaphoreTakeRecursive(resMutex, portMAX_DELAY); } while (0)
+#define RES_DEVERROU() xSemaphoreGiveRecursive(resMutex)
 #include "hot_wire.h"
 #include "resource_core.h"
 
@@ -119,7 +124,9 @@ static void aqPomper() {
   static constexpr uint8_t NIVEAU = 6;     // trames d'avance au plus : borne la latence apres un nouvel objet
   uint8_t t[32];
   const uint8_t adr = static_cast<uint8_t>(hpAdresse & 0xFF);
+  RES_VERROU();
   while (hotOut.actif() && aqNb < NIVEAU && hotOut.suivante(adr, t)) aqAjouterOctets(t, 32);
+  RES_DEVERROU();
 }
 
 static void hotTraiterObjet() {
@@ -169,7 +176,10 @@ static void hotTraiterObjet() {
     provisionRepondu = true;
   }
   // Ressources (proxy.resource?get / ?put) : reponse longue, envoyee au fil des echanges radio.
-  if (nj && resTraiter(hotJson, nj, idBrut, type, compteur, hotSeqDistant)) {
+  RES_VERROU();
+  const bool estRessource = nj && resTraiter(hotJson, nj, idBrut, type, compteur, hotSeqDistant);
+  RES_DEVERROU();
+  if (estRessource) {
     aqVider();                                  // une nouvelle requete remplace toute sortie en cours
     aqPomper();
     Serial.print(F("{\"event\":\"HUB_RES\",\"action\":\""));

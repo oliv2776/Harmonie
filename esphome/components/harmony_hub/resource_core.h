@@ -16,6 +16,13 @@
 #include <stdlib.h>
 #include "hot_wire.h"
 
+// Verrou : la table est lue par la tache radio et ecrite par la tache principale (API).
+// Sur ESP32 hot_core.h definit ces macros avec un semaphore ; sur PC elles sont vides.
+#ifndef RES_VERROU
+#define RES_VERROU()
+#define RES_DEVERROU()
+#endif
+
 #ifndef HARMONIE_RES_MAX
 #define HARMONIE_RES_MAX 12
 #endif
@@ -35,6 +42,7 @@ struct ResEntry {
   bool distantPlusRecent;  // la telecommande a envoye un `put` que le hub n'a pas pu conserver
 };
 static ResEntry resTable[HARMONIE_RES_MAX];
+static HotOutbox hotOut;   // emission en cours : pointe dans resTable, donc protege contre le remplacement
 
 static ResEntry *resTrouver(const char *name) {
   for (auto &e : resTable)
@@ -58,6 +66,7 @@ static bool resDebut(const char *name, const char *etag, const char *hetag, uint
       strlen(etag) >= sizeof(ResEntry::etag) || !hetag || strlen(hetag) >= sizeof(ResEntry::hetag) ||
       defLen == 0 || defLen > 262144)
     return false;
+  if (hotOut.actif()) return false;                  // la reponse en cours lit une ressource : on reessaie
   ResEntry *e = resTrouver(name);
   if (e) {
     resLiberer(*e);
@@ -93,18 +102,47 @@ static bool resFin(const char *name) {
   return true;
 }
 
+/// Decode du base64 (standard, '=' facultatifs) ; retourne la longueur, ou -1 si invalide / trop long.
+static int resBase64(const char *in, uint8_t *out, size_t cap) {
+  uint32_t acc = 0; int bits = 0; size_t n = 0;
+  for (const char *p = in; *p && *p != '='; ++p) {
+    int v;
+    const char c = *p;
+    if (c >= 'A' && c <= 'Z') v = c - 'A';
+    else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+    else if (c >= '0' && c <= '9') v = c - '0' + 52;
+    else if (c == '+') v = 62;
+    else if (c == '/') v = 63;
+    else return -1;
+    acc = (acc << 6) | v; bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (n >= cap) return -1;
+      out[n++] = (acc >> bits) & 0xFF;
+    }
+  }
+  return static_cast<int>(n);
+}
+
 // --- Analyse de la requete ---------------------------------------------------
 
 /// Valeur de la chaine JSON "cle":"..." (`\/`, `\"` et `\\` decodes). Faux si absente.
 static bool resChaineJson(const uint8_t *j, size_t n, const char *cle, char *out, size_t cap,
                           const char *ignorerPrefixe = nullptr) {
   char motif[40];
-  const int m = snprintf(motif, sizeof(motif), "\"%s\":\"", cle);
+  const int m = snprintf(motif, sizeof(motif), "\"%s\"", cle);
   if (m <= 0 || static_cast<size_t>(m) >= sizeof(motif) || n < static_cast<size_t>(m)) return false;
   for (size_t i = 0; i + m <= n; ++i) {
     if (memcmp(j + i, motif, m) != 0) continue;
+    size_t d = i + m;                                  // tolere les espaces autour des « : »
+    while (d < n && (j[d] == ' ' || j[d] == '\t')) ++d;
+    if (d >= n || j[d] != ':') continue;
+    ++d;
+    while (d < n && (j[d] == ' ' || j[d] == '\t')) ++d;
+    if (d >= n || j[d] != '"') continue;
+    ++d;
     size_t k = 0;
-    for (size_t p = i + m; p < n; ++p) {
+    for (size_t p = d; p < n; ++p) {
       char c = static_cast<char>(j[p]);
       if (c == '"') break;
       if (c == '\\' && p + 1 < n) c = static_cast<char>(j[++p]);
@@ -152,7 +190,6 @@ struct ResTampon {
   uint8_t adler[4];
 };
 static ResTampon resTampon;
-static HotOutbox hotOut;
 static char resDerniereAction[24];   // "get", "get304", "get404", "put" : pour les traces
 
 /// Assemble le flux zlib : debut [+ ressource deflate] [+ fin] et arme l'emission.
