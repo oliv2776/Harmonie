@@ -1,0 +1,215 @@
+#include "harmony_hub.h"
+#include "esphome/core/log.h"
+#include "esphome/core/hal.h"
+
+#ifdef USE_ARDUINO
+#include <Arduino.h>
+#include <SPI.h>
+#include <RF24.h>
+#include <Preferences.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
+#include <string.h>
+
+static const char *const TAG = "harmony_hub";
+
+// ---------------------------------------------------------------------------
+// Couche de compatibilite : le code radio vient du firmware de test
+// (Tools/ESP32Controller). On lui fournit ici ce qu'il attendait de main.cpp.
+// ---------------------------------------------------------------------------
+#ifndef HARMONY_CE_PIN
+#define HARMONY_CE_PIN 4
+#endif
+#ifndef HARMONY_CSN_PIN
+#define HARMONY_CSN_PIN 5
+#endif
+
+namespace {
+// Le "journal serie" du firmware d'origine devient du log ESPHome (niveau DEBUG).
+class LogPrint : public Print {
+ public:
+  size_t write(uint8_t c) override {
+    if (c == '\n') {
+      buf_[n_] = 0;
+      ESP_LOGD(TAG, "%s", buf_);
+      n_ = 0;
+    } else if (c != '\r' && n_ < sizeof(buf_) - 1) {
+      buf_[n_++] = c;
+    }
+    return 1;
+  }
+ private:
+  char buf_[400];
+  size_t n_{0};
+};
+LogPrint harmony_log;
+}  // namespace
+#define Serial harmony_log
+
+RF24 radio(HARMONY_CE_PIN, HARMONY_CSN_PIN);
+static constexpr uint8_t HUB_CHANNELS[12] = {5, 8, 14, 17, 32, 35, 41, 44, 62, 65, 71, 74};
+static constexpr uint64_t PAIR_ADDRESS = 0xBB0ADCA575ULL;
+static uint8_t rfChannel = 0;
+static bool rfListening = false;
+
+static void emitError(const char *m) { ESP_LOGE(TAG, "%s", m); }
+static void stopRf();
+
+// Mailbox vers le thread principal.
+static QueueHandle_t g_ir_queue = nullptr;
+static volatile uint32_t g_last_rx = 0;
+static volatile bool g_repair = false;
+
+static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t repeats);
+static void harmony_on_cmd(const uint8_t *json, size_t n) { (void) json; (void) n; }
+
+#include "unifying_core.h"
+#include "hot_core.h"
+
+static void stopRf() {
+  hubPairMode = false;
+  if (rfListening) radio.stopListening();
+  rfListening = false;
+}
+
+static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t repeats) {
+  esphome::harmony_hub::HarmonyHub::IrMsg m;
+  m.khz = khz;
+  m.n = n > 320 ? 320 : n;
+  m.repeats = repeats;
+  memcpy(m.d, d, m.n * sizeof(uint16_t));
+  xQueueSend(g_ir_queue, &m, 0);  // file pleine : on jette, jamais de blocage radio
+}
+
+// Boucle radio : tache dediee pour ne pas dependre de la charge de Wi-Fi/API.
+static void radio_task(void *) {
+  hotReprendreLiaison();
+  for (;;) {
+    if (g_repair) {
+      g_repair = false;
+      Preferences pr;
+      pr.begin("harmonie", false);
+      pr.clear();
+      pr.end();
+      hpPhase = 1;
+      hpVerrouille = false;
+      startHubPair(nullptr);
+    }
+    if (rfListening) {
+      uint8_t pipe = 0;
+      if (radio.available(&pipe)) {
+        const uint8_t length = radio.getDynamicPayloadSize();
+        if (length == 0 || length > 32) {
+          radio.flush_rx();
+        } else {
+          uint8_t payload[32] = {};
+          radio.read(payload, length);
+          g_last_rx = millis();
+          hpRecevoir(pipe, payload, length);
+          if (hpPhase >= 4) hotRecevoir(pipe, payload, length);
+          aqRemplir();
+        }
+      }
+    }
+    hopHubPair();
+    vTaskDelay(1);
+  }
+}
+
+namespace esphome {
+namespace harmony_hub {
+
+// Etat expose : 0 = recherche, 1 = appairage, 2 = lie
+static int hub_state() {
+  if (hubPairMode && hpPhase < 4) return 1;
+  return hpPhase >= 4 ? 2 : 0;
+}
+
+void HarmonyHub::setup() {
+  g_ir_queue = xQueueCreate(4, sizeof(IrMsg));
+  // 8 Ko de pile : zlib (decompresseur statique) + JSON
+  xTaskCreatePinnedToCore(radio_task, "harmony_rf", 8192, nullptr, 5, nullptr, 1);
+}
+
+void HarmonyHub::dump_config() {
+  ESP_LOGCONFIG(TAG, "Harmony Hub (nRF24L01+ Unifying/HOT)");
+  ESP_LOGCONFIG(TAG, "  CE: GPIO%u  CSN: GPIO%u", ce_pin_, csn_pin_);
+  ESP_LOGCONFIG(TAG, "  Emetteur IR: %s", tx_ ? (forward_ir_ ? "oui" : "present, retransmission coupee") : "non");
+}
+
+void HarmonyHub::request_repair() { g_repair = true; }
+
+void HarmonyHub::send_ir_(const IrMsg &m) {
+  if (!tx_) return;
+  auto call = tx_->transmit();
+  auto *data = call.get_data();
+  data->set_carrier_frequency(m.khz * 1000u);
+  for (uint8_t r = 0; r < (m.repeats ? m.repeats : 1); ++r)
+    for (uint16_t i = 0; i < m.n; ++i) {
+      if (i % 2 == 0) data->mark(m.d[i]); else data->space(m.d[i]);
+    }
+  call.perform();
+}
+
+void HarmonyHub::test_ir() {
+  // trame NEC 0x00FF / 0x00 (neutre) : sert a voir la LED a la camera et le recepteur local
+  IrMsg m{};
+  m.khz = 38;
+  m.repeats = 1;
+  uint16_t n = 0;
+  m.d[n++] = 9000; m.d[n++] = 4500;
+  uint32_t v = 0x00FF00FF;
+  for (int i = 0; i < 32; ++i) {
+    m.d[n++] = 560;
+    m.d[n++] = (v & 1) ? 1690 : 560;
+    v >>= 1;
+  }
+  m.d[n++] = 560;
+  m.n = n;
+  send_ir_(m);
+}
+
+void HarmonyHub::loop() {
+  IrMsg m;
+  while (g_ir_queue && xQueueReceive(g_ir_queue, &m, 0) == pdTRUE) {
+    // signature stable : durees arrondies a 100 us, CRC-32 sur les 64 premieres
+    uint32_t crc = 0xFFFFFFFF;
+    for (uint16_t i = 0; i < m.n && i < 64; ++i) {
+      uint16_t q = (m.d[i] + 50) / 100;
+      for (uint8_t b : {uint8_t(q & 0xFF), uint8_t(q >> 8)}) {
+        crc ^= b;
+        for (int k = 0; k < 8; ++k) crc = (crc >> 1) ^ (0xEDB88320u & -(crc & 1));
+      }
+    }
+    char code[9];
+    snprintf(code, sizeof(code), "%08X", ~crc);
+    ESP_LOGI(TAG, "Touche : code %s (%u durees, %u kHz)", code, m.n, m.khz);
+    if (last_code_) last_code_->publish_state(code);
+    // le code est publie AVANT l'evenement : le blueprint lit le capteur "dernier code"
+    if (key_event_) key_event_->trigger("touche");
+    if (forward_ir_) send_ir_(m);
+  }
+
+  if (millis() - last_status_ > 1000) {
+    last_status_ = millis();
+    const bool linked = hpPhase >= 4 && (millis() - g_last_rx) < 15000 && g_last_rx != 0;
+    if (connected_ && last_connected_ != (int) linked) {
+      last_connected_ = linked;
+      connected_->publish_state(linked);
+    }
+    if (channel_ && last_channel_ != (int) rfChannel) {
+      last_channel_ = rfChannel;
+      channel_->publish_state(rfChannel);
+    }
+    const int st = hub_state();
+    if (state_ && last_state_ != st) {
+      last_state_ = st;
+      state_->publish_state(st == 2 ? "lie" : st == 1 ? "appairage" : "recherche");
+    }
+  }
+}
+
+}  // namespace harmony_hub
+}  // namespace esphome
+#endif  // USE_ARDUINO

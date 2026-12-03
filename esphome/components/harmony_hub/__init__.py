@@ -1,0 +1,89 @@
+"""Hub Harmony DIY : nRF24L01+ qui se fait passer pour un recepteur Logitech Unifying."""
+import esphome.codegen as cg
+import esphome.config_validation as cv
+from esphome.components import binary_sensor, button, event, remote_transmitter, sensor, text_sensor
+from esphome.const import (
+    CONF_ID,
+    ENTITY_CATEGORY_DIAGNOSTIC,
+    ENTITY_CATEGORY_CONFIG,
+)
+
+CODEOWNERS = ["@oliv2776"]
+AUTO_LOAD = ["binary_sensor", "sensor", "text_sensor", "event", "button"]
+DEPENDENCIES = ["esp32"]
+
+harmony_ns = cg.esphome_ns.namespace("harmony_hub")
+HarmonyHub = harmony_ns.class_("HarmonyHub", cg.Component)
+RepairButton = harmony_ns.class_("RepairButton", button.Button, cg.Parented.template(HarmonyHub))
+TestIrButton = harmony_ns.class_("TestIrButton", button.Button, cg.Parented.template(HarmonyHub))
+
+CONF_CE_PIN = "ce_pin"
+CONF_CSN_PIN = "csn_pin"
+CONF_TRANSMITTER = "transmitter"
+CONF_FORWARD_IR = "forward_ir"
+CONF_CONNECTED = "connected"
+CONF_CHANNEL = "channel"
+CONF_LAST_CODE = "last_code"
+CONF_STATE = "state"
+CONF_KEY = "key"
+CONF_REPAIR = "repair"
+CONF_TEST_IR = "test_ir"
+
+CONFIG_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.declare_id(HarmonyHub),
+        cv.Optional(CONF_CE_PIN, default=4): cv.int_range(0, 39),
+        cv.Optional(CONF_CSN_PIN, default=5): cv.int_range(0, 39),
+        cv.Optional(CONF_TRANSMITTER): cv.use_id(remote_transmitter.RemoteTransmitterComponent),
+        cv.Optional(CONF_FORWARD_IR, default=True): cv.boolean,
+        cv.Optional(CONF_CONNECTED, default={"name": "Télécommande connectée"}): binary_sensor.binary_sensor_schema(
+            device_class="connectivity", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
+        ),
+        cv.Optional(CONF_CHANNEL, default={"name": "Canal radio"}): sensor.sensor_schema(
+            accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:radio-tower"
+        ),
+        cv.Optional(CONF_STATE, default={"name": "État de la liaison"}): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC
+        ),
+        cv.Optional(CONF_LAST_CODE, default={"name": "Dernier code reçu"}): text_sensor.text_sensor_schema(
+            icon="mdi:remote"
+        ),
+        cv.Optional(CONF_KEY, default={"name": "Touche"}): event.event_schema(icon="mdi:gesture-tap-button"),
+        cv.Optional(CONF_REPAIR, default={"name": "Réappairer la télécommande"}): button.button_schema(
+            RepairButton, entity_category=ENTITY_CATEGORY_CONFIG, icon="mdi:link-variant"
+        ),
+        cv.Optional(CONF_TEST_IR, default={"name": "Tester l'émetteur IR"}): button.button_schema(
+            TestIrButton, entity_category=ENTITY_CATEGORY_CONFIG, icon="mdi:led-on"
+        ),
+    }
+).extend(cv.COMPONENT_SCHEMA)
+
+
+async def to_code(config):
+    var = cg.new_Pvariable(config[CONF_ID])
+    await cg.register_component(var, config)
+
+    cg.add_define("HARMONY_CE_PIN", config[CONF_CE_PIN])
+    cg.add_define("HARMONY_CSN_PIN", config[CONF_CSN_PIN])
+    cg.add(var.set_ce_pin(config[CONF_CE_PIN]))
+    cg.add(var.set_csn_pin(config[CONF_CSN_PIN]))
+    cg.add(var.set_forward_ir(config[CONF_FORWARD_IR]))
+    cg.add_library("nrf24/RF24", "1.4.11")
+
+    if CONF_TRANSMITTER in config:
+        tx = await cg.get_variable(config[CONF_TRANSMITTER])
+        cg.add(var.set_transmitter(tx))
+
+    sens = await binary_sensor.new_binary_sensor(config[CONF_CONNECTED])
+    cg.add(var.set_connected_sensor(sens))
+    sens = await sensor.new_sensor(config[CONF_CHANNEL])
+    cg.add(var.set_channel_sensor(sens))
+    sens = await text_sensor.new_text_sensor(config[CONF_STATE])
+    cg.add(var.set_state_sensor(sens))
+    sens = await text_sensor.new_text_sensor(config[CONF_LAST_CODE])
+    cg.add(var.set_last_code_sensor(sens))
+    ev = await event.new_event(config[CONF_KEY], event_types=["touche"])
+    cg.add(var.set_key_event(ev))
+    for key, cls in ((CONF_REPAIR, RepairButton), (CONF_TEST_IR, TestIrButton)):
+        b = await button.new_button(config[key])
+        await cg.register_parented(b, var)
