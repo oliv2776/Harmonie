@@ -75,6 +75,35 @@ Réponse du hub : `{"id":<id>,"code":200,"msg":"OK","data":{}}` (`hal` vérifie
 `ir_send` (début) → `ir_send` (fin) pour chaque appareil, puis diffuse
 `startActivityFinished`.
 
+## Synchronisation de la configuration par radio (étude)
+
+En mode hub, la télécommande synchronise sa configuration par HOT, avec les
+mêmes ressources JSON que par USB (`harmonywebservices/proxy/sync.lua`,
+identique sur la télécommande et sur le hub 4.15.600) :
+
+| Commande (télécommande → hub) | Rôle |
+|---|---|
+| `hot.1.proxy.resource?get` | demander une ressource (`ActivityList`, `DeviceList`, `MapList`, `ProtocolList`, `Settings`, `Context`…) |
+| `hot.1.proxy.resource?put` | renvoyer au hub une ressource modifiée sur la télécommande |
+| `hot.1.data.resource` | transfert de données de ressource |
+
+La réponse attendue porte `statusCode` (200, 304 inchangé, 404…), `etag` et
+`resource` ; sans `statusCode` ni `etag`, la télécommande abandonne la
+synchronisation (« Insufficient parameters in the Response »). Le hub signale
+un changement de configuration par `connect.stateDigest?notify`, ce qui
+déclenche la demande des ressources.
+
+Pour que l'ESP32 serve la configuration :
+
+1. capturer une vraie requête `proxy.resource?get` (synchronisation lancée
+   depuis le menu de la télécommande, hors USB) ;
+2. envoyer des objets HOT plus longs que 27 octets à grande échelle :
+   `DeviceList` fait ~66 Ko, soit ~2 500 paquets en ACK payload, à alimenter
+   en continu (la file actuelle tient 24 trames) ;
+3. stocker les ressources sur l'ESP32 (LittleFS) ou les relayer depuis le Mac ;
+4. émettre des objets à l'initiative du hub (`connect.stateDigest?notify`),
+   alors que l'ESP32 ne fait aujourd'hui que répondre.
+
 ## Reste à faire
 
 - Décoder le format binaire qui suit `/ir/ir_send` et émettre le code IR

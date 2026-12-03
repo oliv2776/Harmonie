@@ -116,9 +116,10 @@ harmony://Account/<compte>/Remote/<id>/Settings
 harmony://Remote/<id>/Context
 ```
 
-**C'est la découverte centrale : la télécommande DEMANDE sa configuration,
-elle ne la fournit pas.** Elle ne contient donc pas de copie interrogeable, et
-il est impossible de la relire — pour quelque logiciel que ce soit.
+**C'est la découverte centrale : pendant une synchronisation, la télécommande
+DEMANDE sa configuration, elle ne la fournit pas.** Elle en garde pourtant une
+copie locale (ressources JSON + `index.json` d'`etag`), et une partie est
+relisible par l'API de la télécommande : voir §10.
 
 ### Répondre à une demande
 
@@ -216,7 +217,9 @@ protocoles.
 | Lire ses demandes | ✅ | six `verb: get` avec `etag` |
 | **Répondre avec nos ressources** | ✅ | six ressources servies |
 | Écrire une configuration | ✅ | 50 morceaux sur 50 |
-| Lire la configuration depuis la télécommande | ❌ **impossible** | elle la demande, ne la fournit pas |
+| Relire les activités | ✅ | `harmony.engine?getallactivities` (§10) |
+| Relire l'état et la version de la configuration | ✅ | `connect.statedigest?get`, `harmony.engine?getconfighash` (§10) |
+| Relire la configuration complète (appareils, codes) | ❌ | `harmony.engine?config` répond 500 ; `proxy.resource?get` interroge le « serveur », pas le stockage local |
 
 
 ---
@@ -270,6 +273,64 @@ Le même mécanisme suffit à être autonome :
 
 C'est exactement ce que fait le répondeur de `SourcesFull/Repondeur.swift` : il
 reprend l'`etag` demandé et renvoie la ressource correspondante.
+
+---
+
+## 10. L'API de la télécommande sur `/sys/hlapi` (relevé du 3 décembre 2026)
+
+La liste des commandes vient de `opt/luaworks/tasks/apilistener.lua` dans le
+firmware 4.15.330. Une commande `domaine.objet?verbe` s'écrit
+`vnd.logitech.<domaine>/vnd.logitech.<domaine>.<objet>?<verbe>` pour
+`harmony.*`, et `vnd.logitech.<domaine>/vnd.logitech.<objet>?<verbe>` pour
+`setup.*`, `proxy.*` et `connect.*` (forme des traces officielles). Les
+paramètres suivent en `&nom=valeur`, valeur encodée en URL. La réponse se lit
+ensuite dans `/sys/hlapi`, préfixée de `Response,`.
+
+### Essais en lecture seule sur le matériel
+
+| Commande | Résultat |
+|---|---|
+| `vnd.logitech.harmony/vnd.logitech.harmony.engine?getallactivities` | ✅ 200 : activités avec `Id-`, `Name`, `Type`, `ImageKey`, `BaseImageUri`, `enterActions` |
+| `vnd.logitech.harmony/vnd.logitech.harmony.engine?getconfighash` | ✅ 200 : concaténation des `etag` des ressources |
+| `vnd.logitech.connect/vnd.logitech.statedigest?get` | ✅ 200 : `configVersion`, `activityId`, `syncStatus`, fuseau horaire, compte |
+| `vnd.logitech.setup/vnd.logitech.account?isprovisioned` | ✅ 200 : statut de provisionnement (et adresse du compte) |
+| `vnd.logitech.harmony/vnd.logitech.harmony.engine?getcurrentactivity` | ✅ réponse vide hors activité |
+| `vnd.logitech.harmony/vnd.logitech.harmony.engine?config` | ❌ 500 `Server Error` (échec de chargement du compte dans `config.lua`) |
+| `vnd.logitech.proxy/vnd.logitech.resource?get&requests=<JSON>` | 200 sans résultat : déclenche une récupération auprès du « serveur » (mécanisme proxy), ne lit pas le stockage local. Sans `requests` : 504 `Insufficient arguments` |
+
+### Autres commandes déclarées (non testées)
+
+- **configuration** : `proxy.resource?get`, `proxy.resource?put`,
+  `setup.sync?begin`, `setup.sync?end`, `setup.sync?deleteresources`,
+  `setup.sync?contentchanged`, `setup.syncremotechanges`, `setup.configchanged`,
+  `connect.jsonfiletransfer?get`, `connect.jsonfiletransfer?put` ;
+- **moteur** : `harmony.engine?startactivity`, `?changechannel`,
+  `?setcommand`, `?helpdiscretes`, `?allpoweron`, `?gettime`,
+  `harmony.activityengine?runactivity` ;
+- **touches** : `control.button?press`, `?release`, `?hold`, `?fire` ;
+- **système** : `connect.sysinfo?get`, `connect.deviceinfo?get`,
+  `connect.rf?info`, `connect.rf?pair`, `harmony.system?systeminfo`,
+  `harmony.log?*`, `harmony.firmware?*`, `harmony.manualsync?*`.
+
+### Stockage local
+
+`harmonywebservices/core/resourcemanager.lua` enregistre chaque ressource
+synchronisée (`ActivityList.json`, `DeviceList.json`, `MapList.json`,
+`ProtocolList`, `Settings`, `Context`, `Favorites`, `AutomationConfig`…) dans
+un dossier `resources/`, avec un `index.json` qui associe à chacune son type
+MIME et son `etag`. Des exemples complets figurent dans le firmware
+(`opt/luadraws/appscommon/test/data/`). Aucune signature n'a été trouvée : seul
+l'`etag` identifie une version.
+
+### Icônes d'activité
+
+Une activité porte `BaseImageUri` + `ImageKey` (ex.
+`https://rcbu-prod-ssl-amr.myharmony.com/` + `Activity/<GUID>.png`). Si
+l'icône n'est pas une des 114 icônes intégrées
+(`appscommon/asset/juniperactivity/`), la télécommande réclame l'image et sa
+variante `_small.png` à l'hôte pendant la synchronisation, comme le fond
+d'écran (`Documentation/FOND-ECRAN.md`). Une icône personnalisée devrait donc
+pouvoir être servie par l'application elle-même (à vérifier sur le matériel).
 
 ---
 
