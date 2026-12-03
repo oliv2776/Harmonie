@@ -217,29 +217,54 @@ class HarmoniePanel extends HTMLElement {
     if (!r.ok) throw new Error("archive " + r.status);
     return r.json();
   }
-  _addHaDevice() {
-    const st = (this._hass && this._hass.states) || {}, q = (this._haq || "").toLowerCase();
-    const DOM = { light: "Lumière", switch: "Prise / interrupteur", scene: "Scène", script: "Script", fan: "Ventilateur", cover: "Volet", input_boolean: "Interrupteur virtuel", climate: "Thermostat" };
-    const ents = Object.keys(st).filter(e => DOM[e.split(".")[0]]).map(e => [e, (st[e].attributes || {}).friendly_name || e])
-      .filter(([e, n]) => (e + " " + n).toLowerCase().includes(q)).sort((a, b) => a[1].localeCompare(b[1])).slice(0, 80);
-    const box = h("div", { class: "pl" }, ...ents.map(([e, n]) => h("button", { class: "pi", onclick: () => this._pickHa(e, n) }, n + " · " + e)));
-    const i = h("input", { value: this._haq || "", placeholder: "Chercher (ex. salon)", "aria-label": "Chercher une entité" });
-    i.addEventListener("input", () => { this._haq = i.value; this._render(); const n = this.shadowRoot.querySelector("input[aria-label='Chercher une entité']"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } });
-    return h("section", { class: "card" }, h("h3", {}, "Ajouter une entité Home Assistant"),
-      h("p", { class: "mut" }, "Lumières, prises, scènes, scripts, ventilateurs, volets. Les ordres passeront par Home Assistant quand le hub sera synchronisé."),
-      Object.keys(st).length ? [i, ents.length ? box : h("p", { class: "mut" }, "Aucune entité trouvée.")] : h("p", { class: "mut" }, "Entités indisponibles (Home Assistant non joint)."),
-      h("button", { class: "danger", onclick: () => { this._adding = false; this._haq = ""; this._render(); } }, "Annuler"));
+  _haEntities() {
+    const H = this._hass || {}, st = H.states || {}, reg = H.entities || {}, dv = H.devices || {}, ar = H.areas || {};
+    return Object.keys(st).filter(e => HA_DOM[e.split(".")[0]] && !(reg[e] && (reg[e].hidden || reg[e].entity_category))).map(e => {
+      const r = reg[e] || {}, d = dv[r.device_id] || {}, aid = r.area_id || d.area_id || "";
+      return { id: e, name: (st[e].attributes || {}).friendly_name || e, dom: e.split(".")[0], area: aid, areaName: (ar[aid] || {}).name || "Sans pièce" };
+    });
   }
-  _pickHa(entity, name) {
+  _addHaDevice() {
+    const F = this._haf = this._haf || { area: "", dom: "", q: "", sel: new Set() };
+    const all = this._haEntities(), done = new Set(this._cfg.devices.map(d => d.ha_entity));
+    const match = e => (!F.area || e.area === (F.area === "__none" ? "" : F.area)) && (!F.dom || e.dom === F.dom) && (e.name + " " + e.id).toLowerCase().includes(F.q.toLowerCase());
+    const chip = (label, on, fn) => h("button", { class: "chip" + (on ? " on" : ""), onclick: fn }, label);
+    const areas = [...new Map(all.map(e => [e.area, e.areaName])).entries()].sort((a, b) => (a[0] ? 0 : 1) - (b[0] ? 0 : 1) || a[1].localeCompare(b[1]));
+    const doms = Object.keys(HA_DOM).filter(d => all.some(e => e.dom === d));
+    const set = (k, v) => { F[k] = v; this._render(); };
+    const box = h("div", { class: "hal" }), btn = h("button", { class: "pri", onclick: () => {
+      all.filter(e => F.sel.has(e.id)).forEach(e => this._cfg.devices.push(this._mkHa(e.id, e.name)));
+      this._adding = false; this._haf = null; this._save(); } }, "");
+    const fill = () => {
+      const rows = all.filter(match), groups = new Map();
+      rows.forEach(e => { if (!groups.has(e.areaName)) groups.set(e.areaName, []); groups.get(e.areaName).push(e); });
+      const keys = [...groups.keys()].sort((a, b) => (a === "Sans pièce") - (b === "Sans pièce") || a.localeCompare(b));
+      box.replaceChildren(...(keys.length ? keys.map(g => h("div", {}, h("h4", {}, g), ...groups.get(g).sort((a, b) => a.name.localeCompare(b.name)).map(e => {
+        const c = h("input", { type: "checkbox", checked: F.sel.has(e.id) || done.has(e.id), disabled: done.has(e.id) });
+        c.addEventListener("change", () => { if (c.checked) F.sel.add(e.id); else F.sel.delete(e.id); fill(); });
+        return h("label", { class: "chk" }, c, e.name, h("small", {}, done.has(e.id) ? "déjà ajouté" : HA_DOM[e.dom]));
+      }))) : [h("p", { class: "mut" }, "Aucune entité ne correspond.")]));
+      btn.textContent = F.sel.size ? "Ajouter " + F.sel.size + " appareil(s)" : "Sélectionne des entités"; btn.disabled = !F.sel.size;
+    };
+    const q = h("input", { value: F.q, placeholder: "Chercher (ex. salon, lampe)", "aria-label": "Chercher une entité" });
+    q.addEventListener("input", () => { F.q = q.value; fill(); });
+    fill();
+    if (!all.length) return h("section", { class: "card wide" }, h("h3", {}, "Entités Home Assistant"), h("p", { class: "mut" }, "Aucune entité disponible (Home Assistant non joint)."),
+      h("button", { class: "danger", onclick: () => { this._adding = false; this._render(); } }, "Annuler"));
+    return h("section", { class: "card wide" }, h("h3", {}, "Entités Home Assistant"), q,
+      h("small", {}, "Pièce"), h("div", { class: "chips" }, chip("Toutes", !F.area, () => set("area", "")), ...areas.map(([id, n]) => chip(n, F.area === (id || "__none"), () => set("area", id || "__none")))),
+      h("small", {}, "Type"), h("div", { class: "chips" }, chip("Tous", !F.dom, () => set("dom", "")), ...doms.map(d => chip(HA_DOM[d], F.dom === d, () => set("dom", d)))),
+      box, h("div", { class: "wnav" }, h("button", { class: "danger", onclick: () => { this._adding = false; this._haf = null; this._render(); } }, "Annuler"), btn));
+  }
+  _mkHa(entity, name) {
     const dom = entity.split(".")[0];
     const C = { light: ["Allumer", "Éteindre", "Basculer", "Luminosité +", "Luminosité -"], scene: ["Activer"], script: ["Lancer"], cover: ["Ouvrir", "Fermer", "Stop"],
       fan: ["Allumer", "Éteindre", "Basculer"], switch: ["Allumer", "Éteindre", "Basculer"], input_boolean: ["Allumer", "Éteindre", "Basculer"], climate: ["Allumer", "Éteindre"] }[dom] || ["Allumer", "Éteindre"];
     const svc = { "Allumer": "turn_on", "Éteindre": "turn_off", "Basculer": "toggle", "Activer": "turn_on", "Lancer": "turn_on", "Ouvrir": "open_cover", "Fermer": "close_cover", "Stop": "stop_cover", "Luminosité +": "brightness_up", "Luminosité -": "brightness_down" };
     const on = C.find(c => ["Allumer", "Activer", "Lancer", "Ouvrir"].includes(c)), off = C.find(c => ["Éteindre", "Fermer"].includes(c));
-    this._cfg.devices.push({ id: uid(), name, maker: "Home Assistant", model: entity, type: "ha", ha_entity: entity,
+    return { id: uid(), name, maker: "Home Assistant", model: entity, type: "ha", ha_entity: entity,
       commands: C.map(c => ({ name: c, keycode: "ha:" + dom + "." + svc[c] })), inputs: [],
-      power: { type: off ? "discrete" : "", on: on ? [on] : [], off: off ? [off] : [], toggle: C.includes("Basculer") ? ["Basculer"] : [] } });
-    this._adding = false; this._haq = ""; this._save();
+      power: { type: off ? "discrete" : "", on: on ? [on] : [], off: off ? [off] : [], toggle: C.includes("Basculer") ? ["Basculer"] : [] } };
   }
   _addDevice() {
     const A = this._ar = this._ar || { q: "", mq: "", makers: null, maker: null, models: null, pick: null, busy: "", err: "" };
@@ -352,10 +377,12 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .set{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px}.inl{display:flex;align-items:center;gap:4px}.inl input{flex:1}
 .pl{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px}.pi{text-align:left;background:none;border:0;border-bottom:1px solid var(--divider-color);padding:10px 12px;min-height:44px;color:inherit;cursor:pointer}.pi:hover{background:var(--secondary-background-color)}
 .igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:360px;overflow:auto}.ib{background:var(--secondary-background-color);border:2px solid transparent;border-radius:10px;padding:4px;cursor:pointer;min-height:52px}.ib.on{border-color:var(--primary-color)}.oi{border-radius:10px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--divider-color);border-radius:99px;background:none;padding:0 14px;min-height:40px;color:inherit;cursor:pointer}.chip.on{background:var(--primary-color);color:#fff;border-color:transparent}.hal{max-height:400px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px;padding:0 12px}.hal h4{margin:12px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color)}.hal .chk small{margin-left:auto}
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;
 const ARCHIVE = "https://raw.githubusercontent.com/pickysysadmin/logitech-harmony-ir-archive/main/";
+const HA_DOM = { light: "Lumières", switch: "Prises", scene: "Scènes", script: "Scripts", fan: "Ventilateurs", cover: "Volets", input_boolean: "Interrupteurs virtuels", climate: "Thermostats" };
 const DEVTYPES = { ha: "Home Assistant", 1: "Téléviseur", 2: "Magnétoscope", 3: "Lecteur CD", 4: "Lecteur DVD / Blu-ray" };
 if (!customElements.get("harmonie-panel")) customElements.define("harmonie-panel", HarmoniePanel);
 class HarmonieCard extends HTMLElement {
