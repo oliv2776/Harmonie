@@ -7,11 +7,8 @@ const ICONS = {
   film: "M3 4h18v16H3zM7 4v16M17 4v16",
   lamp: "M9 18h6M10 21h4M12 3a6 6 0 00-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0012 3z",
 };
-// Types d'activité reconnus par la télécommande (Harmony Full : TypesActivite) ; le type fixe l'icône affichée.
-const TYPES = { 1: "Regarder la télévision", 2: "Regarder un DVD", 3: "Jouer", 4: "Écouter de la musique", 5: "Personnalisée",
-  8: "Appel vidéo", 9: "Regarder Apple TV", 10: "Regarder Roku", 11: "PC à la télévision", 12: "Smart TV",
-  13: "Regarder Fire TV", 14: "Écouter Sonos", 15: "Regarder une application", 16: "Écouter des enceintes" };
-const TYPE_ICON = { 1: "tv", 2: "film", 3: "pad", 4: "music", 5: "lamp", 14: "music", 16: "music" };
+// Icônes officielles des activités (113, extraites de l'application Logitech) : le champ Icon d'une activité est le GUID de l'icône.
+const ICONS_BASE = "https://raw.githubusercontent.com/oliv2776/Harmonie/full-natif/Resources/icones/";
 // Réglages de la télécommande (champs « Settings » de la configuration)
 const BOOLS = { TwelveHourClock: "Horloge 12 heures", IsWiFiEnabled: "Wi-Fi", ScreenLockFlag: "Verrouillage de l'écran",
   EditLock: "Verrouillage de l'édition", HapticFlag: "Retour haptique", AccelFlag: "Capteur de mouvement",
@@ -19,7 +16,6 @@ const BOOLS = { TwelveHourClock: "Horloge 12 heures", IsWiFiEnabled: "Wi-Fi", Sc
 const NUMS = { ScreenBrightness: "Luminosité de l'écran", KeyBrightness: "Luminosité des touches",
   ScreenTimeout: "Délai d'extinction de l'écran", HapticEffect: "Effet haptique" };
 const uid = () => Math.random().toString(36).slice(2, 10);
-const iconOf = a => TYPE_ICON[a.type] || "tv";
 
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -66,7 +62,7 @@ class HarmoniePanel extends HTMLElement {
       try { this._cfg = JSON.parse(localStorage.getItem("harmonie-apercu")); } catch (_) {}
       this._cfg = this._cfg || { devices: [], activities: [], pending: false };
     }
-    migrate(this._cfg); this._render();
+    migrate(this._cfg); this._render(); this._loadIcons();
   }
   async _save() {
     if (this._local) {
@@ -101,33 +97,44 @@ class HarmoniePanel extends HTMLElement {
     const c = this._cfg, sel = c.activities.find(a => a.id === this._sel);
     const grid = h("div", { class: "grid" }, ...c.activities.map(a =>
       h("button", { class: "tile" + (a === sel ? " sel" : ""), onclick: () => { this._sel = a.id; this._render(); } },
-        h("span", { class: "ico" }, icon(iconOf(a))), h("b", {}, a.name), h("small", {}, a.steps.length + " étape(s)"))),
+        h("span", { class: "ico" }, this._actIcon(a, 46)), h("b", {}, a.name), h("small", {}, a.steps.length + " étape(s)"))),
       h("button", { class: "tile", onclick: () => this._newActivity() }, h("span", { class: "ico alt" }, icon("lamp")), h("b", {}, "Ajouter une activité")));
     return h("div", { class: "split" }, grid, sel ? this._actEditor(sel) : h("p", { class: "mut" }, "Choisis une activité."));
   }
+  async _loadIcons() {
+    if (this._icons || this._iconsBusy) return;
+    this._iconsBusy = true;
+    try { this._icons = await (await fetch(ICONS_BASE + "index.json")).json(); } catch (e) { this._icons = []; }
+    this._iconsBusy = false; this._render();
+  }
+  _actIcon(a, size) {
+    const ic = (this._icons || []).find(i => i.guid.toLowerCase() === (a.icon || "").toLowerCase());
+    return ic ? h("img", { src: ICONS_BASE + ic.fichier, width: size, height: size, alt: "", class: "oi" }) : icon("lamp", 26);
+  }
+  _iconGrid(current, onpick) {
+    if (!this._icons) return h("p", { class: "mut" }, "Chargement des icônes…");
+    if (!this._icons.length) return h("p", { class: "err" }, "Icônes injoignables (internet requis).");
+    return h("div", { class: "igrid" }, ...this._icons.map(i => h("button", { class: "ib" + (current && current.toLowerCase() === i.guid.toLowerCase() ? " on" : ""), "aria-label": "Icône " + i.fichier, onclick: () => onpick(i.guid) },
+      h("img", { src: ICONS_BASE + i.fichier, width: 44, height: 44, alt: "", loading: "lazy" }))));
+  }
   _newActivity() {
-    this._wiz = { step: 1, type: 0, name: "", devices: [], channel: "", volume: "", inputs: {} };
+    this._wiz = { step: 1, name: "", icon: "", devices: [], channel: "", volume: "", inputs: {} };
     this._render();
   }
-  // Assistant de création, dans l'esprit de l'application officielle :
-  // type → nom → appareils → chaînes/volume/entrées → test → fin.
   _wizard() {
     const w = this._wiz, N = 6, dev = id => this._cfg.devices.find(d => d.id === id);
-    const titles = ["Type d'activité", "Nom de l'activité", "Appareils utilisés", "Chaînes, volume et entrées", "Test", "Récapitulatif"];
+    const titles = ["Nom de l'activité", "Icône", "Appareils utilisés", "Chaînes, volume et entrées", "Test", "Récapitulatif"];
     let nextBtn;
-    const ok = () => (w.step === 1 ? !!w.type : w.step === 2 ? !!w.name.trim() : w.step === 3 ? w.devices.length > 0 : true);
+    const ok = () => (w.step === 1 ? !!w.name.trim() : w.step === 3 ? w.devices.length > 0 : true);
     nextBtn = h("button", { class: "pri", disabled: !ok(), onclick: () => { if (w.step === N) this._finishWizard(); else { w.step++; this._render(); } } }, w.step === N ? "Terminer" : w.step === 5 ? "Passer" : "Suivant");
     const back = h("button", { class: "danger", onclick: () => { if (w.step === 1) this._wiz = null; else w.step--; this._render(); } }, w.step === 1 ? "Annuler" : "Retour");
     let body;
     if (w.step === 1) {
-      body = h("div", { class: "grid" }, ...Object.entries(TYPES).map(([k, l]) => h("button", { class: "tile" + (w.type === +k ? " sel" : ""),
-        onclick: () => { w.type = +k; this._render(); } },
-        h("span", { class: "ico" }, icon(TYPE_ICON[k] || "tv")), h("b", {}, l))));
-    } else if (w.step === 2) {
       const i = h("input", { value: w.name, "aria-label": "Nom de l'activité", maxlength: 80 });
       i.addEventListener("input", () => { w.name = i.value; nextBtn.disabled = !ok(); });
-      body = h("section", { class: "card" }, h("label", {}, "Donne un nom à l'activité", i),
-        h("p", { class: "mut" }, "L'icône affichée sur la télécommande dépend du type : " + TYPES[w.type] + "."));
+      body = h("section", { class: "card" }, h("label", {}, "Nom de l'activité", i));
+    } else if (w.step === 2) {
+      body = h("section", { class: "card wide" }, h("p", { class: "mut" }, "Choisis l'icône affichée sur la télécommande (facultatif)."), this._iconGrid(w.icon, g => { w.icon = g; this._render(); }));
     } else if (w.step === 3) {
       body = h("section", { class: "card" }, h("p", {}, "Sélectionne uniquement les appareils nécessaires à cette activité."),
         this._cfg.devices.length ? this._cfg.devices.map(d => {
@@ -152,7 +159,7 @@ class HarmoniePanel extends HTMLElement {
         h("p", { class: "mut" }, "Test impossible pour l'instant : le hub n'envoie pas encore les ordres infrarouge. Tu peux passer cette étape."));
     } else {
       const n = id => dev(id).name;
-      body = h("section", { class: "card wide" }, h("h3", {}, w.name), h("p", { class: "mut" }, TYPES[w.type]),
+      body = h("section", { class: "card wide" }, h("h3", {}, w.name), w.icon ? this._actIcon({ icon: w.icon }, 56) : null,
         h("ol", {}, ...w.devices.map(id => h("li", {}, n(id) + (w.inputs[id] ? " · entrée " + w.inputs[id] : "") +
           (w.channel === id ? " · chaînes" : "") + (w.volume === id ? " · volume" : "")))),
         h("p", { class: "mut" }, "Les modifications seront envoyées à la télécommande à la prochaine synchronisation."));
@@ -163,14 +170,13 @@ class HarmoniePanel extends HTMLElement {
     const w = this._wiz, steps = [];
     const pw = d => { const p = d.power || {}; return (p.type === "discrete" && p.on && p.on[0]) || (p.toggle && p.toggle[0]) || "Power"; };
     w.devices.forEach(id => { steps.push({ device: id, command: pw(this._cfg.devices.find(d => d.id === id)) }); if ((w.inputs[id] || "").trim()) steps.push({ device: id, command: "Input " + w.inputs[id].trim() }); });
-    const a = { id: uid(), name: w.name.trim(), type: w.type, steps, roles: { channel: w.channel, volume: w.volume } };
+    const a = { id: uid(), name: w.name.trim(), type: 5, icon: w.icon, steps, roles: { channel: w.channel, volume: w.volume } };
     this._cfg.activities.push(a); this._sel = a.id; this._wiz = null; this._save();
   }
   _actEditor(a) {
     const name = h("input", { value: a.name, "aria-label": "Nom de l'activité", maxlength: 80 });
     name.addEventListener("change", () => { a.name = name.value; this._save(); });
-    const type = h("select", { "aria-label": "Type d'activité" }, ...Object.entries(TYPES).map(([k, l]) => h("option", { value: k, selected: +k === a.type }, l)));
-    type.addEventListener("change", () => { a.type = +type.value; this._save(); });
+    const chg = h("button", { class: "danger", onclick: () => { this._pickIcon = !this._pickIcon; this._render(); } }, this._pickIcon ? "Fermer les icônes" : "Changer l'icône");
     const steps = h("ol", {}, ...a.steps.map((s, i) => {
       const d = this._cfg.devices.find(x => x.id === s.device);
       const cmd = h("input", { value: s.command, "aria-label": "Commande", maxlength: 80, list: "cmds-" + i });
@@ -184,7 +190,7 @@ class HarmoniePanel extends HTMLElement {
     const pick = h("select", { "aria-label": "Ajouter une étape" }, h("option", { value: "" }, "Ajouter une étape (appareil)…"),
       ...this._cfg.devices.map(d => h("option", { value: d.id }, d.name)));
     pick.addEventListener("change", () => { if (pick.value) { const d = this._cfg.devices.find(x => x.id === pick.value), pw = d.power || {}; a.steps.push({ device: pick.value, command: (pw.type === "discrete" && pw.on && pw.on[0]) || (pw.toggle && pw.toggle[0]) || "Power" }); this._save(); } });
-    return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("label", {}, "Type (fixe l'icône sur la télécommande)", type),
+    return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("div", { class: "inl" }, this._actIcon(a, 56), chg), this._pickIcon ? this._iconGrid(a.icon, g => { a.icon = g; this._pickIcon = false; this._save(); }) : null,
       h("h3", {}, "Séquence d'allumage"), steps, pick,
       h("button", { class: "danger", onclick: () => { this._cfg.activities = this._cfg.activities.filter(x => x !== a); this._sel = null; this._save(); } }, "Supprimer l'activité"));
   }
@@ -319,6 +325,7 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--divider-color)}.row div{display:flex;flex-direction:column;gap:4px;flex:1}
 .set{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px}.inl{display:flex;align-items:center;gap:4px}.inl input{flex:1}
 .pl{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px}.pi{text-align:left;background:none;border:0;border-bottom:1px solid var(--divider-color);padding:10px 12px;min-height:44px;color:inherit;cursor:pointer}.pi:hover{background:var(--secondary-background-color)}
+.igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:360px;overflow:auto}.ib{background:var(--secondary-background-color);border:2px solid transparent;border-radius:10px;padding:4px;cursor:pointer;min-height:52px}.ib.on{border-color:var(--primary-color)}.oi{border-radius:10px}
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;

@@ -25,6 +25,7 @@ ACTIVITY_TYPES = {1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 BOOL_SETTINGS = {"TwelveHourClock", "IsWiFiEnabled", "ScreenLockFlag", "EditLock",
                  "HapticFlag", "AccelFlag", "TimeZoneFlag"}
 NUM_SETTINGS = {"ScreenBrightness", "KeyBrightness", "ScreenTimeout", "HapticEffect"}
+GUID = re.compile(r"^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$")
 B64 = re.compile(r"^[A-Za-z0-9+/=]*$")
 MAX_COMMANDS = 400
 MAX_KEYCODE = 160
@@ -66,7 +67,8 @@ def _clean(cfg: dict) -> dict:
             roles = a.get("roles") if isinstance(a.get("roles"), dict) else {}
             roles = {k: (_txt(roles.get(k)) if _txt(roles.get(k)) in ids else "") for k in ("channel", "volume")}
             acts.append({"id": _txt(a["id"]), "name": _txt(a["name"]),
-                         "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps, "roles": roles})
+                         "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps, "roles": roles,
+                         "icon": a["icon"] if isinstance(a.get("icon"), str) and GUID.match(a["icon"]) else ""})
     settings = {}
     for k, v in (cfg.get("settings") or {}).items():
         if k in BOOL_SETTINGS and v in ("true", "false"):
