@@ -16,6 +16,12 @@ MAX_DEFLATE = 262144   # limite du hub
 MAX_RESSOURCES = 12
 
 
+
+def _int32(v: int) -> int:
+    """Les actions ESPHome n'acceptent que des entiers signés 32 bits ; le hub
+    reconvertit en non signé (static_cast<uint32_t>)."""
+    return v - (1 << 32) if v >= (1 << 31) else v
+
 def nom_ressource(uri: str) -> str:
     """Meme regle que resNomDepuisUri : dernier segment du chemin, sans requete."""
     if "HomeAutomationService/Config" in uri:
@@ -38,7 +44,7 @@ def preparer(ressource: dict, max_age: int = 60) -> dict:
     if len(etag) >= 48:
         raise ValueError("etag trop long pour le hub")
     return {"nom": nom_ressource(ressource["uri"]), "etag": etag, "hetag": etag, "max_age": max_age,
-            "def_len": len(d), "raw_len": len(brut), "adler": zlib.adler32(brut), "deflate": d}
+            "def_len": len(d), "raw_len": len(brut), "adler": _int32(zlib.adler32(brut)), "deflate": d}
 
 
 def morceaux(p: dict, taille: int = MORCEAU) -> list[tuple[int, str]]:
