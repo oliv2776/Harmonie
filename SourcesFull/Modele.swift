@@ -42,9 +42,13 @@ struct Activite: Identifiable, Codable, Hashable {
     var idOrigine: Int?
     /// Identifiant de l'icône officielle choisie (champ `Icon` de Logitech).
     var icone: String?
+    /// Image personnalisée (nom de fichier dans `images/`, ex. `activite-1a2b3c4d.png`).
+    /// Transmise par `ImageKey` : la télécommande la réclame à l'hôte pendant la
+    /// synchronisation, et `Repondeur` la sert depuis le Mac (sans Logitech).
+    var imagePerso: String?
     var etapes: [Etape] = []
 
-    enum CodingKeys: String, CodingKey { case id, nom, type, etapes, idOrigine, icone }
+    enum CodingKeys: String, CodingKey { case id, nom, type, etapes, idOrigine, icone, imagePerso }
 }
 
 extension Activite {
@@ -56,6 +60,12 @@ extension Activite {
         nom = try c.decode(String.self, forKey: .nom)
         type = try c.decodeIfPresent(Int.self, forKey: .type) ?? 9
         etapes = try c.decodeIfPresent([Etape].self, forKey: .etapes) ?? []
+        // Sans ces deux champs, un redémarrage de l'application faisait perdre
+        // le lien avec la configuration d'origine : à l'écriture suivante, plus
+        // aucune activité ne servait de modèle et la liste envoyée était vide.
+        idOrigine = try c.decodeIfPresent(Int.self, forKey: .idOrigine)
+        icone = try c.decodeIfPresent(String.self, forKey: .icone)
+        imagePerso = try c.decodeIfPresent(String.self, forKey: .imagePerso)
     }
 }
 
@@ -537,6 +547,62 @@ final class Modele: ObservableObject {
                               : "Icône choisie (\(guid!.prefix(8))…)"
     }
 
+    /// Image personnalisée d'une activité : redimensionnée aux formats de la
+    /// télécommande (70×70 et vignette 40×40, PNG avec transparence, relevés
+    /// dans `appscommon/asset/juniperactivity/` du firmware), puis rangée dans
+    /// `images/` où `Repondeur` la servira pendant la synchronisation.
+    func definirImagePerso(_ id: UUID, chemin: String) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        guard let source = NSImage(contentsOfFile: chemin) else {
+            journal = "Image illisible : \(chemin)"; return
+        }
+        func png(_ cote: CGFloat) -> Data? {
+            let cible = NSImage(size: NSSize(width: cote, height: cote))
+            cible.lockFocus()
+            NSGraphicsContext.current?.imageInterpolation = .high
+            // Rogné au centre pour garder des proportions carrées.
+            let s = source.size, c = min(s.width, s.height)
+            source.draw(in: NSRect(x: 0, y: 0, width: cote, height: cote),
+                        from: NSRect(x: (s.width - c) / 2, y: (s.height - c) / 2, width: c, height: c),
+                        operation: .copy, fraction: 1)
+            cible.unlockFocus()
+            guard let tiff = cible.tiffRepresentation,
+                  let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+            return bitmap.representation(using: .png, properties: [:])
+        }
+        guard let grande = png(70), let petite = png(40) else {
+            journal = "Conversion de l'image impossible."; return
+        }
+        retirerFichiersImage(activites[i].imagePerso)
+        let base = "activite-\(UUID().uuidString.prefix(8).lowercased())"
+        let dossier = Repondeur.dossierImages
+        try? grande.write(to: dossier.appendingPathComponent("\(base).png"))
+        try? petite.write(to: dossier.appendingPathComponent("\(base)_small.png"))
+        activites[i].imagePerso = "\(base).png"
+        journal = "Image personnalisée : \(base).png (transmise à la prochaine synchronisation)."
+    }
+
+    func retirerImagePerso(_ id: UUID) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        retirerFichiersImage(activites[i].imagePerso)
+        activites[i].imagePerso = nil
+        journal = "Image personnalisée retirée."
+    }
+
+    private func retirerFichiersImage(_ nom: String?) {
+        guard let nom else { return }
+        let base = (nom as NSString).deletingPathExtension
+        for f in ["\(base).png", "\(base)_small.png"] {
+            try? FileManager.default.removeItem(at: Repondeur.dossierImages.appendingPathComponent(f))
+        }
+    }
+
+    /// Image personnalisée (taille normale) pour l'affichage dans l'application.
+    func imagePerso(de activite: Activite) -> NSImage? {
+        guard let nom = activite.imagePerso else { return nil }
+        return NSImage(contentsOf: Repondeur.dossierImages.appendingPathComponent(nom))
+    }
+
     func renommerActivite(_ index: Int, _ nom: String) {
         guard index >= 0, index < activites.count else { return }
         activites[index].nom = nom
@@ -650,6 +716,7 @@ final class Modele: ObservableObject {
                     a["Icon"] = notre.icone
                         ?? type?.icone
                         ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+                    Modele.appliquerImage(notre, a: &a)
                     restantes.append(a)
                 }
                 liste = restantes
@@ -672,6 +739,7 @@ final class Modele: ObservableObject {
                         clone["Icon"] = activite.icone
                             ?? type?.icone
                             ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+                        Modele.appliquerImage(activite, a: &clone)
                         let ordre = (liste.compactMap { $0["ActivityOrder"] as? Int }.max() ?? 0) + 1
                         clone["ActivityOrder"] = ordre
                         let maintenant = Int(Date().timeIntervalSince1970 * 1000)
@@ -884,5 +952,31 @@ extension Modele {
         guard let i = appareils.firstIndex(where: { $0.id == id }) else { return }
         appareils[i].fabricant = fabricant
         appareils[i].modele = modele
+    }
+}
+
+// MARK: - Image personnalisée dans ActivityList
+
+extension Modele {
+    /// Base d'URI des images d'activité. La télécommande demande à l'hôte
+    /// `BaseImageUri + ImageKey` pendant la synchronisation ; `Repondeur` sert le
+    /// fichier depuis `images/` d'après son seul nom, aucun accès réseau n'a donc
+    /// lieu. On garde la forme des URI Logitech, déjà acceptée par la
+    /// télécommande pour le fond d'écran.
+    static let baseImagesActivite = "https://rcbu-prod-ssl-amr.myharmony.com/"
+
+    /// Renseigne `ImageKey` / `BaseImageUri` d'une activité de `ActivityList`.
+    /// - image personnalisée : `Activity/<fichier>.png` ;
+    /// - icône officielle choisie explicitement : l'image éventuelle est retirée,
+    ///   sinon elle masquerait l'icône (`ImageKey` est prioritaire sur `Icon`) ;
+    /// - sinon l'activité garde son image d'origine.
+    static func appliquerImage(_ activite: Activite, a: inout [String: Any]) {
+        if let nom = activite.imagePerso {
+            a["ImageKey"] = "Activity/\(nom)"
+            a["BaseImageUri"] = baseImagesActivite
+        } else if activite.icone != nil || activite.idOrigine == nil {
+            a["ImageKey"] = NSNull()
+            a["BaseImageUri"] = NSNull()
+        }
     }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 // MARK: - Fenêtre principale
 
@@ -440,7 +441,8 @@ struct VueActivites: View {
                           action: { ajout = true }) {
                 ForEach(modele.activites) { activite in
                     LigneListe(symbole: TypesActivite(rawValue: activite.type)?.symbole ?? "play.circle",
-                               image: IconesActivite.icone(pour: activite.icone
+                               image: modele.imagePerso(de: activite)
+                                        ?? IconesActivite.icone(pour: activite.icone
                                         ?? TypesActivite(rawValue: activite.type)?.icone)?.image,
                                titre: activite.nom,
                                sousTitre: "\(activite.etapes.count) appareil(s)",
@@ -500,6 +502,31 @@ struct DetailActivite: View {
                     Text("L'icône est le type d'activité de la télécommande : "
                          + (TypesActivite(rawValue: activite.type)?.libelle ?? "type inconnu")
                          + ". Elle est transmise à la prochaine synchronisation.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Image personnalisée").font(.headline)
+                    HStack(spacing: 14) {
+                        if let image = modele.imagePerso(de: activite) {
+                            Image(nsImage: image).resizable().interpolation(.high)
+                                .frame(width: 70, height: 70)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                        Button(activite.imagePerso == nil ? "Choisir une image…" : "Changer l'image…") {
+                            let panneau = NSOpenPanel()
+                            panneau.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .gif]
+                            panneau.allowsMultipleSelection = false
+                            if panneau.runModal() == .OK, let url = panneau.url {
+                                modele.definirImagePerso(activite.id, chemin: url.path)
+                            }
+                        }
+                        if activite.imagePerso != nil {
+                            Button("Retirer", role: .destructive) { modele.retirerImagePerso(activite.id) }
+                        }
+                    }
+                    Text("Remplace l'icône sur la télécommande (70×70, recadrée au centre). "
+                         + "L'image est servie par ce Mac pendant la synchronisation, sans Logitech.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
