@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// **Répondeur de synchronisation** — la pièce qui remplace les serveurs
 /// Logitech.
@@ -112,6 +113,69 @@ enum Repondeur {
         guard let donnees = try? JSONSerialization.data(withJSONObject: etags,
                                                         options: [.prettyPrinted]) else { return }
         try? donnees.write(to: fichierEtags)
+    }
+
+    // MARK: Lot pour le hub radio
+
+    /// Etags fixes des deux ressources que seul le hub sert : la télécommande les
+    /// garde d'une synchro à l'autre et répond « inchangée » (304).
+    static let etagCapabilityList = "a0c0f1e0-0000-4000-8000-000000000002"
+    static let etagAutomationConfig = "a0c0f1e0-0000-4000-8000-000000000001"
+
+    /// Lot à charger dans le hub ESP32 ({"responses":[{uri, etag, resource}]}).
+    ///
+    /// - L'etag de chaque ressource est dérivé de son contenu (etagContenu) : il ne
+    ///   change que si la ressource change, et la télécommande ne retélécharge
+    ///   que ce qui a été modifié.
+    /// - En synchro radio (mode hub), la télécommande exige en plus CapabilityList et
+    ///   AutomationConfig (anciennement fournies par le cloud Logitech) ; un 404 sur
+    ///   l'une d'elles bloque la synchro à 48 %. Des versions vides suffisent : seule
+    ///   la liste « Capabilities » est lue, et la domotique n'est pas utilisée.
+    static func lotPourHub(de configuration: [String: Any]) -> [String: Any] {
+        var reponses: [[String: Any]] = []
+        var compte: String?
+        for var r in (configuration["responses"] as? [[String: Any]]) ?? [] {
+            guard let uri = r["uri"] as? String else { continue }
+            if let ressource = r["resource"], let etag = etagContenu(ressource) { r["etag"] = etag }
+            if compte == nil, let m = uri.range(of: #"Account/(\d+)/"#, options: .regularExpression) {
+                compte = String(uri[m]).replacingOccurrences(of: "Account/", with: "")
+                    .replacingOccurrences(of: "/", with: "")
+            }
+            reponses.append(r)
+        }
+        let uris = reponses.compactMap { $0["uri"] as? String }
+        if let compte, !uris.contains(where: { $0.hasSuffix("/CapabilityList") }) {
+            reponses.append(["uri": "harmony://Account/\(compte)/CapabilityList",
+                             "etag": etagCapabilityList,
+                             "resource": ["Capabilities": [Any]()]])
+        }
+        if !uris.contains(where: { $0.contains("HomeAutomationService/Config") }) {
+            reponses.append(["uri": "dynamite://HomeAutomationService/Config/",
+                             "etag": etagAutomationConfig,
+                             "resource": ["devices": [String: Any](), "gateways": [String: Any](),
+                                          "groups": [String: Any](), "scenes2": [String: Any]()]])
+        }
+        return ["responses": reponses]
+    }
+
+    /// Etag stable tiré du contenu (SHA-256 du JSON trié, au format UUID). Les dates
+    /// DateCreated / DateModified, régénérées à chaque construction, sont ignorées.
+    static func etagContenu(_ ressource: Any) -> String? {
+        func sansDates(_ v: Any) -> Any {
+            if let d = v as? [String: Any] {
+                var r: [String: Any] = [:]
+                for (k, x) in d where k != "DateCreated" && k != "DateModified" { r[k] = sansDates(x) }
+                return r
+            }
+            if let l = v as? [Any] { return l.map(sansDates) }
+            return v
+        }
+        guard let donnees = try? JSONSerialization.data(withJSONObject: sansDates(ressource),
+                                                        options: [.sortedKeys, .fragmentsAllowed])
+        else { return nil }
+        let h = Array(SHA256.hash(data: donnees).prefix(16)).map { String(format: "%02x", $0) }.joined()
+        let c = Array(h)
+        return [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { String(c[$0]) }.joined(separator: "-")
     }
 
     /// Compare les etags réellement détenus par la télécommande avec ceux que
