@@ -5,6 +5,7 @@ hub n'est pas encore branchée (voir Documentation/HA/ARCHITECTURE-CONFIG.md).
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import voluptuous as vol
@@ -18,7 +19,14 @@ from homeassistant.helpers.storage import Store
 from .const import (DOMAIN, MAX_ACTIVITIES, MAX_DEVICES, MAX_TEXT, STORAGE_KEY,
                     STORAGE_VERSION, URL_BASE)
 
-EMPTY = {"devices": [], "activities": [], "pending": False}
+EMPTY = {"devices": [], "activities": [], "settings": {}, "wallpaper": None, "pending": False}
+
+ACTIVITY_TYPES = {1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+BOOL_SETTINGS = {"TwelveHourClock", "IsWiFiEnabled", "ScreenLockFlag", "EditLock",
+                 "HapticFlag", "AccelFlag", "TimeZoneFlag"}
+NUM_SETTINGS = {"ScreenBrightness", "KeyBrightness", "ScreenTimeout", "HapticEffect"}
+B64 = re.compile(r"^[A-Za-z0-9+/=]*$")
+MAX_IMAGE_B64 = 90_000   # ~66 Ko : la télécommande sature bien avant, l'interface vise 20 Ko
 
 
 def _txt(v) -> str:
@@ -30,16 +38,35 @@ def _clean(cfg: dict) -> dict:
     devices = []
     for d in (cfg.get("devices") or [])[:MAX_DEVICES]:
         if isinstance(d, dict) and _txt(d.get("id")) and _txt(d.get("name")):
-            devices.append({k: _txt(d.get(k)) for k in
-                            ("id", "name", "maker", "type", "model", "ha_entity")})
+            dev = {k: _txt(d.get(k)) for k in ("id", "name", "maker", "type", "model", "ha_entity")}
+            dev["commands"] = [_txt(c) for c in (d.get("commands") or [])[:200] if _txt(c)]
+            devices.append(dev)
     ids = {d["id"] for d in devices}
     acts = []
     for a in (cfg.get("activities") or [])[:MAX_ACTIVITIES]:
         if isinstance(a, dict) and _txt(a.get("id")) and _txt(a.get("name")):
-            seq = [_txt(x) for x in (a.get("devices") or [])[:20] if _txt(x) in ids]
+            steps = []
+            for s in (a.get("steps") or [])[:20]:
+                if isinstance(s, dict) and _txt(s.get("device")) in ids:
+                    steps.append({"device": _txt(s["device"]), "command": _txt(s.get("command")) or "Power"})
+            typ = a.get("type")
             acts.append({"id": _txt(a["id"]), "name": _txt(a["name"]),
-                         "icon": _txt(a.get("icon")) or "tv", "devices": seq})
-    return {"devices": devices, "activities": acts, "pending": True}
+                         "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps})
+    settings = {}
+    for k, v in (cfg.get("settings") or {}).items():
+        if k in BOOL_SETTINGS and v in ("true", "false"):
+            settings[k] = v
+        elif k in NUM_SETTINGS and isinstance(v, str) and v.isdigit() and len(v) <= 6:
+            settings[k] = v
+    wp = cfg.get("wallpaper")
+    wallpaper = None
+    if isinstance(wp, dict):
+        img, thumb = wp.get("image"), wp.get("thumb")
+        if (isinstance(img, str) and isinstance(thumb, str) and B64.match(img) and B64.match(thumb)
+                and 0 < len(img) <= MAX_IMAGE_B64 and 0 < len(thumb) <= MAX_IMAGE_B64):
+            wallpaper = {"image": img, "thumb": thumb, "bytes": len(img) * 3 // 4}
+    return {"devices": devices, "activities": acts, "settings": settings,
+            "wallpaper": wallpaper, "pending": True}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
