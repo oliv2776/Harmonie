@@ -360,7 +360,7 @@ struct VueAppareils: View {
             }
             Divider()
             if let appareil = courant {
-                DetailAppareil(modele: modele, appareil: appareil).id(appareil.id)
+                DetailAppareil(modele: modele, telecommande: telecommande, appareil: appareil).id(appareil.id)
             } else {
                 Vide(icone: "plus.app", titre: "Aucun appareil",
                      texte: "Ajoutez un appareil : choisissez le fabricant, le type puis le modèle.")
@@ -371,16 +371,40 @@ struct VueAppareils: View {
 
 struct DetailAppareil: View {
     @ObservedObject var modele: Modele
+    @ObservedObject var telecommande: Telecommande
     let appareil: Appareil
+    @State private var nomAppris = ""
+    @State private var rapportApprentissage = ""
+    @State private var apprentissageEnCours = false
+
+    /// Appareil à jour (la copie reçue peut dater d'avant une modification).
+    private var courant: Appareil {
+        modele.appareils.first { $0.id == appareil.id } ?? appareil
+    }
     @State private var fabricant: String
     @State private var nomModele: String
     @State private var confirmer = false
 
-    init(modele: Modele, appareil: Appareil) {
+    init(modele: Modele, telecommande: Telecommande, appareil: Appareil) {
         self.modele = modele
+        self.telecommande = telecommande
         self.appareil = appareil
         _fabricant = State(initialValue: appareil.fabricant)
         _nomModele = State(initialValue: appareil.modele)
+    }
+
+    private func apprendre() {
+        let nom = nomAppris.trimmingCharacters(in: .whitespaces)
+        apprentissageEnCours = true
+        rapportApprentissage = ""
+        let identifiant = appareil.id
+        telecommande.apprendreTouche(nom: nom, fichier: { fichier in
+            modele.ajouterCommandeApprise(identifiant, nom: nom, fichier: fichier)
+        }) { rapport in
+            apprentissageEnCours = false
+            rapportApprentissage = rapport
+            if rapport.hasPrefix("Signal capté") { nomAppris = "" }
+        }
     }
 
     private var modifie: Bool {
@@ -402,15 +426,53 @@ struct DetailAppareil: View {
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text("Commandes converties (\(appareil.commandes.count))").font(.headline)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)],
-                          alignment: .leading, spacing: 8) {
-                    ForEach(Array(appareil.commandes.prefix(40))) { commande in
-                        Text(commande.nom).font(.callout)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary))
+                HStack {
+                    Text("Commandes (\(courant.commandes.count))").font(.headline)
+                    Spacer()
+                    Menu("Ajouter une commande") {
+                        ForEach(modele.appareils.filter { $0.id != appareil.id }) { autre in
+                            Menu(autre.nomAffiche) {
+                                ForEach(autre.commandes.filter { $0.apprisFichier == nil }.prefix(60)) { c in
+                                    Button(c.nom) {
+                                        modele.ajouterCommande(appareil.id, copieDe: c, nom: c.nom)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .fixedSize()
+                }
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(courant.commandes) { commande in
+                            LigneCommande(commande: commande,
+                                          renommer: { modele.renommerCommande(appareil.id, commande.id, $0) },
+                                          supprimer: { modele.supprimerCommande(appareil.id, commande.id) })
+                        }
                     }
                 }
+                .frame(maxHeight: 280)
+                Text("Renommer ou supprimer est transmis à la prochaine synchronisation. "
+                     + "Une commande ajoutée reprend le code infrarouge de l'appareil d'origine.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Apprendre une touche").font(.headline)
+                HStack {
+                    TextField("Nom de la commande (ex. Netflix)", text: $nomAppris)
+                        .textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                    Button(apprentissageEnCours ? "Capture… (8 s)" : "Apprendre") {
+                        apprendre()
+                    }
+                    .disabled(nomAppris.trimmingCharacters(in: .whitespaces).isEmpty
+                              || apprentissageEnCours || !telecommande.presente)
+                }
+                Text(rapportApprentissage.isEmpty
+                     ? "Pointez la télécommande d'origine vers la Harmony et appuyez sur la touche pendant la capture. "
+                       + "La capture est gardée sur le Mac ; elle n'est pas encore envoyée à la télécommande "
+                       + "(format non vérifié sur matériel)."
+                     : rapportApprentissage)
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             PiedDetail(titreSuppression: "Supprimer cet appareil") { confirmer = true }
@@ -473,6 +535,20 @@ struct DetailActivite: View {
         _nom = State(initialValue: activite.nom)
     }
 
+    private func selecteurRole(_ titre: String, actuel: UUID?,
+                               choisir: @escaping (UUID?) -> Void) -> some View {
+        HStack {
+            Text(titre).frame(width: 150, alignment: .leading)
+            Picker("", selection: Binding(get: { actuel }, set: { choisir($0) })) {
+                Text("Inchangé").tag(UUID?.none)
+                ForEach(modele.appareils.filter { $0.idOrigine != nil }) { a in
+                    Text(a.nomAffiche).tag(UUID?.some(a.id))
+                }
+            }
+            .labelsHidden().frame(maxWidth: 300)
+        }
+    }
+
     private func appliquerNom() {
         guard !nom.isEmpty, nom != activite.nom,
               let index = modele.activites.firstIndex(where: { $0.id == activite.id }) else { return }
@@ -527,6 +603,19 @@ struct DetailActivite: View {
                     }
                     Text("Remplace l'icône sur la télécommande (70×70, recadrée au centre). "
                          + "L'image est servie par ce Mac pendant la synchronisation, sans Logitech.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Rôles des appareils").font(.headline)
+                    selecteurRole("Change les chaînes",
+                                  actuel: modele.activites.first { $0.id == activite.id }?.roleChainesID,
+                                  choisir: { modele.definirRoleChaines(activite.id, $0) })
+                    selecteurRole("Règle le volume",
+                                  actuel: modele.activites.first { $0.id == activite.id }?.roleVolumeID,
+                                  choisir: { modele.definirRoleVolume(activite.id, $0) })
+                    Text("Transmis à la prochaine synchronisation. Seuls les appareils déjà "
+                         + "présents dans la télécommande peuvent tenir un rôle.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -965,8 +1054,8 @@ struct VueBoutons: View {
     @ObservedObject var modele: Modele
     @State private var filtre = ""
 
-    private var lignes: [(contexte: String, bouton: String, commande: String)] {
-        let toutes = modele.lireBoutons()
+    private var lignes: [ToucheProgrammee] {
+        let toutes = modele.lireTouches()
         guard !filtre.isEmpty else { return toutes }
         return toutes.filter { $0.contexte.localizedCaseInsensitiveContains(filtre)
                             || $0.commande.localizedCaseInsensitiveContains(filtre) }
@@ -975,7 +1064,7 @@ struct VueBoutons: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             EnTete(titre: "Boutons", icone: "square.grid.3x3",
-                   sousTitre: "\(modele.lireBoutons().count) boutons programmés dans la télécommande")
+                   sousTitre: "\(modele.lireTouches().count) boutons, \(modele.reaffectations.count) réaffecté(s)")
                 .padding([.horizontal, .top], 22).padding(.bottom, 10)
 
             HStack {
@@ -988,22 +1077,51 @@ struct VueBoutons: View {
             .padding(.horizontal, 22)
 
             List {
-                ForEach(Array(lignes.enumerated()), id: \.offset) { _, l in
-                    HStack(spacing: 12) {
-                        Image(systemName: "square.fill").font(.caption2)
-                            .foregroundStyle(.tertiary)
-                        Text(l.contexte).frame(width: 190, alignment: .leading)
-                        Text(l.bouton).font(.caption.monospaced())
-                            .foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
-                        Text(l.commande).fontWeight(.medium)
-                        Spacer()
-                    }
-                    .padding(.vertical, 2)
+                ForEach(lignes) { l in
+                    LigneTouche(modele: modele, touche: l)
                 }
             }
             .listStyle(.inset)
             .padding(.horizontal, 12).padding(.vertical, 6)
+
+            Text("Une touche ne peut prendre qu'une commande de l'appareil qu'elle pilote. "
+                 + "La réaffectation est transmise à la prochaine synchronisation ; "
+                 + "elle n'a pas encore été vérifiée sur le matériel.")
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 22).padding(.bottom, 10)
         }
+    }
+}
+
+struct LigneTouche: View {
+    @ObservedObject var modele: Modele
+    let touche: ToucheProgrammee
+
+    var body: some View {
+        let choix = modele.commandesDisponibles(pourAppareilOrigine: touche.appareilID)
+        HStack(spacing: 12) {
+            Image(systemName: touche.modifiee ? "pencil.circle.fill" : "square.fill").font(.caption2)
+                .foregroundStyle(touche.modifiee ? Color.accentColor : Color.secondary)
+            Text(touche.contexte).frame(width: 190, alignment: .leading)
+            Text(touche.bouton).font(.caption.monospaced())
+                .foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+            if choix.isEmpty {
+                Text(touche.commande).fontWeight(.medium)
+            } else {
+                Picker("", selection: Binding(
+                    get: { touche.commande },
+                    set: { modele.reaffecter(touche.cle, $0) })) {
+                    if !choix.contains(touche.commande) { Text(touche.commande).tag(touche.commande) }
+                    ForEach(choix, id: \.self) { Text($0).tag($0) }
+                }
+                .labelsHidden().frame(maxWidth: 240)
+            }
+            if touche.modifiee {
+                Button("Rétablir") { modele.reaffecter(touche.cle, nil) }.buttonStyle(.borderless)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -1372,5 +1490,38 @@ struct CarteFondEcran: View {
         panneau.message = "Choisissez l'image de fond (adaptée automatiquement à 240×320)"
         guard panneau.runModal() == .OK, let url = panneau.url else { return }
         modele.definirFondEcran(depuis: url.path)
+    }
+}
+
+
+/// Une commande d'appareil : nom modifiable, suppression.
+struct LigneCommande: View {
+    let commande: CommandeIR
+    let renommer: (String) -> Void
+    let supprimer: () -> Void
+    @State private var nom: String
+
+    init(commande: CommandeIR, renommer: @escaping (String) -> Void,
+         supprimer: @escaping () -> Void) {
+        self.commande = commande
+        self.renommer = renommer
+        self.supprimer = supprimer
+        _nom = State(initialValue: commande.nom)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            TextField("Nom", text: $nom)
+                .textFieldStyle(.roundedBorder).frame(maxWidth: 240)
+                .onSubmit { renommer(nom) }
+            if nom != commande.nom {
+                Button("Appliquer") { renommer(nom) }
+            }
+            Text(commande.apprisFichier == nil ? commande.protocole : "Appris (local)")
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button(role: .destructive) { supprimer() } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless)
+        }
     }
 }

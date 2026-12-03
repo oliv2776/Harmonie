@@ -639,7 +639,8 @@ final class Telecommande: ObservableObject {
     /// **Apprend une touche d'une autre télécommande.**
     /// L'utilisateur a quelques secondes pour appuyer, la capture est ensuite
     /// enregistrée dans l'application.
-    func apprendreTouche(nom: String, completion: @escaping (String) -> Void) {
+    func apprendreTouche(nom: String, fichier: ((String) -> Void)? = nil,
+                         completion: @escaping (String) -> Void) {
         guard let id = hid.firstReadyDeviceId() else {
             completion("Télécommande absente."); return
         }
@@ -657,6 +658,7 @@ final class Telecommande: ObservableObject {
                 var texte = "Signal capté : \(capture.durees.count) durées, "
                 texte += "fréquence \(capture.frequence) Hz"
                 if let url { texte += "\nEnregistré : \(url.lastPathComponent)" }
+                if let url { fichier?(url.lastPathComponent) }
                 completion(texte)
             }
         }

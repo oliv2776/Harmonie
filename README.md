@@ -11,7 +11,7 @@ Feuille de route : [`Documentation/FEUILLE-DE-ROUTE-HUB-SEUL.md`](Documentation/
 | Ensemble | Dossier | Rôle | Build |
 |---|---|---|---|
 | **Harmony Native** | `apps/native/` | Charge l'éditeur web officiel de Logitech et remplace `Harmony Desktop` pour le transport USB. Édite avec toutes les options de l'original, mais dépend du cloud. `HARMONY_CAPTURE=1` enregistre ce qui est envoyé à la télécommande. | `cd apps/native && ./build.sh` |
-| **Harmony Full** | `apps/full/` | Application SwiftUI autonome : appareils, activités, recherche de codes IR, réglages, fond d'écran, icônes. Sert aussi de répondeur USB hors ligne. N'a pas toutes les options de l'original. | `cd apps/full && ./build.sh` |
+| **Harmony Full** | `apps/full/` | Application SwiftUI autonome : appareils, activités, recherche de codes IR, réglages, fond d'écran, icônes. Sert aussi de répondeur USB hors ligne. Édite les commandes d'un appareil (renommer, supprimer, copier depuis un autre appareil), les rôles chaînes/volume des activités et la réaffectation des boutons — transmis à la synchronisation mais **non vérifiés sur matériel**. Les touches apprises restent locales. Pas de test d'envoi IR réel, de favoris, ni de fonctions liées au compte Logitech. | `cd apps/full && ./build.sh` |
 | **Hub DIY** | `esphome/`, `custom_components/`, `homeassistant/`, `Tools/ESP32Controller` | Fait le travail du hub Logitech par radio : appairage, mode hub (`getProvisionInfo`), IR, intégration Home Assistant. **Non testé sur la télécommande réelle.** | ESPHome ou PlatformIO |
 
 Le code USB commun aux deux applications (`HarmonyHID`, `HarmonyIdentify`, `usbreset`) est dans

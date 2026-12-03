@@ -9,6 +9,12 @@ struct CommandeIR: Identifiable, Codable, Hashable {
     var nom: String          // "Power", "VolumeUp"…
     var protocole: String    // "Sony 12 Bit"
     var keyCode: String      // "G:Sony 12 Bit:()(0x95)():3"
+    /// Nom dans la configuration d'origine (renseigné au premier renommage) :
+    /// sert à retrouver la commande d'origine au moment de l'écriture.
+    var nomOrigine: String?
+    /// Fichier de capture d'une touche apprise (reste local : le format
+    /// d'une commande apprise côté télécommande n'est pas vérifié).
+    var apprisFichier: String?
 }
 
 /// Un appareil de la configuration locale.
@@ -47,8 +53,13 @@ struct Activite: Identifiable, Codable, Hashable {
     /// synchronisation, et `Repondeur` la sert depuis le Mac (sans Logitech).
     var imagePerso: String?
     var etapes: [Etape] = []
+    /// Appareil qui change les chaînes / règle le volume (rôles de l'activité).
+    var roleChainesID: UUID?
+    var roleVolumeID: UUID?
 
-    enum CodingKeys: String, CodingKey { case id, nom, type, etapes, idOrigine, icone, imagePerso }
+    enum CodingKeys: String, CodingKey {
+        case id, nom, type, etapes, idOrigine, icone, imagePerso, roleChainesID, roleVolumeID
+    }
 }
 
 extension Activite {
@@ -66,6 +77,8 @@ extension Activite {
         idOrigine = try c.decodeIfPresent(Int.self, forKey: .idOrigine)
         icone = try c.decodeIfPresent(String.self, forKey: .icone)
         imagePerso = try c.decodeIfPresent(String.self, forKey: .imagePerso)
+        roleChainesID = try c.decodeIfPresent(UUID.self, forKey: .roleChainesID)
+        roleVolumeID = try c.decodeIfPresent(UUID.self, forKey: .roleVolumeID)
     }
 }
 
@@ -74,6 +87,8 @@ struct Configuration: Codable {
     var appareils: [Appareil] = []
     var activites: [Activite] = []
     var version = 1
+    /// Boutons réaffectés : « carte|bouton » -> nom de commande.
+    var reaffectations: [String: String]?
 }
 
 // MARK: - État de l'application
@@ -82,6 +97,8 @@ struct Configuration: Codable {
 final class Modele: ObservableObject {
     @Published var appareils: [Appareil] = [] { didSet { sauvegarder(); marquerModifie() } }
     @Published var activites: [Activite] = [] { didSet { sauvegarder(); marquerModifie() } }
+    /// Boutons réaffectés : « carte|bouton » -> nom de commande.
+    @Published var reaffectations: [String: String] = [:] { didSet { sauvegarder(); marquerModifie() } }
     /// Vrai tant que la configuration locale n'a pas été appliquée à la
     /// télécommande. Mémorisé entre deux lancements.
     @Published var nonSynchronise: Bool = UserDefaults.standard.bool(forKey: "HarmonyFull.nonSynchronise") {
@@ -186,6 +203,7 @@ final class Modele: ObservableObject {
 
         var nouveauxAppareils: [Appareil] = []
         var nouvellesActivites: [Activite] = []
+        var rolesBruts: [UUID: (chaines: Int?, volume: Int?)] = [:]
 
         for r in reponses {
             guard let uri = r["uri"] as? String,
@@ -203,7 +221,7 @@ final class Modele: ObservableObject {
                         let protocole = (c["ProtocolId"] as? Int).flatMap { protocoles[$0] }
                             ?? protocolDepuisKeyCode(keyCode) ?? ""
                         commandes.append(CommandeIR(nom: nom, protocole: protocole,
-                                                    keyCode: keyCode))
+                                                    keyCode: keyCode, nomOrigine: nom))
                     }
                     let appareil = Appareil(
                         idOrigine: d["Id-"] as? Int,
@@ -228,6 +246,9 @@ final class Modele: ObservableObject {
                     var nouvelle = Activite(nom: nom, type: typeExistant,
                                             idOrigine: a["Id-"] as? Int, etapes: [])
                     nouvelle.icone = a["Icon"] as? String
+                    rolesBruts[nouvelle.id] = (
+                        Modele.deviceIdDuRole("ChannelChangingActivityRole", dans: a),
+                        Modele.deviceIdDuRole("VolumeActivityRole", dans: a))
                     nouvellesActivites.append(nouvelle)
                 }
             }
@@ -241,6 +262,10 @@ final class Modele: ObservableObject {
         // Les étapes sont reconstruites avec les commandes d'alimentation.
         activites = nouvellesActivites.map { activite in
             var copie = activite
+            if let roles = rolesBruts[activite.id] {
+                copie.roleChainesID = appareils.first { $0.idOrigine != nil && $0.idOrigine == roles.chaines }?.id
+                copie.roleVolumeID = appareils.first { $0.idOrigine != nil && $0.idOrigine == roles.volume }?.id
+            }
             copie.etapes = appareils.compactMap { appareil in
                 guard let power = appareil.power else { return nil }
                 return Activite.Etape(appareilID: appareil.id, commandeID: power.id,
@@ -249,6 +274,7 @@ final class Modele: ObservableObject {
             return copie
         }
         brute = objet
+        reaffectations = [:]
         sourceCapture = url.lastPathComponent
         // Contrôle de cohérence : ce que contient réellement le fichier.
         let activitesFichier = reponses.reduce(0) { total, r in
@@ -282,6 +308,7 @@ final class Modele: ObservableObject {
         }
         appareils = config.appareils
         activites = config.activites
+        reaffectations = config.reaffectations ?? [:]
         journal = "Configuration chargée : \(appareils.count) appareil(s), "
             + "\(activites.count) activité(s)."
     }
@@ -292,7 +319,8 @@ final class Modele: ObservableObject {
 
     private func sauvegarder() {
         guard chargementTermine else { return }
-        let config = Configuration(appareils: appareils, activites: activites)
+        let config = Configuration(appareils: appareils, activites: activites,
+                                   reaffectations: reaffectations)
         guard let data = try? JSONEncoder().encode(config) else { return }
         do {
             try data.write(to: Self.fichier)
@@ -303,7 +331,8 @@ final class Modele: ObservableObject {
 
     /// Enregistrement explicite, avec retour visible.
     func enregistrer() {
-        let config = Configuration(appareils: appareils, activites: activites)
+        let config = Configuration(appareils: appareils, activites: activites,
+                                   reaffectations: reaffectations)
         guard let data = try? JSONEncoder().encode(config) else {
             journal = "Enregistrement impossible : encodage de la configuration."
             return
@@ -322,7 +351,8 @@ final class Modele: ObservableObject {
 
     /// Enregistrement vers un fichier choisi par l'utilisateur.
     func exporterVers(_ url: URL) {
-        let config = Configuration(appareils: appareils, activites: activites)
+        let config = Configuration(appareils: appareils, activites: activites,
+                                   reaffectations: reaffectations)
         guard let data = try? JSONEncoder().encode(config) else { return }
         do {
             try data.write(to: url)
@@ -338,7 +368,8 @@ final class Modele: ObservableObject {
 
     /// Écrit la configuration sur le disque sans dépendre des observateurs.
     func forcerSauvegarde() {
-        let config = Configuration(appareils: appareils, activites: activites)
+        let config = Configuration(appareils: appareils, activites: activites,
+                                   reaffectations: reaffectations)
         guard let donnees = try? JSONEncoder().encode(config) else { return }
         try? donnees.write(to: Self.fichier)
     }
@@ -660,6 +691,8 @@ final class Modele: ObservableObject {
                         d["ModelNumber"] = nôtre.modele
                         var copie = dwf
                         copie["Device"] = d
+                        copie["Commands"] = Modele.commandesAEcrire(
+                            nôtre, originales: dwf["Commands"] as? [[String: Any]] ?? [])
                         restants.append(copie)      // conservé
                     }
                     // Sinon : appareil supprimé dans l'application -> retiré
@@ -717,6 +750,7 @@ final class Modele: ObservableObject {
                         ?? type?.icone
                         ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
                     Modele.appliquerImage(notre, a: &a)
+                    appliquerRoles(notre, a: &a, modeles: liste)
                     restantes.append(a)
                 }
                 liste = restantes
@@ -740,6 +774,7 @@ final class Modele: ObservableObject {
                             ?? type?.icone
                             ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
                         Modele.appliquerImage(activite, a: &clone)
+                        appliquerRoles(activite, a: &clone, modeles: liste)
                         let ordre = (liste.compactMap { $0["ActivityOrder"] as? Int }.max() ?? 0) + 1
                         clone["ActivityOrder"] = ordre
                         let maintenant = Int(Date().timeIntervalSince1970 * 1000)
@@ -794,6 +829,8 @@ final class Modele: ObservableObject {
                 log("FOND: BackgroundImage = \(cle)")
             }
         }
+
+        appliquerReaffectations(&nouvelles)
 
         objet["responses"] = nouvelles
         guard let donnees = try? JSONSerialization.data(withJSONObject: objet,
@@ -977,6 +1014,223 @@ extension Modele {
         } else if activite.icone != nil || activite.idOrigine == nil {
             a["ImageKey"] = NSNull()
             a["BaseImageUri"] = NSNull()
+        }
+    }
+}
+
+
+// MARK: - Commandes, rôles et boutons
+
+/// Une touche programmée dans une carte de boutons.
+struct ToucheProgrammee: Identifiable {
+    var id: String { cle }
+    let cle: String            // « carte|bouton » : sert aussi de clé de réaffectation
+    let contexte: String
+    let bouton: String
+    let commande: String       // commande effective (réaffectation comprise)
+    let modifiee: Bool
+    let appareilID: Int?       // appareil dont on peut choisir les commandes
+}
+
+extension Modele {
+    // Commandes d'un appareil
+
+    /// Renomme une commande. La commande d'origine est retrouvée par son nom
+    /// d'origine au moment de l'écriture.
+    func renommerCommande(_ appareilID: UUID, _ commandeID: UUID, _ nom: String) {
+        let propre = nom.trimmingCharacters(in: .whitespaces)
+        guard !propre.isEmpty,
+              let i = appareils.firstIndex(where: { $0.id == appareilID }),
+              let k = appareils[i].commandes.firstIndex(where: { $0.id == commandeID }),
+              appareils[i].commandes[k].nom != propre,
+              !appareils[i].commandes.contains(where: { $0.nom == propre }) else { return }
+        if appareils[i].commandes[k].nomOrigine == nil,
+           appareils[i].commandes[k].apprisFichier == nil {
+            appareils[i].commandes[k].nomOrigine = appareils[i].commandes[k].nom
+        }
+        appareils[i].commandes[k].nom = propre
+    }
+
+    func supprimerCommande(_ appareilID: UUID, _ commandeID: UUID) {
+        guard let i = appareils.firstIndex(where: { $0.id == appareilID }) else { return }
+        appareils[i].commandes.removeAll { $0.id == commandeID }
+    }
+
+    /// Ajoute une commande copiée d'un autre appareil (même code IR).
+    func ajouterCommande(_ appareilID: UUID, copieDe commande: CommandeIR, nom: String) {
+        let propre = nom.trimmingCharacters(in: .whitespaces)
+        guard !propre.isEmpty,
+              let i = appareils.firstIndex(where: { $0.id == appareilID }),
+              !appareils[i].commandes.contains(where: { $0.nom == propre }) else { return }
+        appareils[i].commandes.append(
+            CommandeIR(nom: propre, protocole: commande.protocole, keyCode: commande.keyCode))
+    }
+
+    /// Commande apprise : conservée sur le Mac, jamais envoyée à la télécommande
+    /// (le format d'une commande apprise n'est pas vérifié sur matériel).
+    func ajouterCommandeApprise(_ appareilID: UUID, nom: String, fichier: String) {
+        guard let i = appareils.firstIndex(where: { $0.id == appareilID }) else { return }
+        let propre = nom.trimmingCharacters(in: .whitespaces)
+        guard !propre.isEmpty, !appareils[i].commandes.contains(where: { $0.nom == propre }) else { return }
+        appareils[i].commandes.append(
+            CommandeIR(nom: propre, protocole: "Appris", keyCode: "", apprisFichier: fichier))
+    }
+
+    /// Commandes à écrire pour un appareil déjà présent dans la configuration :
+    /// les commandes d'origine sont conservées telles quelles (renommées si
+    /// besoin), celles supprimées disparaissent, les ajoutées sont créées.
+    static func commandesAEcrire(_ appareil: Appareil,
+                                 originales: [[String: Any]]) -> [[String: Any]] {
+        var resultat: [[String: Any]] = []
+        var nomsOrigine = Set<String>()
+        for c0 in originales {
+            guard let n0 = c0["Name"] as? String else { resultat.append(c0); continue }
+            nomsOrigine.insert(n0)
+            guard let notre = appareil.commandes.first(where: {
+                $0.apprisFichier == nil && ($0.nomOrigine ?? $0.nom) == n0 }) else { continue }
+            var c = c0
+            c["Name"] = notre.nom
+            resultat.append(c)
+        }
+        for c in appareil.commandes where c.apprisFichier == nil {
+            if nomsOrigine.contains(c.nomOrigine ?? c.nom) { continue }
+            resultat.append(["Name": c.nom, "KeyCode": c.keyCode, "IsLearned": false])
+        }
+        return resultat
+    }
+
+    // Rôles d'activité
+
+    static func deviceIdDuRole(_ type: String, dans activite: [String: Any]) -> Int? {
+        for r in activite["Roles"] as? [[String: Any]] ?? [] {
+            if String(describing: r["__type"] ?? "").contains(type) { return r["DeviceId-"] as? Int }
+        }
+        return nil
+    }
+
+    /// Réécrit les rôles chaînes / volume. On ne fabrique jamais un rôle : on
+    /// modifie le rôle existant, ou on copie celui d'une autre activité.
+    func appliquerRoles(_ activite: Activite, a: inout [String: Any], modeles: [[String: Any]]) {
+        let reglages: [(String, UUID?)] = [
+            ("ChannelChangingActivityRole", activite.roleChainesID),
+            ("VolumeActivityRole", activite.roleVolumeID),
+        ]
+        for (type, appareilID) in reglages {
+            guard let appareilID,
+                  let cible = appareils.first(where: { $0.id == appareilID })?.idOrigine else { continue }
+            var roles = a["Roles"] as? [[String: Any]] ?? []
+            if let k = roles.firstIndex(where: { String(describing: $0["__type"] ?? "").contains(type) }) {
+                roles[k]["DeviceId-"] = cible
+            } else if let modele = Modele.roleModele(type, parmi: modeles) {
+                var copie = modele
+                copie["DeviceId-"] = cible
+                roles.append(copie)
+            } else { continue }
+            a["Roles"] = roles
+        }
+    }
+
+    static func roleModele(_ type: String, parmi activites: [[String: Any]]) -> [String: Any]? {
+        for act in activites {
+            for r in act["Roles"] as? [[String: Any]] ?? [] {
+                if String(describing: r["__type"] ?? "").contains(type) { return r }
+            }
+        }
+        return nil
+    }
+
+    func definirRoleChaines(_ id: UUID, _ appareil: UUID?) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        activites[i].roleChainesID = appareil
+    }
+
+    func definirRoleVolume(_ id: UUID, _ appareil: UUID?) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        activites[i].roleVolumeID = appareil
+    }
+
+    // Boutons
+
+    /// Touches de toutes les cartes de boutons, réaffectations comprises.
+    func lireTouches() -> [ToucheProgrammee] {
+        guard let reponses = brute?["responses"] as? [[String: Any]] else { return [] }
+        var noms: [Int: String] = [:]
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("DeviceList"),
+                  let res = r["resource"] as? [String: Any],
+                  let liste = res["DevicesWithFeatures"] as? [[String: Any]] else { continue }
+            for dwf in liste {
+                let d = dwf["Device"] as? [String: Any] ?? [:]
+                if let id = d["Id-"] as? Int {
+                    noms[id] = (d["Name"] as? String)
+                        ?? "\(d["Manufacturer"] as? String ?? "") \(d["ModelNumber"] as? String ?? "")"
+                }
+            }
+        }
+        var touches: [ToucheProgrammee] = []
+        var numero = 0
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("MapList"),
+                  let res = r["resource"] as? [String: Any],
+                  let cartes = res["ButtonMaps"] as? [[String: Any]] else { continue }
+            for carte in cartes {
+                let idCarte = numero
+                numero += 1
+                let idAppareil = carte["DeviceId-"] as? Int
+                let contexte = idAppareil.flatMap { noms[$0] } ?? "Activité"
+                guard let boutons = carte["Buttons"] as? [[String: Any]] else { continue }
+                for b in boutons {
+                    let action = b["ButtonAction"] as? [String: Any] ?? [:]
+                    let origine = action["CommandName"] as? String ?? "—"
+                    let bouton = (b["ButtonId"] as? Int).map(String.init) ?? "?"
+                    let cle = "\(idCarte)|\(bouton)"
+                    let nouvelle = reaffectations[cle]
+                    touches.append(ToucheProgrammee(
+                        cle: cle, contexte: contexte, bouton: "Bouton \(bouton)",
+                        commande: nouvelle ?? origine, modifiee: nouvelle != nil,
+                        appareilID: (action["DeviceId-"] as? Int) ?? idAppareil))
+                }
+            }
+        }
+        return touches
+    }
+
+    /// Commandes proposées pour une touche (celles de l'appareil visé).
+    func commandesDisponibles(pourAppareilOrigine id: Int?) -> [String] {
+        guard let id, let a = appareils.first(where: { $0.idOrigine == id }) else { return [] }
+        return a.commandes.filter { $0.apprisFichier == nil }.map(\.nom)
+    }
+
+    func reaffecter(_ cle: String, _ commande: String?) {
+        if let commande { reaffectations[cle] = commande } else { reaffectations[cle] = nil }
+    }
+
+    func appliquerReaffectations(_ reponses: inout [[String: Any]]) {
+        guard !reaffectations.isEmpty else { return }
+        var numero = 0
+        for (i, r) in reponses.enumerated() {
+            guard let uri = r["uri"] as? String, uri.contains("MapList"),
+                  var res = r["resource"] as? [String: Any],
+                  var cartes = res["ButtonMaps"] as? [[String: Any]] else { continue }
+            for (c, carte) in cartes.enumerated() {
+                let idCarte = numero
+                numero += 1
+                guard var boutons = carte["Buttons"] as? [[String: Any]] else { continue }
+                for (k, b) in boutons.enumerated() {
+                    let bouton = (b["ButtonId"] as? Int).map(String.init) ?? "?"
+                    guard let nom = reaffectations["\(idCarte)|\(bouton)"],
+                          var action = b["ButtonAction"] as? [String: Any] else { continue }
+                    action["CommandName"] = nom
+                    var copie = b
+                    copie["ButtonAction"] = action
+                    boutons[k] = copie
+                }
+                var carteModifiee = carte
+                carteModifiee["Buttons"] = boutons
+                cartes[c] = carteModifiee
+            }
+            res["ButtonMaps"] = cartes
+            reponses[i]["resource"] = res
         }
     }
 }
