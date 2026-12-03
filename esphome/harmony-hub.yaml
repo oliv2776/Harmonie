@@ -1,6 +1,7 @@
 # Hub Harmony DIY pour Home Assistant (ESP32 + nRF24L01+ + LED IR)
 # Premier flash : navigateur (https://web.esphome.io) ou module ESPHome de Home Assistant.
-# Les identifiants vont dans secrets.yaml (jamais dans le depot) : voir secrets.example.yaml
+# Secrets (secrets.yaml, jamais dans le depot ; voir secrets.example.yaml) : le Wi-Fi et
+# l'identite de la telecommande, rien d'autre.
 substitutions:
   name: harmony-hub
 
@@ -15,8 +16,9 @@ esp32:
 
 logger:
 api:
-  encryption:
-    key: !secret api_key
+  # Cle de chiffrement generee par le hub au premier demarrage ; Home Assistant la recupere
+  # a l'ajout de l'appareil (pas de cle a creer ni a recopier).
+  encryption: {}
   # Poussee des ressources par Home Assistant (service harmonie.synchroniser) :
   # visibles dans HA sous esphome.<nom>_ressource_debut / _morceau / _fin / _effacer.
   actions:
@@ -36,14 +38,10 @@ api:
       then:
         - lambda: 'id(hub)->ressources_effacer();'
 ota:
-  - platform: esphome
-    password: !secret ota_password
+  - platform: esphome   # mises a jour sans fil (ajouter « password: » pour les proteger)
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
-  ap:
-    ssid: "Harmony Hub"
-    password: !secret ap_password
 
 external_components:
   - source:

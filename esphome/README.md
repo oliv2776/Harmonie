@@ -15,12 +15,14 @@ tout seul dans Home Assistant (module ESPHome), sans logiciel sur le Mac ni brok
 | Tester l'émetteur IR | bouton | émet une trame NEC de test |
 
 ## Installation
-1. Copier `secrets.example.yaml` en `secrets.yaml` (ignoré par git) et le remplir : Wi-Fi,
-   clé API (`openssl rand -base64 32`), mot de passe OTA et **identité du compte** (ci-dessous).
+1. Copier `secrets.example.yaml` en `secrets.yaml` (ignoré par git) et le remplir : le Wi-Fi
+   et l'**identité du compte** (ci-dessous), 5 valeurs en tout. La clé de chiffrement de l'API est
+   générée par le hub et récupérée par Home Assistant ; les mises à jour sans fil ne sont pas
+   protégées par mot de passe (ajouter `password:` sous `ota:` pour le faire).
 2. Dans le module ESPHome de Home Assistant : *Nouvel appareil* → coller `harmony-hub.yaml`
    (ou le déposer dans `/config/esphome/`), puis *Installer*.
    Premier flash : « Branchement à cet ordinateur » (navigateur) ; ensuite en OTA.
-3. L'appareil est découvert par Home Assistant ; accepter l'intégration ESPHome.
+3. L'appareil est découvert par Home Assistant ; accepter l'intégration ESPHome (aucune clé à saisir).
 4. Mettre la télécommande en mode appairage et vérifier que *État de la liaison* passe à « lié ».
    La liaison est mémorisée en flash et reprise au démarrage.
 5. Installer l'intégration `harmonie` (HACS, dépôt personnalisé) : panneau de configuration et
