@@ -106,7 +106,7 @@ Pour que l'ESP32 serve la configuration :
 
 ## Reste à faire
 
-- Décoder le format binaire qui suit `/ir/ir_send` et émettre le code IR
-  (LED IR sur GPIO26, voir `CABLAGE.md`) : aujourd'hui l'ESP32 répond « OK »
-  sans émettre.
+- Émission IR : implémentée (`hotEmettreIR`, format dans `FIRMWARE-NOTES.md`)
+  et relue par le récepteur de test, mais aucun appareil n'a encore réagi ;
+  la LED reste invisible à la caméra (montage à vérifier).
 - `sys.info` : réponse minimale, à enrichir si la télécommande en a besoin.
