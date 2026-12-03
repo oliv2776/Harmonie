@@ -1,4 +1,3 @@
-// Copie adaptee de Tools/ESP32Controller/src/hub_unifying.h (couche appairage Unifying)
 // Mode recepteur Unifying : l'ESP32 joue le role du dongle et appaire la
 // telecommande en trois phases (REQ1/RSP1, REQ2/RSP2, REQ3/RSP3).
 //

@@ -1,4 +1,3 @@
-// Copie adaptee de Tools/ESP32Controller/src/hot_hub.h (protocole HOT)
 // Emulation du hub Harmony : couche HOT (src/libhal/rf/hot.c du firmware de
 // la telecommande) au-dessus de la liaison radio appairee.
 //

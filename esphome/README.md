@@ -36,9 +36,11 @@ inutilisé dont chaque touche sert de déclencheur). Voir la section limites.
 ## État et limites (honnêtes)
 - **Non compilé ni flashé** : le composant est validé côté configuration ESPHome
   (`esphome config`) uniquement. La compilation et le test radio restent à faire sur le matériel.
-- La logique radio (appairage Unifying, protocole HOT) est reprise telle quelle de
-  `Tools/ESP32Controller/src/` ; elle tourne dans une tâche FreeRTOS dédiée. Une copie est
-  dans `components/harmony_hub/` (`unifying_core.h`, `hot_core.h`) — à garder alignée.
+- La logique radio (appairage Unifying, protocole HOT) est écrite **une seule fois**, dans
+  `components/harmony_hub/` (`unifying_core.h`, `hot_core.h`, `provision_core.h`). Le
+  contrôleur PlatformIO `Tools/ESP32Controller` l'inclut depuis ici (`-I` dans son
+  `platformio.ini`) et fournit ses propres crochets `harmony_on_ir` / `harmony_on_cmd`.
+  Elle tourne dans une tâche FreeRTOS dédiée côté ESPHome.
 - Émission IR : toujours non validée côté matériel (voir `Documentation/RF/PROTOCOLE-HOT.md`).
   Les touches sont détectées par la commande radio, indépendamment de la LED.
 - La configuration de la télécommande (activités, appareils) se synchronise encore par USB

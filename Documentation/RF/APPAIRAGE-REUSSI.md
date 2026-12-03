@@ -2,7 +2,7 @@
 
 Le 2 décembre 2026, la Harmony Ultimate One a affiché **« Couplage réussi »**
 avec un ESP32 + nRF24L01+ PA/LNA comme hub, grâce à la commande
-`RF_HUB_PAIR` (`Tools/ESP32Controller/src/hub_unifying.h`).
+`RF_HUB_PAIR` (`esphome/components/harmony_hub/unifying_core.h`).
 
 ## Ce qui bloquait avant
 

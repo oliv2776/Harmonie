@@ -3,8 +3,8 @@
 Depuis le 3 décembre 2026, l'ESP32 + nRF24L01+ joue le rôle du hub Harmony
 pour la Harmony Ultimate One : appairage, puis réponses à toutes les commandes
 de la télécommande. Les activités se lancent et restent actives (volume,
-chaînes…). Code : `Tools/ESP32Controller/src/hub_unifying.h` (appairage) et
-`Tools/ESP32Controller/src/hot_hub.h` (couche HOT).
+chaînes…). Code : `esphome/components/harmony_hub/unifying_core.h` (appairage) et
+`esphome/components/harmony_hub/hot_core.h` (couche HOT).
 
 Le protocole a été retrouvé dans le firmware officiel de la télécommande
 (4.15.330, skin 102) : binaire `/usr/bin/hal` (`src/libhal/rf/hot.c`), firmware
@@ -120,8 +120,8 @@ sinon elle refuse (« Pimento is not in hub mode »). Elle recopie alors `accoun
 `activeRemoteId`, `email`, `susChannel`, `language`, `discoveryServer`, force `mode = 4`
 (« surface ») et passe ses requêtes en HOT.
 
-`hot_hub.h` répond désormais à cette commande (`provision_core.h`, valeurs réglables par
-`-DHARMONIE_*`). Test hôte : `Tools/ESP32Controller/test_provision.cpp`.
+`hot_core.h` répond désormais à cette commande (`provision_core.h`, valeurs réglables par
+`-DHARMONIE_*`). Test hôte : `esphome/tests/test_provision.cpp`.
 
 **Non vérifié sur le matériel** : nom exact de la commande sur le fil (le code cherche la
 sous-chaîne `getProvisionInfo`), forme de la réponse attendue par `hbus`, et effet de

@@ -58,7 +58,7 @@ Données binaires après le JSON (construites par `irmanager.lua`) :
 | `[18..]` | durées 16 bits : bit 15 = impulsion, sinon silence, en µs |
 
 Exemples observés : Sony 12 bits appareil 1 (téléviseur Sony), Sony 15 bits,
-NEC 38 kHz. Implémenté dans `hot_hub.h` (`hotEmettreIR`).
+NEC 38 kHz. Implémenté dans `hot_core.h` (`hotEmettreIR`).
 
 ### État des essais (3 décembre 2026)
 
