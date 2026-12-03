@@ -1,0 +1,74 @@
+# Intégration continue : compile tout ce que l'on ne peut pas compiler à la main
+# (applications Mac, firmware ESP32, composant ESPHome) et lance les tests.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: Tests (Python, C++ hôte, JavaScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: Tests Python
+        run: |
+          for t in Tools/Lot/test_lot.py Tools/Lot/test_integration.py Tools/Archive/test_archiver.py; do
+            python3 -I "$t"
+          done
+          for t in Tools/Hub/test_*.py; do [ -e "$t" ] && python3 -I "$t"; done; true
+      - name: Syntaxe Python
+        run: python3 -I -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in glob.glob('**/*.py', recursive=True)]"
+      - name: Test hôte du mode hub (C++)
+        run: cd esphome/tests && g++ -std=c++11 -Wall -o /tmp/tp test_provision.cpp && /tmp/tp
+      - name: Syntaxe du panneau
+        run: node --check custom_components/harmonie/frontend/harmonie-panel.js
+
+  esphome:
+    name: Compilation ESPHome (composant harmony_hub)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install esphome
+      - name: Configuration de CI (composant local, faux secrets)
+        working-directory: esphome
+        run: |
+          cp secrets.example.yaml secrets.yaml
+          sed -i 's#^api_key:.*#api_key: "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"#' secrets.yaml
+          python3 - <<'PY'
+          import re
+          s = open("harmony-hub.yaml", encoding="utf-8").read()
+          s = re.sub(r"type: git\n\s+url: .*\n\s+ref: .*\n\s+path: esphome/components", "type: local\n      path: components", s)
+          open("ci.yaml", "w", encoding="utf-8").write(s)
+          PY
+      - name: Compiler
+        working-directory: esphome
+        run: esphome compile ci.yaml
+
+  platformio:
+    name: Compilation PlatformIO (contrôleur et diagnostic ESP32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install platformio
+      - run: pio run -d Tools/ESP32Controller
+      - run: pio run -d Tools/ESP32Diagnostic -e esp32dev
+
+  macos:
+    name: Applications Mac (Native et Full)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Harmony Native
+        working-directory: apps/native
+        run: ./build.sh
+      - name: Harmony Full
+        working-directory: apps/full
+        run: ./build.sh
