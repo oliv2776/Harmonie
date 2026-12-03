@@ -68,7 +68,6 @@ async def to_code(config):
     cg.add(var.set_ce_pin(config[CONF_CE_PIN]))
     cg.add(var.set_csn_pin(config[CONF_CSN_PIN]))
     cg.add(var.set_forward_ir(config[CONF_FORWARD_IR]))
-    cg.add_library("nrf24/RF24", "1.4.11")
 
     if CONF_TRANSMITTER in config:
         tx = await cg.get_variable(config[CONF_TRANSMITTER])

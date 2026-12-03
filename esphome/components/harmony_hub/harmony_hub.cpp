@@ -5,7 +5,7 @@
 #ifdef USE_ARDUINO
 #include <Arduino.h>
 #include <SPI.h>
-#include <RF24.h>
+#include "RF24.h"
 #include <Preferences.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>

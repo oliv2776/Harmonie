@@ -13,7 +13,18 @@
 //    ack = seq du dernier objet recu de l'autre cote ; une reponse porte
 //    type|0x80 et le compteur de la requete (hal: hot_send_data_wait_reply).
 #pragma once
-#include "miniz.h"
+// tinfl/tdefl : « miniz.h » selon le SDK (ESP-IDF récent), « rom/miniz.h » sinon (Arduino/IDF 4.x).
+#if defined(__has_include)
+#  if __has_include("miniz.h")
+#    include "miniz.h"
+#  elif __has_include(<rom/miniz.h>)
+#    include <rom/miniz.h>
+#  else
+#    include "miniz.h"
+#  endif
+#else
+#  include "miniz.h"
+#endif
 #include <Preferences.h>
 #include "provision_core.h"
 #include <freertos/FreeRTOS.h>

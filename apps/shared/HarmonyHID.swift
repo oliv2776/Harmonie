@@ -717,8 +717,12 @@ final class HarmonyHID {
         var index = 4
         while index + 8 < raw.count {
             if raw[index] == 0x57, raw[index + 1] == 0x00, raw[index + 2] == 0x04 {
-                return Int(UInt32(raw[index + 3]) << 24 | UInt32(raw[index + 4]) << 16
-                           | UInt32(raw[index + 5]) << 8 | UInt32(raw[index + 6]))
+                // Expression découpée : écrite d'un bloc, elle fait échouer le typage (compilateur récent).
+                let b3 = UInt32(raw[index + 3]) << 24
+                let b4 = UInt32(raw[index + 4]) << 16
+                let b5 = UInt32(raw[index + 5]) << 8
+                let b6 = UInt32(raw[index + 6])
+                return Int(b3 | b4 | b5 | b6)
             }
             index += 1
         }

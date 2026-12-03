@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(forName: Notification.Name("HarmonyBackupRequested"),
                                                object: nil, queue: .main) { [weak self] _ in
-            self?.backupRemote()
+            MainActor.assumeIsolated { self?.backupRemote() }
         }
 
         hid.onDevicesChanged = { [weak self] summary in
