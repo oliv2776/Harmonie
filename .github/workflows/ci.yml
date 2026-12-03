@@ -16,7 +16,7 @@ jobs:
         with: { node-version: "20" }
       - name: Tests Python
         run: |
-          for t in Tools/Lot/test_lot.py Tools/Lot/test_integration.py Tools/Archive/test_archiver.py; do
+          for t in Tools/Lot/test_lot.py Tools/Lot/test_integration.py Tools/Archive/test_archiver.py Tools/Archive/test_types_index.py; do
             python3 -I "$t"
           done
           for t in Tools/Hub/test_*.py Tools/IR/test_*.py; do python3 -I "$t"; done

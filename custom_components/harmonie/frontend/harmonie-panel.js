@@ -371,15 +371,23 @@ class HarmoniePanel extends HTMLElement {
       commands: C.map(c => ({ name: c, keycode: "ha:" + dom + "." + svc[c] })), inputs: [],
       power: { type: off ? "discrete" : "", on: on ? [on] : [], off: off ? [off] : [], toggle: C.includes("Basculer") ? ["Basculer"] : [] } };
   }
+  // Fenêtre modale : fond assombri, Échap ou clic à côté pour fermer.
   _addDialog() {
+    const close = () => { this._adding = false; this._ar = null; this._haf = null; this._render(); };
     const tab = (k, l) => h("button", { class: "chip" + (this._addTab === k ? " on" : ""), onclick: () => { this._addTab = k; this._render(); } }, l);
     const body = this._addTab === "ha" ? this._addHaDevice() : this._addDevice();
-    return h("section", { class: "card wide add" }, h("h3", {}, "Ajouter un appareil"),
+    const dlg = h("div", { class: "dlg", role: "dialog", "aria-modal": "true", "aria-label": "Ajouter un appareil" },
+      h("div", { class: "dhd" }, h("h2", {}, "Ajouter un appareil"), h("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕")),
       h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)")), body);
+    const ovl = h("div", { class: "ovl", onclick: e => { if (e.target === ovl) close(); } }, dlg);
+    // Échap ferme même quand le focus a quitté la fenêtre (ex. après un clic sur une liste).
+    if (!this._escH) { this._escH = e => { if (e.key === "Escape" && this._adding) { this._adding = false; this._ar = null; this._haf = null; this._render(); } };
+      document.addEventListener("keydown", this._escH); }
+    return ovl;
   }
-  // Fabricant → modèle, comme Harmony Full ; le type se lit sur l'appareil choisi.
+  // Fabricant → type de matériel → modèle.
   _addDevice() {
-    const A = this._ar = this._ar || { q: "", mq: "", letter: "", makers: null, maker: null, models: null, pick: null, busy: "", err: "" };
+    const A = this._ar = this._ar || { q: "", mq: "", letter: "", makers: null, maker: null, models: null, types: null, type: "", shards: {}, pick: null, busy: "", err: "" };
     const render = () => this._render();
     const run = async (msg, fn) => { A.busy = msg; A.err = ""; render(); try { await fn(); } catch (e) { A.err = "Archive injoignable : " + (e.message || e); } A.busy = ""; render(); };
     if (!A.makers && !A.busy && !A.err) run("Chargement de la base de codes…", async () => { A.makers = (await this._arch("index.json")).sort((x, y) => x.n.localeCompare(y.n, "fr", { numeric: true })); });
@@ -397,7 +405,28 @@ class HarmoniePanel extends HTMLElement {
     };
     const row = (txt, extra, on, sel) => h("button", { class: "pi" + (sel ? " sel" : ""), onclick: on }, h("span", {}, txt), extra ? h("small", {}, extra) : null);
     const col = (title, controls, box, foot) => h("div", { class: "pcol" }, h("small", { class: "ct" }, title), ...controls, box, foot ? h("small", { class: "mut" }, foot) : null);
-    const pickMaker = m => run("Chargement des modèles…", async () => { A.maker = m; A.pick = null; A.mq = ""; A.focusModels = true; A.models = await this._arch("devices/" + m.s + "/index.json"); });
+    // Types de matériel : fichiers précalculés (Tools/Archive/types_index.py), un par initiale.
+    // Si le fichier manque ou ne correspond plus à l'archive, on liste tous les modèles.
+    const loadTypes = async (m, n) => {
+      try {
+        const k = (m.s.toLowerCase().replace(/[^a-z0-9]/g, "")[0]) || "_";
+        if (!A.shards[k]) { const r = await fetch(TYPES_BASE + k + ".json"); A.shards[k] = r.ok ? await r.json() : {}; }
+        const e = A.shards[k][m.s]; if (!e || e.n !== n) return null;
+        const t = {};
+        Object.keys(e.t).forEach(id => { let c = 0; const lab = DEVTYPES[id] || "Autre"; t[lab] = t[lab] || new Set(); e.t[id].forEach(d => t[lab].add(c += d)); });
+        return t;
+      } catch (e) { return null; }
+    };
+    const pickMaker = m => run("Chargement des modèles…", async () => {
+      A.maker = m; A.pick = null; A.mq = ""; A.type = "";
+      A.models = await this._arch("devices/" + m.s + "/index.json");
+      A.models.forEach((x, i) => { if (x) x.__i = i; });
+      A.types = await loadTypes(m, A.models.length);
+      const labs = A.types ? Object.keys(A.types) : [];
+      A.type = A.types ? (labs.length === 1 ? labs[0] : "") : "*";
+      A.focusModels = !!A.type;
+    });
+    const setType = v => { A.type = v; A.mq = ""; A.pick = null; A.focusModels = true; render(); };
     // Fabricants : les plus utilisés par défaut, une barre A–Z, puis la recherche (accents et casse ignorés).
     const makersBox = h("div", { class: "pl" }), mq = h("input", { value: A.q, placeholder: "Rechercher un fabricant (ex. Sony)", "aria-label": "Rechercher un fabricant" });
     const letters = h("div", { class: "az" });
@@ -420,6 +449,7 @@ class HarmoniePanel extends HTMLElement {
     mq.addEventListener("input", () => { A.q = mq.value; fillMakers(); });
     mq.addEventListener("keydown", e => { if (e.key === "Enter" && shown[0]) pickMaker(shown[0]); });
     fillMakers();
+    if (!A.maker && !A.busy) setTimeout(() => mq.focus(), 0);
     const makersCol = h("div", { class: "pcol" }, h("small", { class: "ct" }, "1 · Fabricant"), mq, letters, makersBox, mfoot);
     const loadModel = m => run("Chargement de l'appareil…", async () => {
       const dv = await this._arch("devices/" + A.maker.s + "/" + m.f);
@@ -427,14 +457,25 @@ class HarmoniePanel extends HTMLElement {
       A.pick = { f: m.f, maker: A.maker.n, model: (dv.model || m.m || label(m)).trim(), type: String(dv.deviceType || ""), power: dv.power || {},
         commands: (cs.commands || []).map(c => ({ name: c.name, keycode: c.keycode })),
         inputs: ((dv.inputs || {}).list || []).map(i => ({ name: i.name, commands: (i.commands || []).map(x => typeof x === "string" ? x : (x && x.delayMs != null ? x.delayMs : null)).filter(x => x != null) })) }; });
-    let modelsCol;
-    if (!A.maker) modelsCol = col("2 · Modèle", [], h("p", { class: "mut pad" }, "Choisis d'abord un fabricant."));
+    let modelsCol, typesCol;
+    if (!A.maker) typesCol = col("2 · Type de matériel", [], h("p", { class: "mut pad" }, "Choisis d'abord un fabricant."));
+    else {
+      const labs = A.types ? Object.keys(A.types).sort((a, b) => (a === "Autre") - (b === "Autre") || A.types[b].size - A.types[a].size) : [];
+      const total = (A.models || []).filter(m => m && m.f).length;
+      typesCol = col("2 · Type de matériel", [], h("div", { class: "pl" },
+        row("Tous les types", total, () => setType("*"), A.type === "*"),
+        ...labs.map(l => row(l, A.types[l].size, () => setType(l), A.type === l))),
+        A.types ? "" : "Types indisponibles : tous les modèles sont listés.");
+    }
+    if (!A.maker) modelsCol = col("3 · Modèle", [], h("p", { class: "mut pad" }, "Choisis d'abord un fabricant."));
+    else if (!A.type) modelsCol = col("3 · Modèle de " + A.maker.n, [], h("p", { class: "mut pad" }, "Choisis un type de matériel."));
     else {
       const box = h("div", { class: "pl" }), foot = h("small", { class: "mut" });
       const inp = h("input", { value: A.mq, placeholder: "Rechercher un modèle chez " + A.maker.n + " (ex. KDL-32)", "aria-label": "Rechercher un modèle" });
       let list = [];
       const fill = () => {
-        const all = (A.models || []).filter(m => m && m.f), q = A.mq.trim();
+        const pos = A.types && A.type !== "*" ? A.types[A.type] : null;
+        const all = (A.models || []).filter(m => m && m.f && (!pos || pos.has(m.__i))), q = A.mq.trim();
         // modèles nommés d'abord, dans l'ordre naturel (BDP-S190 avant BDP-S1000) ; les sans-nom à la fin
         const ordered = [...all].sort((a, b) => (!(a.m || "").trim() - !(b.m || "").trim()) || natural(label(a), label(b)));
         const rows = search(ordered, q, label); list = rows.slice(0, 300);
@@ -444,19 +485,19 @@ class HarmoniePanel extends HTMLElement {
       inp.addEventListener("input", () => { A.mq = inp.value; fill(); });
       inp.addEventListener("keydown", e => { if (e.key === "Enter" && list[0]) loadModel(list[0]); });
       fill();
-      modelsCol = col("2 · Modèle de " + A.maker.n, [inp], box, "");
+      modelsCol = col("3 · Modèle de " + A.maker.n, [inp], box, "");
       modelsCol.append(foot);
       if (A.focusModels && !A.busy) { A.focusModels = false; setTimeout(() => inp.focus(), 0); }
     }
     const k = A.pick;
     const add = h("button", { class: "pri", disabled: !k, onclick: () => { this._cfg.devices.push({ id: uid(), name: (k.maker + " " + k.model).trim(), maker: k.maker, model: k.model, type: k.type, ha_entity: "", commands: k.commands, inputs: k.inputs, power: k.power });
       this._ar = null; this._adding = false; this._save(); } }, "Ajouter l'appareil");
-    const resume = k ? h("div", {}, h("b", {}, (k.maker + " " + k.model).trim()), h("br"), h("small", {}, (DEVTYPES[k.type] || "Type " + k.type) + " · " + k.commands.length + " commande(s) · " + k.inputs.length + " entrée(s)"))
-      : h("small", {}, A.maker ? A.maker.n + " : choisis un modèle dans la liste" : "Commence par choisir un fabricant");
+    const resume = k ? h("div", {}, h("b", {}, (k.maker + " " + k.model).trim()), h("br"), h("small", {}, (DEVTYPES[k.type] || "Autre") + " · " + k.commands.length + " commande(s) · " + k.inputs.length + " entrée(s)"))
+      : h("small", {}, !A.maker ? "Commence par choisir un fabricant" : !A.type ? A.maker.n + " : choisis un type de matériel" : A.maker.n + " : choisis un modèle dans la liste");
     return h("div", { class: "pick" },
       A.busy ? h("p", { class: "mut" }, A.busy) : null,
       A.err ? h("p", { class: "err", role: "alert" }, A.err, " ", h("button", { class: "sec", onclick: () => { A.err = ""; render(); } }, "Réessayer")) : null,
-      h("div", { class: "pick2" }, makersCol, modelsCol),
+      h("div", { class: "pick3" }, makersCol, typesCol, modelsCol),
       h("div", { class: "wnav" }, resume, h("span", { class: "grow" }),
         h("button", { class: "danger", onclick: () => { this._ar = null; this._adding = false; render(); } }, "Annuler"), add));
   }
@@ -610,7 +651,8 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:360px;overflow:auto}.ib{background:var(--secondary-background-color);border:2px solid transparent;border-radius:10px;padding:4px;cursor:pointer;min-height:52px}.ib.on{border-color:var(--primary-color)}.oi{border-radius:10px;background:#fff;padding:3px;box-sizing:border-box}.ico:has(img){background:none}.ib img{background:#fff;border-radius:8px}.dcol{flex:1;min-width:300px}.dhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.dhead h2{margin:0;font-size:18px}.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}.dcard{display:flex;flex-direction:column;gap:12px;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:16px;padding:16px}.dtop{display:flex;gap:12px;align-items:center}.dn{flex:1;font-weight:700;font-size:16px;border:0;border-bottom:1px solid transparent;border-radius:0;background:transparent;height:36px;padding:0 2px}.dn:hover,.dn:focus{border-bottom-color:var(--divider-color);outline:0}.bds{display:flex;gap:6px;flex-wrap:wrap}.bd{font-size:12px;background:var(--secondary-background-color);color:var(--secondary-text-color);border-radius:99px;padding:3px 10px}.bd.live{background:#E6F4EA;color:#1E6B34}.dfoot{display:flex;justify-content:space-between;align-items:center;gap:8px}.dname{flex:1;font-weight:700;font-size:16px}.sec:disabled{opacity:.45;cursor:not-allowed}.sec{background:none;border:1px solid var(--divider-color);border-radius:10px;height:40px;padding:0 14px;color:inherit;cursor:pointer}.kc{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--divider-color);border-radius:99px;background:none;padding:0 14px;min-height:40px;color:inherit;cursor:pointer}.chip.on{background:var(--primary-color);color:#fff;border-color:transparent}.hal{max-height:400px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px;padding:0 12px}.hal h4{margin:12px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color)}.hal .chk small{margin-left:auto}
 .lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=range]{padding:0}.lcc{flex:2;min-width:240px;display:flex;flex-direction:column;gap:8px}.sws{display:flex;gap:8px;flex-wrap:wrap}.sw{width:40px;height:40px;min-height:40px;border-radius:50%;border:2px solid var(--divider-color);padding:0;cursor:pointer;color:var(--secondary-text-color);background:var(--card-background-color)}.sw.on{outline:3px solid var(--primary-color);outline-offset:2px}.sw.oth{background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);padding:0;border-radius:50%}
-.add{max-width:none}.pick{display:flex;flex-direction:column;gap:12px}.pick2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:700px){.pick2{grid-template-columns:1fr}}
+.add{max-width:none}.pick{display:flex;flex-direction:column;gap:12px}.pick3{display:grid;grid-template-columns:1.1fr .9fr 1.2fr;gap:16px}@media(max-width:800px){.pick3{grid-template-columns:1fr}}
+.ovl{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}.dlg{background:var(--card-background-color);color:var(--primary-text-color);border-radius:16px;width:min(1100px,100%);height:min(720px,100%);padding:20px;display:flex;flex-direction:column;gap:12px;box-shadow:0 12px 40px rgba(0,0,0,.4);overflow:hidden}.dhd{display:flex;justify-content:space-between;align-items:center}.dhd h2{margin:0;font-size:20px}.dlg .pick{flex:1;min-height:0}.dlg .pick3{flex:1;min-height:0}.dlg .pcol{min-height:0}.dlg .pcol .pl{flex:1;max-height:none;min-height:0}.dlg .hal{flex:1;overflow:auto;min-height:0}@media(max-width:800px){.dlg .pick3{overflow:auto;grid-template-rows:none}.dlg .pcol .pl{max-height:240px;flex:none}}
 .pcol{display:flex;flex-direction:column;gap:8px;min-width:0}.ct{font-weight:700;text-transform:uppercase;letter-spacing:.04em}.pad{padding:12px}.pi.sel{background:var(--secondary-background-color);color:var(--primary-color);font-weight:700}.grow{flex:1}
 .pick .pl{max-height:300px}.pi{display:flex;justify-content:space-between;align-items:center;gap:8px}.pi small{white-space:nowrap}
 .az{display:flex;flex-wrap:wrap;gap:2px}.lt{min-width:28px;min-height:30px;border:0;background:none;border-radius:6px;color:var(--secondary-text-color);cursor:pointer;font-size:12px;padding:0}.lt:hover{background:var(--secondary-background-color)}.lt.on{background:var(--primary-color);color:#fff}.pick .wnav{align-items:center;margin-top:6px}
@@ -621,9 +663,12 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;
+const TYPES_BASE = "/harmonie_static/types/";
 const ARCHIVE = "https://raw.githubusercontent.com/pickysysadmin/logitech-harmony-ir-archive/main/";
 const HA_DOM = { light: "Lumières", switch: "Prises", scene: "Scènes", script: "Scripts", fan: "Ventilateurs", cover: "Volets", input_boolean: "Interrupteurs virtuels", climate: "Thermostats" };
-const DEVTYPES = { ha: "Home Assistant", 1: "Téléviseur", 2: "Magnétoscope", 3: "Lecteur CD", 4: "Lecteur DVD / Blu-ray" };
+// Codes de type de Logitech. Les libellés sont déduits des modèles les plus courants de chaque code (l'archive ne les nomme pas) ;
+// les codes inconnus tombent dans « Autre ».
+const DEVTYPES = { ha: "Home Assistant", 1: "Téléviseur", 2: "Magnétoscope / caméscope", 25: "Magnétoscope / caméscope", 15: "TV-magnétoscope", 3: "Lecteur CD", 11: "Lecteur CD", 4: "Lecteur DVD / Blu-ray", 34: "Enregistreur DVD / Blu-ray", 47: "Enregistreur DVD / Blu-ray", 5: "Barre de son / home cinéma", 22: "Barre de son / home cinéma", 19: "Ampli / ensemble audio", 30: "Ampli / ensemble audio", 20: "Récepteur / tuner", 36: "Récepteur / tuner", 21: "Mini-chaîne / radio", 6: "Platine cassette / disque", 7: "Projecteur", 8: "Ordinateur", 10: "Ordinateur", 35: "Ordinateur", 9: "Console de jeux", 23: "Console de jeux", 12: "Décodeur TV (TNT, câble, satellite)", 14: "Décodeur TV (TNT, câble, satellite)", 16: "Décodeur TV (TNT, câble, satellite)", 18: "Décodeur TV (TNT, câble, satellite)", 13: "Moniteur / écran", 28: "Lecteur Laserdisc", 29: "Lecteur MiniDisc", 45: "Climatisation", 51: "Boîtier de streaming", 52: "Boîtier de streaming", 63: "Boîtier de streaming", 53: "Éclairage" };
 if (!customElements.get("harmonie-panel")) customElements.define("harmonie-panel", HarmoniePanel);
 class HarmonieCard extends HTMLElement {
   setConfig() { if (!this._p) { this._p = document.createElement("harmonie-panel"); this.append(this._p); } }
