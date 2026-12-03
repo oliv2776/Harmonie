@@ -19,7 +19,7 @@ jobs:
           for t in Tools/Lot/test_lot.py Tools/Lot/test_integration.py Tools/Archive/test_archiver.py; do
             python3 -I "$t"
           done
-          for t in Tools/Hub/test_*.py; do [ -e "$t" ] && python3 -I "$t"; done; true
+          for t in Tools/Hub/test_*.py Tools/IR/test_*.py; do python3 -I "$t"; done
       - name: Syntaxe Python
         run: python3 -I -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in glob.glob('**/*.py', recursive=True)]"
       - name: Test hôte du mode hub (C++)

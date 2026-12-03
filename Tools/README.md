@@ -7,6 +7,8 @@
 | [`RFMonitor`](RFMonitor/README.md) | Deuxième radio d'observation sur Raspberry Pi (test d'ACK, appairage instrumenté). | Raspberry Pi + nRF24 |
 | [`Lot`](Lot/) | `verifier.py` : contrôle un lot capturé (ressources présentes, aller-retour identique). Tests du module `custom_components/harmonie/lot.py`. | aucun |
 | [`Archive`](Archive/) | `archiver.py` : copie locale de l'interface web de Logitech (voir `Documentation/CACHE-HORS-LIGNE.md`). | aucun |
+| [`Hub`](Hub/) | Tests du service de ressources et de la poussee HA → hub (rejouent le vrai code C++ du hub), `decoder_trace.py` (lit une trace série et signale les anomalies), `modele_debit.py` (durée d'envoi selon taille et cadence — hypothèses à mesurer). | g++ |
+| [`IR`](IR/) | `harmony_ir.py` : KeyCode Harmony (`G:Sony 12 Bit:()(0x95)():3`) → durées IR brutes / Pronto. Sony 12/15/20 et NEC ; refuse les protocoles dont les timings ne sont pas connus. | aucun |
 | [`USB`](USB/) | Scripts Python pour parler à la télécommande en USB : `harmony-fs.py` (fichiers), `envoi-hlapi.py` (écriture), `probe-sequence.py`, `ecoute-passive.py`, `extraire-ressources.py` (capture de Native), `usbreset.c`. | Télécommande en USB |
 
 Les trois premiers sont des projets distincts mais complémentaires : le diagnostic dit
