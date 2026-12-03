@@ -16,6 +16,8 @@
 #include "miniz.h"
 #include <Preferences.h>
 #include "provision_core.h"
+#include "hot_wire.h"
+#include "resource_core.h"
 
 static constexpr size_t HOT_MAX = 1536;
 static uint8_t hotBuf[HOT_MAX];
@@ -33,35 +35,8 @@ static void aqAjouterOctets(const uint8_t *t, uint8_t n) {
   ++aqNb;
 }
 
-static size_t hotVarint(uint8_t *o, uint32_t v) {
-  size_t n = 0;
-  do {
-    uint8_t x = v & 0x7F;
-    v >>= 7;
-    o[n++] = v ? (x | 0x80) : x;
-  } while (v);
-  return n;
-}
 
-static bool hotLireVarint(const uint8_t *b, size_t lg, size_t &i, uint32_t &v) {
-  v = 0;
-  for (uint8_t k = 0; k < 35; k += 7) {
-    if (i >= lg) return false;
-    const uint8_t x = b[i++];
-    v |= static_cast<uint32_t>(x & 0x7F) << k;
-    if (!(x & 0x80)) return true;
-  }
-  return false;
-}
 
-static uint32_t hotCrc32Bzip2(const uint8_t *d, size_t n) {
-  uint32_t c = 0xFFFFFFFF;
-  for (size_t i = 0; i < n; ++i) {
-    c ^= static_cast<uint32_t>(d[i]) << 24;
-    for (uint8_t k = 0; k < 8; ++k) c = (c & 0x80000000) ? (c << 1) ^ 0x04C11DB7 : (c << 1);
-  }
-  return ~c;
-}
 
 /// Flux zlib "stocke" (sans compression) : valide pour tout decompresseur.
 static size_t hotZlibStocke(uint8_t *o, const uint8_t *d, uint16_t n) {
@@ -138,6 +113,15 @@ static void hotRepondre(const char *idBrut, uint32_t type, uint32_t compteur,
   aqRemplir();
 }
 
+/// Approvisionne la file d'ACK depuis l'objet HOT en cours d'emission (reponses longues).
+/// Appelee par aqRemplir() : une trame de plus a chaque echange radio, sans saturer la file.
+static void aqPomper() {
+  static constexpr uint8_t NIVEAU = 6;     // trames d'avance au plus : borne la latence apres un nouvel objet
+  uint8_t t[32];
+  const uint8_t adr = static_cast<uint8_t>(hpAdresse & 0xFF);
+  while (hotOut.actif() && aqNb < NIVEAU && hotOut.suivante(adr, t)) aqAjouterOctets(t, 32);
+}
+
 static void hotTraiterObjet() {
   size_t i = 0;
   uint32_t ack, lg, ver, crc, type, compteur = 0;
@@ -183,6 +167,17 @@ static void hotTraiterObjet() {
       hotProvisionJson(prov, sizeof(prov), HOT_PROVISION_DEFAUT) > 0) {
     donnees = prov;
     provisionRepondu = true;
+  }
+  // Ressources (proxy.resource?get / ?put) : reponse longue, envoyee au fil des echanges radio.
+  if (nj && resTraiter(hotJson, nj, idBrut, type, compteur, hotSeqDistant)) {
+    aqVider();                                  // une nouvelle requete remplace toute sortie en cours
+    aqPomper();
+    Serial.print(F("{\"event\":\"HUB_RES\",\"action\":\""));
+    Serial.print(resDerniereAction);
+    Serial.print(F("\",\"trames\":"));
+    Serial.print(static_cast<unsigned long>(hotOut.trames()));
+    Serial.println('}');
+    return;
   }
   hotRepondre(idBrut, type, compteur, donnees);
   if (provisionRepondu) {

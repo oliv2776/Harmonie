@@ -335,7 +335,9 @@ static bool aqAjouter(char *hex) {
 }
 
 /// Remplit la FIFO TX du nRF24 (3 places) depuis la file.
+static void aqPomper();     // defini dans hot_core.h : approvisionne la file depuis la sortie HOT en cours
 static void aqRemplir() {
+  aqPomper();
   while (aqNb > 0) {
     if (!radio.writeAckPayload(1, aqTrames[aqTete], aqLong[aqTete])) break;
     Serial.print(F("{\"event\":\"ACKQ_CHARGE\",\"hex\":\""));

@@ -1,0 +1,255 @@
+// Service de ressources du hub : repond a `proxy.resource?get` / `?put` de la telecommande.
+// Specification : Documentation/RF/PROTOCOLE-RESSOURCES-HOT.md (a lire avant de modifier).
+//
+// Pas de dependance a Arduino : teste sur PC (esphome/tests/test_resources.cpp).
+//
+// Principe :
+//  * Home Assistant fournit chaque ressource DEJA COMPRESSEE (deflate brut, vide avec
+//    Z_SYNC_FLUSH, donc aligne sur l'octet) avec la longueur et l'Adler-32 de la version
+//    non compressee. L'ESP32 n'a ni la memoire ni le temps de compresser 100 Ko.
+//  * Le hub assemble la reponse sans copie : en-tete zlib + bloc « stocke » (debut du
+//    JSON de reponse) + flux deflate de la ressource + bloc « stocke » final + Adler-32.
+//    L'Adler-32 du tout est calcule par combinaison, sans relire la ressource.
+//  * etag identique a celui de la telecommande -> reponse "304" de quelques octets.
+#pragma once
+#include <stdio.h>
+#include <stdlib.h>
+#include "hot_wire.h"
+
+#ifndef HARMONIE_RES_MAX
+#define HARMONIE_RES_MAX 12
+#endif
+
+struct ResEntry {
+  char name[24];
+  char etag[48];
+  char hetag[48];
+  uint32_t maxAge;
+  uint8_t *def;          // flux deflate brut (non final, vide avec Z_SYNC_FLUSH)
+  uint32_t defLen;
+  uint32_t rawLen;       // longueur du JSON non compresse
+  uint32_t adler;        // Adler-32 du JSON non compresse
+  uint32_t recu;         // octets de `def` deja recus (envoi en morceaux)
+  bool utilise;
+  bool pret;             // complet : seules les ressources pretes sont servies
+  bool distantPlusRecent;  // la telecommande a envoye un `put` que le hub n'a pas pu conserver
+};
+static ResEntry resTable[HARMONIE_RES_MAX];
+
+static ResEntry *resTrouver(const char *name) {
+  for (auto &e : resTable)
+    if (e.utilise && strcmp(e.name, name) == 0) return &e;
+  return nullptr;
+}
+
+static void resLiberer(ResEntry &e) {
+  free(e.def);
+  memset(&e, 0, sizeof(e));
+}
+
+static void resToutEffacer() {
+  for (auto &e : resTable) resLiberer(e);
+}
+
+/// Debut d'un envoi : reserve la memoire. Faux si la table ou la memoire manque.
+static bool resDebut(const char *name, const char *etag, const char *hetag, uint32_t maxAge,
+                     uint32_t defLen, uint32_t rawLen, uint32_t adler) {
+  if (!name || !*name || strlen(name) >= sizeof(ResEntry::name) || !etag ||
+      strlen(etag) >= sizeof(ResEntry::etag) || !hetag || strlen(hetag) >= sizeof(ResEntry::hetag) ||
+      defLen == 0 || defLen > 262144)
+    return false;
+  ResEntry *e = resTrouver(name);
+  if (e) {
+    resLiberer(*e);
+  } else {
+    for (auto &x : resTable)
+      if (!x.utilise) { e = &x; break; }
+    if (!e) return false;
+  }
+  uint8_t *m = static_cast<uint8_t *>(malloc(defLen));
+  if (!m) return false;
+  memset(e, 0, sizeof(*e));
+  strcpy(e->name, name); strcpy(e->etag, etag); strcpy(e->hetag, hetag);
+  e->maxAge = maxAge; e->def = m; e->defLen = defLen; e->rawLen = rawLen; e->adler = adler;
+  e->utilise = true;
+  return true;
+}
+
+/// Morceau de `def` a la position `off` : l'ordre est libre, le total est verifie a la fin.
+static bool resMorceau(const char *name, uint32_t off, const uint8_t *d, uint32_t n) {
+  ResEntry *e = resTrouver(name);
+  if (!e || e->pret || off > e->defLen || n > e->defLen - off) return false;
+  memcpy(e->def + off, d, n);
+  e->recu += n;
+  return true;
+}
+
+/// Fin d'un envoi : la ressource n'est servie que si tous les octets sont la.
+static bool resFin(const char *name) {
+  ResEntry *e = resTrouver(name);
+  if (!e || e->recu != e->defLen) return false;
+  e->pret = true;
+  e->distantPlusRecent = false;
+  return true;
+}
+
+// --- Analyse de la requete ---------------------------------------------------
+
+/// Valeur de la chaine JSON "cle":"..." (`\/`, `\"` et `\\` decodes). Faux si absente.
+static bool resChaineJson(const uint8_t *j, size_t n, const char *cle, char *out, size_t cap,
+                          const char *ignorerPrefixe = nullptr) {
+  char motif[40];
+  const int m = snprintf(motif, sizeof(motif), "\"%s\":\"", cle);
+  if (m <= 0 || static_cast<size_t>(m) >= sizeof(motif) || n < static_cast<size_t>(m)) return false;
+  for (size_t i = 0; i + m <= n; ++i) {
+    if (memcmp(j + i, motif, m) != 0) continue;
+    size_t k = 0;
+    for (size_t p = i + m; p < n; ++p) {
+      char c = static_cast<char>(j[p]);
+      if (c == '"') break;
+      if (c == '\\' && p + 1 < n) c = static_cast<char>(j[++p]);
+      if (k + 1 >= cap) return false;
+      out[k++] = c;
+    }
+    out[k] = '\0';
+    // occurrence suivante si celle-ci est a ignorer (ex. l'« uri » de la commande « proxy.… »)
+    if (ignorerPrefixe && strncmp(out, ignorerPrefixe, strlen(ignorerPrefixe)) == 0) continue;
+    return true;
+  }
+  return false;
+}
+
+static bool resContient(const uint8_t *j, size_t n, const char *motif) {
+  const size_t m = strlen(motif);
+  if (m == 0 || n < m) return false;
+  for (size_t i = 0; i + m <= n; ++i)
+    if (memcmp(j + i, motif, m) == 0) return true;
+  return false;
+}
+
+/// « harmony://Account/42/MapList?x=1 » -> « MapList » ; « …/Remote/7/Settings » -> « Settings ».
+static bool resNomDepuisUri(const char *uri, char *out, size_t cap) {
+  if (strstr(uri, "HomeAutomationService/Config")) { snprintf(out, cap, "AutomationConfig"); return true; }
+  const char *q = strchr(uri, '?');
+  size_t fin = q ? static_cast<size_t>(q - uri) : strlen(uri);
+  while (fin > 0 && uri[fin - 1] == '/') --fin;
+  size_t deb = fin;
+  while (deb > 0 && uri[deb - 1] != '/') --deb;
+  if (fin == deb || fin - deb >= cap) return false;
+  memcpy(out, uri + deb, fin - deb);
+  out[fin - deb] = '\0';
+  return true;
+}
+
+// --- Construction de la reponse ---------------------------------------------
+
+struct ResTampon {
+  uint8_t zhdr[2];
+  uint8_t blocDebut[5];
+  char debut[640];        // debut du JSON de reponse (jusqu'a « "resource": » si 200)
+  uint8_t blocFin[5];
+  char fin[8];
+  uint8_t adler[4];
+};
+static ResTampon resTampon;
+static HotOutbox hotOut;
+static char resDerniereAction[24];   // "get", "get304", "get404", "put" : pour les traces
+
+/// Assemble le flux zlib : debut [+ ressource deflate] [+ fin] et arme l'emission.
+static bool resAssembler(const char *debut, const ResEntry *r, const char *fin,
+                         uint32_t ack, uint32_t type, uint32_t compteur) {
+  ResTampon &t = resTampon;
+  const size_t nd = strlen(debut), nf = fin ? strlen(fin) : 0;
+  if (nd == 0 || nd >= sizeof(t.debut) || nf >= sizeof(t.fin)) return false;
+  memcpy(t.debut, debut, nd);
+  if (nf) memcpy(t.fin, fin, nf);
+  t.zhdr[0] = 0x78; t.zhdr[1] = 0x01;
+  const bool final_dans_debut = (r == nullptr && nf == 0);
+  hwBlocStocke(t.blocDebut, static_cast<uint16_t>(nd), final_dans_debut);
+  uint32_t adler = hwAdlerMaj(1, reinterpret_cast<const uint8_t *>(t.debut), nd);
+  hotOut.reset();
+  bool ok = hotOut.ajouter(t.zhdr, 2) && hotOut.ajouter(t.blocDebut, 5) &&
+            hotOut.ajouter(reinterpret_cast<const uint8_t *>(t.debut), nd);
+  if (r) {
+    ok = ok && hotOut.ajouter(r->def, r->defLen);
+    adler = hwAdlerCombine(adler, r->adler, r->rawLen);
+  }
+  if (nf) {
+    hwBlocStocke(t.blocFin, static_cast<uint16_t>(nf), true);
+    ok = ok && hotOut.ajouter(t.blocFin, 5) && hotOut.ajouter(reinterpret_cast<const uint8_t *>(t.fin), nf);
+    adler = hwAdlerCombine(adler, hwAdlerMaj(1, reinterpret_cast<const uint8_t *>(t.fin), nf), nf);
+  } else if (r) {
+    // la ressource se termine par un bloc vide non final : on ferme le flux
+    static const uint8_t blocVideFinal[5] = {0x01, 0x00, 0x00, 0xFF, 0xFF};
+    ok = ok && hotOut.ajouter(blocVideFinal, 5);
+  }
+  t.adler[0] = adler >> 24; t.adler[1] = adler >> 16; t.adler[2] = adler >> 8; t.adler[3] = adler;
+  ok = ok && hotOut.ajouter(t.adler, 4);
+  if (!ok) { hotOut.reset(); return false; }
+  hotOut.demarrer(ack, type, compteur);
+  return true;
+}
+
+/// Reponse sans ressource : {"id":..,"code":200,"msg":"OK","data":{"code":"<code>", ...}}.
+static bool resReponseCode(const char *idBrut, const char *code, const char *etag, const char *hetag,
+                           uint32_t ack, uint32_t type, uint32_t compteur) {
+  char j[420];
+  int n = snprintf(j, sizeof(j), "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":{\"code\":\"%s\"", idBrut, code);
+  if (etag && *etag) n += snprintf(j + n, sizeof(j) - n, ",\"etag\":\"%s\"", etag);
+  if (hetag && *hetag) n += snprintf(j + n, sizeof(j) - n, ",\"hetag\":\"%s\"", hetag);
+  n += snprintf(j + n, sizeof(j) - n, "}}");
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof(j)) return false;
+  return resAssembler(j, nullptr, nullptr, ack, type, compteur);
+}
+
+/// Traite une requete HOT. Vrai si c'etait une requete de ressource (la reponse est dans hotOut).
+static bool resTraiter(const uint8_t *j, size_t nj, const char *idBrut, uint32_t type,
+                       uint32_t compteur, uint32_t ack) {
+  const bool get = resContient(j, nj, "proxy.resource?get");
+  const bool put = resContient(j, nj, "proxy.resource?put");
+  if (!get && !put) return false;
+
+  char uri[160] = "", nom[32] = "", etag[48] = "", hetag[48] = "";
+  resChaineJson(j, nj, "uri", uri, sizeof(uri), "proxy.");
+  resChaineJson(j, nj, "etag", etag, sizeof(etag));
+  resChaineJson(j, nj, "hetag", hetag, sizeof(hetag));
+  if (!resNomDepuisUri(uri, nom, sizeof(nom))) {
+    snprintf(resDerniereAction, sizeof(resDerniereAction), "uri?");
+    resReponseCode(idBrut, "400", nullptr, nullptr, ack, type, compteur);
+    return true;
+  }
+  ResEntry *e = resTrouver(nom);
+
+  if (put) {
+    // Le hub ne conserve pas le contenu d'un `put` (objet entrant limite a ~1,5 Ko) : il
+    // accepte (204) et SIGNALE que la telecommande a une version plus recente.
+    snprintf(resDerniereAction, sizeof(resDerniereAction), "put");
+    if (e) { e->distantPlusRecent = true; if (*etag && strlen(etag) < sizeof(e->etag)) strcpy(e->etag, etag); }
+    resReponseCode(idBrut, "204", etag, hetag, ack, type, compteur);
+    return true;
+  }
+
+  if (!e || !e->pret) {
+    snprintf(resDerniereAction, sizeof(resDerniereAction), "get404");
+    resReponseCode(idBrut, "404", nullptr, nullptr, ack, type, compteur);
+    return true;
+  }
+  if (*etag && strcmp(etag, e->etag) == 0 && (!*hetag || strcmp(hetag, e->hetag) == 0)) {
+    snprintf(resDerniereAction, sizeof(resDerniereAction), "get304");
+    resReponseCode(idBrut, "304", e->etag, e->hetag, ack, type, compteur);
+    return true;
+  }
+  char debut[sizeof(resTampon.debut)];
+  const int n = snprintf(debut, sizeof(debut),
+                         "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":{\"code\":\"200\",\"etag\":\"%s\","
+                         "\"hetag\":\"%s\",\"maxAge\":%lu,\"resource\":",
+                         idBrut, e->etag, e->hetag, static_cast<unsigned long>(e->maxAge));
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof(debut) ||
+      !resAssembler(debut, e, "}}", ack, type, compteur)) {
+    snprintf(resDerniereAction, sizeof(resDerniereAction), "get500");
+    resReponseCode(idBrut, "500", nullptr, nullptr, ack, type, compteur);
+    return true;
+  }
+  snprintf(resDerniereAction, sizeof(resDerniereAction), "get");
+  return true;
+}
