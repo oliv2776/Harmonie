@@ -115,6 +115,7 @@ def vers_config(lot: dict) -> dict:
             "name": _nom_activite(a),
             "type": a.get("Type"),
             "icon": a.get("Icon") or "",
+            "favorites": _favoris_du_lot(lot, a),
         })
     settings: dict[str, str] = {}
     _, st = _ressource(lot, "/Settings")
@@ -199,6 +200,8 @@ def appliquer(lot: dict, cfg: dict) -> dict:
             icone = nouvelle.get("icon") or ""
             if icone and icone != (a.get("Icon") or ""):
                 a["Icon"] = icone
+            if isinstance(nouvelle.get("favorites"), list):
+                _ecrire_favoris(out, a, nouvelle["favorites"])
             restantes.append(a)
         modele = restantes[0] if restantes else None
         tous = [x.get("Id-") for x in lot_liste(lot, "ActivityList", "Activities")]
@@ -243,6 +246,115 @@ def appliquer(lot: dict, cfg: dict) -> dict:
                     if cle not in valeurs:
                         s["Values"] = valeurs + [cle]
     return out
+
+
+# -------------------------------------------------------------------- favoris
+#
+# Les chaînes favorites d'une activité « changer de chaîne » (Regarder la télé) vivent dans
+# trois ressources, pas dans ActivityList (firmware : appscommon/favoritesmanager.lua,
+# hops/favoritechannel.lua, apihandler/content.lua — voir Documentation/FAVORIS.md) :
+#
+#   ContentUser   {"id", "preferences": {"<ContentProfileKey>": {"<serviceId>": {"stations": [{"id": <station>}]}}}}
+#   CD_<clé>      {"id", "services": {"<serviceId>": {"dialPositions": [{"station", "number", "name"?, "image"?, "added"?}]}}}
+#   CS_<service>  {"channels": [{"number", "station": {"id", "shortName"}}]}   (catalogue du fournisseur, en lecture seule ici)
+#
+# L'activité porte IsTuningDefault et un rôle ChannelChangingActivityRole (DeviceId-) ; l'appareil
+# porte ContentProfileKey. On ne modifie que les ressources déjà présentes dans le lot.
+
+def _role_chaines(act: dict) -> int | None:
+    if not act.get("IsTuningDefault"):
+        return None
+    for r in act.get("Roles") or []:
+        if "ChannelChangingActivityRole" in str(r.get("__type", "")) and isinstance(r.get("DeviceId-"), int):
+            return r["DeviceId-"]
+    return None
+
+
+def _cle_contenu(lot: dict, appareil_id: int) -> tuple[Any, Any]:
+    for dwf in lot_liste(lot, "DeviceList", "DevicesWithFeatures"):
+        d = dwf.get("Device", {})
+        if d.get("Id-") == appareil_id and d.get("ContentProfileKey") is not None:
+            return d["ContentProfileKey"], d.get("DeviceProfileUri")
+    return None, None
+
+
+def _res_contenu(lot: dict, genre: str, cle: Any = None, profil: Any = None) -> dict | None:
+    for r in lot["responses"]:
+        res, uri = r.get("resource"), r.get("uri", "")
+        if not isinstance(res, dict):
+            continue
+        if genre == "user" and (uri.startswith("content://1.0/user") or uri.endswith("/ContentUser")) and "preferences" in res:
+            return res
+        if genre == "device" and (uri.startswith("content://1.0/device") or "/CD_" in uri) and "services" in res:
+            if str(res.get("id")) == str(cle) or uri.endswith(str(cle)) or (profil and str(profil) in uri):
+                return res
+        if genre == "service" and (uri.startswith("content://1.0/service") or "/CS_" in uri) and "channels" in res:
+            if str(res.get("id")) == str(cle) or uri.endswith(str(cle)):
+                return res
+    return None
+
+
+def _favoris_du_lot(lot: dict, act: dict) -> list[dict]:
+    """[{id, name, channel}] dans l'ordre d'affichage ; vide si le lot n'a pas ces ressources."""
+    dev = _role_chaines(act)
+    cle, profil = _cle_contenu(lot, dev) if dev is not None else (None, None)
+    cu = _res_contenu(lot, "user")
+    if cle is None or cu is None:
+        return []
+    services = (cu.get("preferences") or {}).get(str(cle)) or {}
+    if not services:
+        return []
+    sid = next(iter(services))
+    stations = [x.get("id") for x in (services[sid].get("stations") or []) if isinstance(x, dict)]
+    cd = _res_contenu(lot, "device", cle, profil)
+    pos = {}
+    if cd:
+        for p in ((cd.get("services") or {}).get(sid) or {}).get("dialPositions") or []:
+            if isinstance(p, dict) and p.get("station"):
+                pos[p["station"]] = p
+    cs = _res_contenu(lot, "service", sid) or {}
+    cat = {}
+    for c in cs.get("channels") or []:
+        st = (c.get("station") or {}) if isinstance(c, dict) else {}
+        if st.get("id"):
+            cat[st["id"]] = (st.get("shortName") or "", str(c.get("number") or ""))
+    out = []
+    for st in stations:
+        p, (nom, num) = pos.get(st, {}), cat.get(st, ("", ""))
+        out.append({"id": str(st), "name": str(p.get("name") or nom or ""), "channel": str(p.get("number") or num or "")})
+    return out
+
+
+def _ecrire_favoris(lot: dict, act: dict, voulus: list[dict]) -> None:
+    """Réécrit les favoris d'une activité si, et seulement si, ils diffèrent de ceux du lot."""
+    actuels = _favoris_du_lot(lot, act)
+    if [(f["name"], f["channel"]) for f in actuels] == [(f.get("name", ""), f.get("channel", "")) for f in voulus]:
+        return
+    dev = _role_chaines(act)
+    cle, profil = _cle_contenu(lot, dev) if dev is not None else (None, None)
+    cu = _res_contenu(lot, "user")
+    cd = _res_contenu(lot, "device", cle, profil) if cle is not None else None
+    if cle is None or cu is None or cd is None:
+        return                                    # ressources absentes du lot : rien à modifier
+    prefs = cu.setdefault("preferences", {}).setdefault(str(cle), {})
+    sid = next(iter(prefs), None) or "{" + str(uuid.uuid4()).upper() + "}"   # « antenne » : pas de fournisseur
+    prefs.setdefault(sid, {})
+    dps = cd.setdefault("services", {}).setdefault(sid, {}).setdefault("dialPositions", [])
+    connus = {f["id"] for f in actuels}
+    gardes = set()
+    stations = []
+    for f in voulus:
+        st = f.get("id") if f.get("id") in connus else str(uuid.uuid4())
+        gardes.add(st)
+        entree = next((p for p in dps if p.get("station") == st), None)
+        if entree is None:
+            entree = {"station": st, "added": True}
+            dps.append(entree)
+        entree["number"], entree["name"] = f.get("channel", ""), f.get("name", "")
+        stations.append({"id": st})
+    # les entrées ajoutées à la main puis retirées disparaissent ; celles du catalogue restent
+    dps[:] = [p for p in dps if p.get("station") in gardes or not p.get("added")]
+    prefs[sid]["stations"] = stations
 
 
 def lot_liste(lot: dict, ressource: str, cle: str) -> list:

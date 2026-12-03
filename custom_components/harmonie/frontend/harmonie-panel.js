@@ -268,7 +268,7 @@ class HarmoniePanel extends HTMLElement {
         return h("div", {}, h("label", {}, d.name, s), this._lightCtl(d, w.ha[id] || def, w.hd[id] = w.hd[id] || {}, () => this._render())); }));
       body = h("div", { class: "mb" }, ...parts);
     } else if (w.step === 4) {
-      body = h("div", { class: "mb" }, w.channel ? null : h("p", { class: "mut" }, "Aucun appareil ne change les chaînes pour cette activité (étape précédente) : les favoris seront enregistrés mais sans effet tant qu'il n'y en a pas."),
+      body = h("div", { class: "mb" }, w.channel ? null : h("p", { class: "mut" }, "Aucun appareil ne change les chaînes pour cette activité (étape précédente) : les favoris seront enregistrés mais sans effet tant qu'il n'y en a pas. Ils ne partent à la télécommande que si ta configuration importée contient déjà des chaînes favorites (voir Documentation/FAVORIS.md)."),
         this._favEditor(w.favs, () => this._render()));
     } else if (w.step === 5) {
       body = h("div", { class: "mb" }, h("p", {}, "Allume les appareils pour vérifier que tout répond, comme dans l'application officielle."),

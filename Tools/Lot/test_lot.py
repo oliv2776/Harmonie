@@ -154,5 +154,63 @@ class Tests(unittest.TestCase):
         self.assertEqual(lot.lire(json.dumps(exemple())), exemple())
 
 
+def avec_favoris():
+    """Lot synthétique + ressources de contenu, au format lu par le firmware (favoritesmanager.lua)."""
+    l = exemple()
+    act = l["responses"][0]["resource"]["Activities"][0]
+    act["IsTuningDefault"] = True
+    act["Roles"].append({"__type": "ChannelChangingActivityRole", "DeviceId-": 84028673})
+    l["responses"][1]["resource"]["DevicesWithFeatures"][0]["Device"].update({"ContentProfileKey": 777, "DeviceProfileUri": "uri-777"})
+    l["responses"] += [
+        {"uri": "content://1.0/user/9", "etag": "u", "resource": {"id": 9, "preferences": {"777": {"{SVC}": {"stations": [{"id": "st-a"}, {"id": "st-b"}]}}}}},
+        {"uri": "content://1.0/device/777", "etag": "d", "resource": {"id": 777, "services": {"{SVC}": {"dialPositions": [
+            {"station": "st-b", "number": "6", "name": "M6 perso"}]}}}},
+        {"uri": "content://1.0/service/{SVC}", "etag": "s", "resource": {"id": "{SVC}", "channels": [
+            {"number": "1", "station": {"id": "st-a", "shortName": "TF1"}}, {"number": "6", "station": {"id": "st-b", "shortName": "M6"}}]}},
+    ]
+    return l
+
+
+def res(l, genre):
+    return next(r["resource"] for r in l["responses"] if r["uri"].startswith("content://1.0/" + genre))
+
+
+class Favoris(unittest.TestCase):
+    def test_lecture_nom_et_numero(self):
+        a = lot.vers_config(avec_favoris())["activities"][0]
+        self.assertEqual([(f["name"], f["channel"]) for f in a["favorites"]], [("TF1", "1"), ("M6 perso", "6")])
+        self.assertEqual(lot.vers_config(exemple())["activities"][0]["favorites"], [])
+
+    def test_aller_retour_sans_changement(self):
+        l = avec_favoris()
+        self.assertEqual(lot.appliquer(l, lot.vers_config(l)), l)
+
+    def test_ajout_et_retrait(self):
+        l = avec_favoris()
+        cfg = lot.vers_config(l)
+        favs = cfg["activities"][0]["favorites"]
+        cfg["activities"][0]["favorites"] = [favs[1], {"id": "nouveau", "name": "Arte", "channel": "7"}]
+        out = lot.appliquer(l, cfg)
+        cu = res(out, "user")["preferences"]["777"]["{SVC}"]["stations"]
+        self.assertEqual(len(cu), 2)
+        self.assertEqual(cu[0], {"id": "st-b"})
+        neuf = cu[1]["id"]
+        dps = res(out, "device")["services"]["{SVC}"]["dialPositions"]
+        self.assertIn({"station": neuf, "added": True, "number": "7", "name": "Arte"}, dps)
+        self.assertEqual(l, avec_favoris())            # l'original n'est pas modifié
+        # on retire la chaîne ajoutée à la main : son entrée disparaît, celle du catalogue reste
+        cfg2 = lot.vers_config(out)
+        cfg2["activities"][0]["favorites"] = cfg2["activities"][0]["favorites"][:1]
+        out2 = lot.appliquer(out, cfg2)
+        dps2 = res(out2, "device")["services"]["{SVC}"]["dialPositions"]
+        self.assertFalse(any(p.get("added") for p in dps2))
+
+    def test_lot_sans_ressources_de_contenu(self):
+        l = exemple()
+        cfg = lot.vers_config(l)
+        cfg["activities"][0]["favorites"] = [{"id": "x", "name": "TF1", "channel": "1"}]
+        self.assertEqual(lot.appliquer(l, cfg), l)       # rien à modifier : pas de ressource, pas d'invention
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
