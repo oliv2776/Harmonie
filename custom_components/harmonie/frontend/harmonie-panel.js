@@ -379,37 +379,80 @@ class HarmoniePanel extends HTMLElement {
   }
   // Fabricant → modèle, comme Harmony Full ; le type se lit sur l'appareil choisi.
   _addDevice() {
-    const A = this._ar = this._ar || { q: "", mq: "", makers: null, maker: null, models: null, pick: null, busy: "", err: "" };
+    const A = this._ar = this._ar || { q: "", mq: "", letter: "", makers: null, maker: null, models: null, pick: null, busy: "", err: "" };
     const render = () => this._render();
     const run = async (msg, fn) => { A.busy = msg; A.err = ""; render(); try { await fn(); } catch (e) { A.err = "Archive injoignable : " + (e.message || e); } A.busy = ""; render(); };
-    if (!A.makers && !A.busy && !A.err) run("Chargement de la base de codes…", async () => { A.makers = (await this._arch("index.json")).sort((x, y) => x.n.localeCompare(y.n)); });
+    if (!A.makers && !A.busy && !A.err) run("Chargement de la base de codes…", async () => { A.makers = (await this._arch("index.json")).sort((x, y) => x.n.localeCompare(y.n, "fr", { numeric: true })); });
     // Le champ de recherche est créé une seule fois par rendu : seule la liste est refaite à chaque lettre,
     // sinon le champ perdrait le focus.
-    const listOf = (items, on, sel) => items.length ? items.map(([l, v]) => h("button", { class: "pi" + (sel(v) ? " sel" : ""), onclick: () => on(v) }, l)) : [h("p", { class: "mut pad" }, "Aucun résultat.")];
-    const mkCol = (title, ph, key, items, on, sel) => {
-      const input = h("input", { value: A[key], placeholder: ph, "aria-label": ph }), box = h("div", { class: "pl" });
-      const fill = () => box.replaceChildren(...listOf(items(A[key].toLowerCase()), on, sel));
-      input.addEventListener("input", () => { A[key] = input.value; fill(); }); fill();
-      return h("div", { class: "pcol" }, h("small", { class: "ct" }, title), input, box);
+    const norm = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const natural = (a, b) => a.localeCompare(b, "fr", { numeric: true, sensitivity: "base" });
+    const label = m => (m.m || "").trim() || "Modèle n°" + m.id;
+    // Plusieurs mots = tous doivent être présents ; ceux qui commencent par la saisie passent devant.
+    const compact = t => norm(t).replace(/[^a-z0-9]/g, "");
+    const search = (rows, q, text) => {
+      const w = norm(q).split(/\s+/).filter(Boolean); if (!w.length) return rows;
+      const cq = compact(q), score = r => { const c = compact(text(r)); return c.startsWith(cq) ? 0 : c.includes(cq) ? 1 : norm(text(r)).startsWith(w[0]) ? 2 : 3; };
+      return rows.filter(r => w.every(x => norm(text(r)).includes(x))).map((r, i) => [score(r), i, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
     };
-    const makersCol = mkCol("Fabricant", "Rechercher (ex. Sony)", "q",
-      q => (A.makers || []).filter(m => m.n.toLowerCase().includes(q)).slice(0, 300).map(m => [m.n, m]),
-      m => run("Chargement des modèles…", async () => { A.maker = m; A.pick = null; A.mq = ""; A.models = await this._arch("devices/" + m.s + "/index.json"); }), m => A.maker && A.maker.s === m.s);
+    const row = (txt, extra, on, sel) => h("button", { class: "pi" + (sel ? " sel" : ""), onclick: on }, h("span", {}, txt), extra ? h("small", {}, extra) : null);
+    const col = (title, controls, box, foot) => h("div", { class: "pcol" }, h("small", { class: "ct" }, title), ...controls, box, foot ? h("small", { class: "mut" }, foot) : null);
+    const pickMaker = m => run("Chargement des modèles…", async () => { A.maker = m; A.pick = null; A.mq = ""; A.focusModels = true; A.models = await this._arch("devices/" + m.s + "/index.json"); });
+    // Fabricants : les plus utilisés par défaut, une barre A–Z, puis la recherche (accents et casse ignorés).
+    const makersBox = h("div", { class: "pl" }), mq = h("input", { value: A.q, placeholder: "Rechercher un fabricant (ex. Sony)", "aria-label": "Rechercher un fabricant" });
+    const letters = h("div", { class: "az" });
+    const firstL = m => { const c = norm(m.n).replace(/[^a-z0-9]/g, "")[0] || "#"; return /[0-9]/.test(c) ? "#" : c.toUpperCase(); };
+    let shown = [];
+    const fillMakers = () => {
+      const all = A.makers || [], q = A.q.trim();
+      let rows, foot;
+      if (q) { rows = search(all, q, m => m.n); foot = rows.length + " fabricant(s)"; }
+      else if (A.letter) { rows = all.filter(m => firstL(m) === A.letter); foot = rows.length + " fabricant(s) en « " + A.letter + " »"; }
+      else { rows = [...all].sort((a, b) => b.c - a.c).slice(0, 40); foot = "Les plus utilisés : tape un nom ou choisis une lettre pour les autres"; }
+      shown = rows.slice(0, 200);
+      makersBox.replaceChildren(...(shown.length ? shown.map(m => row(m.n, m.c + " modèle" + (m.c > 1 ? "s" : ""), () => pickMaker(m), A.maker && A.maker.s === m.s)) : [h("p", { class: "mut pad" }, "Aucun fabricant. Essaie une autre orthographe.")]),
+        ...(rows.length > 200 ? [h("p", { class: "mut pad" }, "…et " + (rows.length - 200) + " autres : précise la recherche.")] : []));
+      mfoot.textContent = foot;
+      letters.replaceChildren(...["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map(L => h("button", { class: "lt" + (A.letter === L && !A.q.trim() ? " on" : ""), "aria-label": "Fabricants en " + L,
+        onclick: () => { A.letter = A.letter === L ? "" : L; A.q = ""; mq.value = ""; fillMakers(); } }, L)));
+    };
+    const mfoot = h("small", { class: "mut" });
+    mq.addEventListener("input", () => { A.q = mq.value; fillMakers(); });
+    mq.addEventListener("keydown", e => { if (e.key === "Enter" && shown[0]) pickMaker(shown[0]); });
+    fillMakers();
+    const makersCol = h("div", { class: "pcol" }, h("small", { class: "ct" }, "1 · Fabricant"), mq, letters, makersBox, mfoot);
     const loadModel = m => run("Chargement de l'appareil…", async () => {
       const dv = await this._arch("devices/" + A.maker.s + "/" + m.f);
       const cs = dv.codeset ? await this._arch(dv.codeset) : { commands: [] };
-      A.pick = { f: m.f, maker: A.maker.n, model: (dv.model || m.m || m.f).trim(), type: String(dv.deviceType || ""), power: dv.power || {},
+      A.pick = { f: m.f, maker: A.maker.n, model: (dv.model || m.m || label(m)).trim(), type: String(dv.deviceType || ""), power: dv.power || {},
         commands: (cs.commands || []).map(c => ({ name: c.name, keycode: c.keycode })),
         inputs: ((dv.inputs || {}).list || []).map(i => ({ name: i.name, commands: (i.commands || []).map(x => typeof x === "string" ? x : (x && x.delayMs != null ? x.delayMs : null)).filter(x => x != null) })) }; });
-    const modelsCol = A.maker ? mkCol("Modèle", "Rechercher (ex. KDL-32)", "mq",
-      q => (A.models || []).map(m => [(m.m || m.f).trim() || m.f, m]).filter(([l]) => l.toLowerCase().includes(q)).slice(0, 300),
-      loadModel, m => A.pick && A.pick.f === m.f)
-      : h("div", { class: "pcol" }, h("small", { class: "ct" }, "Modèle"), h("p", { class: "mut pad" }, "Choisis d'abord un fabricant."));
+    let modelsCol;
+    if (!A.maker) modelsCol = col("2 · Modèle", [], h("p", { class: "mut pad" }, "Choisis d'abord un fabricant."));
+    else {
+      const box = h("div", { class: "pl" }), foot = h("small", { class: "mut" });
+      const inp = h("input", { value: A.mq, placeholder: "Rechercher un modèle chez " + A.maker.n + " (ex. KDL-32)", "aria-label": "Rechercher un modèle" });
+      let list = [];
+      const fill = () => {
+        const all = (A.models || []).filter(m => m && m.f), q = A.mq.trim();
+        // modèles nommés d'abord, dans l'ordre naturel (BDP-S190 avant BDP-S1000) ; les sans-nom à la fin
+        const ordered = [...all].sort((a, b) => (!(a.m || "").trim() - !(b.m || "").trim()) || natural(label(a), label(b)));
+        const rows = search(ordered, q, label); list = rows.slice(0, 300);
+        box.replaceChildren(...(list.length ? list.map(m => row(label(m), "", () => loadModel(m), A.pick && A.pick.f === m.f)) : [h("p", { class: "mut pad" }, "Aucun modèle. Essaie moins de caractères, ou un autre fabricant.")]));
+        foot.textContent = rows.length + " modèle(s)" + (rows.length > 300 ? " : 300 affichés, précise la recherche" : "");
+      };
+      inp.addEventListener("input", () => { A.mq = inp.value; fill(); });
+      inp.addEventListener("keydown", e => { if (e.key === "Enter" && list[0]) loadModel(list[0]); });
+      fill();
+      modelsCol = col("2 · Modèle de " + A.maker.n, [inp], box, "");
+      modelsCol.append(foot);
+      if (A.focusModels && !A.busy) { A.focusModels = false; setTimeout(() => inp.focus(), 0); }
+    }
     const k = A.pick;
     const add = h("button", { class: "pri", disabled: !k, onclick: () => { this._cfg.devices.push({ id: uid(), name: (k.maker + " " + k.model).trim(), maker: k.maker, model: k.model, type: k.type, ha_entity: "", commands: k.commands, inputs: k.inputs, power: k.power });
       this._ar = null; this._adding = false; this._save(); } }, "Ajouter l'appareil");
     const resume = k ? h("div", {}, h("b", {}, (k.maker + " " + k.model).trim()), h("br"), h("small", {}, (DEVTYPES[k.type] || "Type " + k.type) + " · " + k.commands.length + " commande(s) · " + k.inputs.length + " entrée(s)"))
-      : h("small", {}, A.maker ? A.maker.n + " : choisis un modèle" : "Choisis un fabricant");
+      : h("small", {}, A.maker ? A.maker.n + " : choisis un modèle dans la liste" : "Commence par choisir un fabricant");
     return h("div", { class: "pick" },
       A.busy ? h("p", { class: "mut" }, A.busy) : null,
       A.err ? h("p", { class: "err", role: "alert" }, A.err, " ", h("button", { class: "sec", onclick: () => { A.err = ""; render(); } }, "Réessayer")) : null,
@@ -569,7 +612,8 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=range]{padding:0}.lcc{flex:2;min-width:240px;display:flex;flex-direction:column;gap:8px}.sws{display:flex;gap:8px;flex-wrap:wrap}.sw{width:40px;height:40px;min-height:40px;border-radius:50%;border:2px solid var(--divider-color);padding:0;cursor:pointer;color:var(--secondary-text-color);background:var(--card-background-color)}.sw.on{outline:3px solid var(--primary-color);outline-offset:2px}.sw.oth{background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);padding:0;border-radius:50%}
 .add{max-width:none}.pick{display:flex;flex-direction:column;gap:12px}.pick2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:700px){.pick2{grid-template-columns:1fr}}
 .pcol{display:flex;flex-direction:column;gap:8px;min-width:0}.ct{font-weight:700;text-transform:uppercase;letter-spacing:.04em}.pad{padding:12px}.pi.sel{background:var(--secondary-background-color);color:var(--primary-color);font-weight:700}.grow{flex:1}
-.pick .pl{max-height:300px}.pick .wnav{align-items:center;margin-top:6px}
+.pick .pl{max-height:300px}.pi{display:flex;justify-content:space-between;align-items:center;gap:8px}.pi small{white-space:nowrap}
+.az{display:flex;flex-wrap:wrap;gap:2px}.lt{min-width:28px;min-height:30px;border:0;background:none;border-radius:6px;color:var(--secondary-text-color);cursor:pointer;font-size:12px;padding:0}.lt:hover{background:var(--secondary-background-color)}.lt.on{background:var(--primary-color);color:#fff}.pick .wnav{align-items:center;margin-top:6px}
 .wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:14px}.wslot{display:flex;flex-direction:column;gap:6px}
 .wimg{aspect-ratio:3/4;border-radius:14px;border:2px solid var(--divider-color);background:var(--secondary-background-color);padding:0;overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--secondary-text-color);font-size:28px}
 .wimg img{width:100%;height:100%;object-fit:cover;display:block}.wslot.on .wimg{border-color:var(--primary-color);box-shadow:0 0 0 3px color-mix(in srgb,var(--primary-color) 30%,transparent)}.wslot.empty .wimg{border-style:dashed;cursor:default}
