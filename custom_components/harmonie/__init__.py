@@ -50,8 +50,10 @@ def _clean(cfg: dict) -> dict:
                 if isinstance(s, dict) and _txt(s.get("device")) in ids:
                     steps.append({"device": _txt(s["device"]), "command": _txt(s.get("command")) or "Power"})
             typ = a.get("type")
+            roles = a.get("roles") if isinstance(a.get("roles"), dict) else {}
+            roles = {k: (_txt(roles.get(k)) if _txt(roles.get(k)) in ids else "") for k in ("channel", "volume")}
             acts.append({"id": _txt(a["id"]), "name": _txt(a["name"]),
-                         "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps})
+                         "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps, "roles": roles})
     settings = {}
     for k, v in (cfg.get("settings") or {}).items():
         if k in BOOL_SETTINGS and v in ("true", "false"):

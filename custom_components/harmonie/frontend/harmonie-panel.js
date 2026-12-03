@@ -99,6 +99,7 @@ class HarmoniePanel extends HTMLElement {
 
   // ----- Activités : nom, type (donc icône), séquence d'étapes appareil + commande
   _activities() {
+    if (this._wiz) return this._wizard();
     const c = this._cfg, sel = c.activities.find(a => a.id === this._sel);
     const grid = h("div", { class: "grid" }, ...c.activities.map(a =>
       h("button", { class: "tile" + (a === sel ? " sel" : ""), onclick: () => { this._sel = a.id; this._render(); } },
@@ -107,8 +108,64 @@ class HarmoniePanel extends HTMLElement {
     return h("div", { class: "split" }, grid, sel ? this._actEditor(sel) : h("p", { class: "mut" }, "Choisis une activité."));
   }
   _newActivity() {
-    const a = { id: uid(), name: "Nouvelle activité", type: 5, steps: [] };
-    this._cfg.activities.push(a); this._sel = a.id; this._save();
+    this._wiz = { step: 1, type: 0, name: "", devices: [], channel: "", volume: "", inputs: {} };
+    this._render();
+  }
+  // Assistant de création, dans l'esprit de l'application officielle :
+  // type → nom → appareils → chaînes/volume/entrées → test → fin.
+  _wizard() {
+    const w = this._wiz, N = 6, dev = id => this._cfg.devices.find(d => d.id === id);
+    const titles = ["Type d'activité", "Nom de l'activité", "Appareils utilisés", "Chaînes, volume et entrées", "Test", "Récapitulatif"];
+    let nextBtn;
+    const ok = () => (w.step === 1 ? !!w.type : w.step === 2 ? !!w.name.trim() : w.step === 3 ? w.devices.length > 0 : true);
+    nextBtn = h("button", { class: "pri", disabled: !ok(), onclick: () => { if (w.step === N) this._finishWizard(); else { w.step++; this._render(); } } }, w.step === N ? "Terminer" : w.step === 5 ? "Passer" : "Suivant");
+    const back = h("button", { class: "danger", onclick: () => { if (w.step === 1) this._wiz = null; else w.step--; this._render(); } }, w.step === 1 ? "Annuler" : "Retour");
+    let body;
+    if (w.step === 1) {
+      body = h("div", { class: "grid" }, ...Object.entries(TYPES).map(([k, l]) => h("button", { class: "tile" + (w.type === +k ? " sel" : ""),
+        onclick: () => { w.type = +k; if (!w.name || Object.values(TYPES).includes(w.name)) w.name = l; this._render(); } },
+        h("span", { class: "ico" }, icon(TYPE_ICON[k] || "tv")), h("b", {}, l))));
+    } else if (w.step === 2) {
+      const i = h("input", { value: w.name, "aria-label": "Nom de l'activité", maxlength: 80 });
+      i.addEventListener("input", () => { w.name = i.value; nextBtn.disabled = !ok(); });
+      body = h("section", { class: "card" }, h("label", {}, "Donne un nom à l'activité", i),
+        h("p", { class: "mut" }, "L'icône affichée sur la télécommande dépend du type : " + TYPES[w.type] + "."));
+    } else if (w.step === 3) {
+      body = h("section", { class: "card" }, h("p", {}, "Sélectionne uniquement les appareils nécessaires à cette activité."),
+        this._cfg.devices.length ? this._cfg.devices.map(d => {
+          const c = h("input", { type: "checkbox", checked: w.devices.includes(d.id) });
+          c.addEventListener("change", () => { w.devices = c.checked ? [...w.devices, d.id] : w.devices.filter(x => x !== d.id); nextBtn.disabled = !ok(); });
+          return h("label", { class: "chk" }, c, d.name);
+        }) : [h("p", { class: "mut" }, "Aucun appareil. Ajoutes-en d'abord dans l'onglet Appareils."),
+          h("button", { class: "pri", onclick: () => { this._wiz = null; this._tab = "appareils"; this._adding = true; this._render(); } }, "Ajouter un appareil")]);
+    } else if (w.step === 4) {
+      const sel = (label, key) => {
+        const s = h("select", { "aria-label": label }, h("option", { value: "" }, "Aucun"), ...w.devices.map(id => h("option", { value: id, selected: w[key] === id }, dev(id).name)));
+        s.addEventListener("change", () => { w[key] = s.value; });
+        return h("label", {}, label, s);
+      };
+      body = h("section", { class: "card wide" }, sel("Quel appareil change les chaînes ?", "channel"), sel("Quel appareil contrôle le volume ?", "volume"),
+        h("h3", {}, "Entrée à utiliser (facultatif)"),
+        ...w.devices.map(id => { const i = h("input", { value: w.inputs[id] || "", placeholder: "ex. HDMI 1", "aria-label": "Entrée de " + dev(id).name, maxlength: 40 });
+          i.addEventListener("input", () => { w.inputs[id] = i.value; }); return h("label", {}, dev(id).name, i); }));
+    } else if (w.step === 5) {
+      body = h("section", { class: "card" }, h("p", {}, "Allume les appareils pour vérifier que tout répond, comme dans l'application officielle."),
+        h("button", { class: "pri", disabled: true, title: "Le hub n'est pas encore connecté" }, "Allumer les appareils"),
+        h("p", { class: "mut" }, "Test impossible pour l'instant : le hub n'envoie pas encore les ordres infrarouge. Tu peux passer cette étape."));
+    } else {
+      const n = id => dev(id).name;
+      body = h("section", { class: "card wide" }, h("h3", {}, w.name), h("p", { class: "mut" }, TYPES[w.type]),
+        h("ol", {}, ...w.devices.map(id => h("li", {}, n(id) + (w.inputs[id] ? " · entrée " + w.inputs[id] : "") +
+          (w.channel === id ? " · chaînes" : "") + (w.volume === id ? " · volume" : "")))),
+        h("p", { class: "mut" }, "Les modifications seront envoyées à la télécommande à la prochaine synchronisation."));
+    }
+    return h("div", {}, h("p", { class: "mut" }, "Nouvelle activité · étape " + w.step + " sur " + N + " · " + titles[w.step - 1]), body, h("div", { class: "wnav" }, back, nextBtn));
+  }
+  _finishWizard() {
+    const w = this._wiz, steps = [];
+    w.devices.forEach(id => { steps.push({ device: id, command: "Power" }); if ((w.inputs[id] || "").trim()) steps.push({ device: id, command: "Input " + w.inputs[id].trim() }); });
+    const a = { id: uid(), name: w.name.trim(), type: w.type, steps, roles: { channel: w.channel, volume: w.volume } };
+    this._cfg.activities.push(a); this._sel = a.id; this._wiz = null; this._save();
   }
   _actEditor(a) {
     const name = h("input", { value: a.name, "aria-label": "Nom de l'activité", maxlength: 80 });
@@ -241,6 +298,7 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--divider-color)}.row div{display:flex;flex-direction:column;gap:4px;flex:1}
 .set{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px}.inl{display:flex;align-items:center;gap:4px}.inl input{flex:1}
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
+.wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;
 const CATALOG_APERCU = {
   "_note": "Exemple : à remplacer par le catalogue généré depuis les bases IR publiques.",
