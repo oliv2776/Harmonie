@@ -15,6 +15,7 @@
 #pragma once
 #include "miniz.h"
 #include <Preferences.h>
+#include "provision_core.h"
 
 static constexpr size_t HOT_MAX = 1536;
 static uint8_t hotBuf[HOT_MAX];
@@ -96,13 +97,20 @@ static size_t hotFinJson(const uint8_t *s, size_t n) {
 }
 
 /// Construit et met en file la reponse {"id":<id>,"code":200,...}.
-static void hotRepondre(const char *idBrut, uint32_t type, uint32_t compteur) {
-  char json[160];
-  const int nj = snprintf(json, sizeof(json),
-                          "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":{}}", idBrut);
-  uint8_t z[200];
+/// `donnees` : objet JSON du champ "data" (par defaut vide). Au plus ~290 octets : au-dela,
+/// la reponse depasserait 16 fragments et l'index de fragment (4 bits) reboucle.
+static void hotRepondre(const char *idBrut, uint32_t type, uint32_t compteur,
+                        const char *donnees = "{}") {
+  static char json[360];   // statique : evite de charger la pile de la tache radio
+  int nj = snprintf(json, sizeof(json),
+                    "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":%s}", idBrut, donnees);
+  if (nj <= 0 || nj >= static_cast<int>(sizeof(json))) {   // trop long : reponse vide
+    nj = snprintf(json, sizeof(json),
+                  "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":{}}", idBrut);
+  }
+  static uint8_t z[380];
   const size_t nz = hotZlibStocke(z, reinterpret_cast<const uint8_t *>(json), static_cast<uint16_t>(nj));
-  uint8_t flux[260];
+  static uint8_t flux[420];
   size_t k = 0;
   k += hotVarint(flux + k, hotSeqDistant);         // acquitte l'objet recu
   k += hotVarint(flux + k, nz);
@@ -166,7 +174,20 @@ static void hotTraiterObjet() {
       break;
     }
   }
-  hotRepondre(idBrut, type, compteur);
+  // getProvisionInfo : la telecommande demande si ce hub est en « mode hub ».
+  static const char CLE_PROV[] = "getProvisionInfo";
+  static char prov[300];
+  const char *donnees = "{}";
+  bool provisionRepondu = false;
+  if (nj && memmem(hotJson, nj, CLE_PROV, sizeof(CLE_PROV) - 1) &&
+      hotProvisionJson(prov, sizeof(prov), HOT_PROVISION_DEFAUT) > 0) {
+    donnees = prov;
+    provisionRepondu = true;
+  }
+  hotRepondre(idBrut, type, compteur, donnees);
+  if (provisionRepondu) {
+    Serial.println(F("{\"event\":\"HUB_PROVISION\",\"mode\":3,\"info\":\"getProvisionInfo servi\"}"));
+  }
 
   Serial.print(F("{\"event\":\"HUB_CMD\",\"type\":"));
   Serial.print(type);

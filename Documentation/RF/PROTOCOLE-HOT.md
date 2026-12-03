@@ -110,3 +110,19 @@ Pour que l'ESP32 serve la configuration :
   et relue par le récepteur de test, mais aucun appareil n'a encore réagi ;
   la LED reste invisible à la caméra (montage à vérifier).
 - `sys.info` : réponse minimale, à enrichir si la télécommande en a besoin.
+
+## Mode hub : `setup.account?getProvisionInfo`
+
+Après l'appairage, la télécommande (posée sur son chargeur) appelle
+`hot.1.setup.account?getProvisionInfo` (`autoProvisionFromHub`, firmware 4.15.330,
+attente jusqu'à 180 s). Elle exige `data.errorCode == "200"` et `data.mode == 3` ;
+sinon elle refuse (« Pimento is not in hub mode »). Elle recopie alors `accountId`,
+`activeRemoteId`, `email`, `susChannel`, `language`, `discoveryServer`, force `mode = 4`
+(« surface ») et passe ses requêtes en HOT.
+
+`hot_hub.h` répond désormais à cette commande (`provision_core.h`, valeurs réglables par
+`-DHARMONIE_*`). Test hôte : `Tools/ESP32Controller/test_provision.cpp`.
+
+**Non vérifié sur le matériel** : nom exact de la commande sur le fil (le code cherche la
+sous-chaîne `getProvisionInfo`), forme de la réponse attendue par `hbus`, et effet de
+`cleanDataFolder` (peut effacer la configuration locale si l'identité change).
