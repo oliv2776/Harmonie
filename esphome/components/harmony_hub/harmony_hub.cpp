@@ -1,3 +1,4 @@
+#include "esphome/core/defines.h"   // HARMONIE_* (account_id, remote_id, email du YAML)
 #include "harmony_hub.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
@@ -165,6 +166,7 @@ bool HarmonyHub::ressource_morceau(const std::string &nom, int offset, const std
 bool HarmonyHub::ressource_fin(const std::string &nom) {
   RES_VERROU();
   const bool ok = resFin(nom.c_str());
+  if (ok) ++hotVersionConfig;   // connect.statedigest annonce une nouvelle version : la telecommande se synchronise
   RES_DEVERROU();
   ESP_LOGI("harmony_hub", "ressource %s : %s", nom.c_str(), ok ? "prete" : "INCOMPLETE");
   return ok;

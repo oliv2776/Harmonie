@@ -141,9 +141,20 @@ class Tests(unittest.TestCase):
     def test_a_servir_et_inventaire(self):
         l = exemple()
         r = lot.a_servir(l)
-        self.assertEqual(len(r), 6)
-        self.assertEqual(len({x["etag"] for x in r}), 6)
+        # les 6 ressources du lot + CapabilityList et AutomationConfig, exigées en synchro radio
+        self.assertEqual(len(r), 8)
+        self.assertEqual(len({x["etag"] for x in r}), 8)
         self.assertEqual(r[1]["resource"], l["responses"][1]["resource"])
+        self.assertEqual(r[6]["uri"], "harmony://Account/42/CapabilityList")
+        self.assertEqual(r[6]["resource"], {"Capabilities": []})
+        self.assertEqual(r[7]["uri"], "dynamite://HomeAutomationService/Config/")
+        # etag stable : même contenu -> même etag, même si les dates changent
+        self.assertEqual([x["etag"] for x in lot.a_servir(l)], [x["etag"] for x in r])
+        l2 = copy.deepcopy(l)
+        l2["responses"][0]["resource"]["Activities"][0]["DateCreated"] = "/Date(2+0000)/"
+        self.assertEqual(lot.a_servir(l2)[0]["etag"], r[0]["etag"])
+        l2["responses"][0]["resource"]["Activities"][0]["Name"] = "Autre"
+        self.assertNotEqual(lot.a_servir(l2)[0]["etag"], r[0]["etag"])
         inv = lot.inventaire(l)
         self.assertEqual((inv["appareils"], inv["activites"], inv["reglages"]), (2, 2, 5))
         self.assertTrue(all(inv[n] == 1 for n in lot.RESSOURCES))

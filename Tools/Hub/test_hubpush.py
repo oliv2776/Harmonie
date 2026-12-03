@@ -41,9 +41,20 @@ def main():
             fq = os.path.join(tmp, "q.json")
             open(fq, "w").write(json.dumps({"id": 7, "uri": "proxy.resource?get", "params": {"uri": r["uri"]}}))
             out = subprocess.run([exe, "--plan", fp, fq], capture_output=True, text=True).stdout.split("\n")
-            assert out[0] == "ACTION get", out[0]
+            nom = hp.nom_ressource(r["uri"])
             rep = tr.decoder([l for l in out[1:] if l])[3]
-            assert rep["data"]["resource"] == r["resource"] and rep["data"]["etag"] == r["etag"], r["uri"]
+            assert rep["data"]["etag"] == r["etag"], r["uri"]
+            if nom == "DeviceList":
+                # contenu livre par hot.1.data.resource, pas dans la reponse au get
+                assert out[0] == "ACTION getEntete" and rep["data"]["resource"] == {}, out[0]
+                open(fq, "w").write(json.dumps(tr.fichier(nom)))
+                out = subprocess.run([exe, "--plan", fp, fq], capture_output=True, text=True).stdout.split("\n")
+                assert out[0] == "ACTION fichier", out[0]
+                contenu = tr.decoder_fichier([l for l in out[1:] if l])[1]
+                assert json.loads(contenu) == r["resource"], r["uri"]
+            else:
+                assert out[0] == "ACTION get", out[0]
+                assert rep["data"]["resource"] == r["resource"], r["uri"]
         # un morceau altere est refuse par le hub (pas de ressource a moitie servie)
         mauvais = [l for l in open(fp).read().split("\n") if l]
         k = next(i for i, l in enumerate(mauvais) if l.startswith("morceau"))

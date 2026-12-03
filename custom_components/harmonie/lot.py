@@ -21,7 +21,9 @@ Module sans dépendance (bibliothèque standard seulement).
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import re
 import time
 import uuid
 from typing import Any
@@ -390,7 +392,41 @@ def nouvel_etag() -> str:
     return str(uuid.uuid4())
 
 
+# Etags fixes des deux ressources que seul le hub sert (mêmes valeurs qu'Harmony Full,
+# Repondeur.swift) : la télécommande les garde et répond « inchangée ».
+ETAG_CAPABILITY_LIST = "a0c0f1e0-0000-4000-8000-000000000002"
+ETAG_AUTOMATION_CONFIG = "a0c0f1e0-0000-4000-8000-000000000001"
+
+
+def etag_contenu(ressource: Any) -> str:
+    """Etag stable tiré du contenu : SHA-256 du JSON trié, au format UUID. Les dates
+    DateCreated / DateModified, régénérées à chaque construction, sont ignorées : l'etag ne
+    change que si la ressource change, et la télécommande ne retélécharge que ce qui a changé."""
+    def sans_dates(v):
+        if isinstance(v, dict):
+            return {k: sans_dates(x) for k, x in v.items() if k not in ("DateCreated", "DateModified")}
+        if isinstance(v, list):
+            return [sans_dates(x) for x in v]
+        return v
+    h = hashlib.sha256(json.dumps(sans_dates(ressource), sort_keys=True, separators=(",", ":"),
+                                  ensure_ascii=False).encode("utf-8")).hexdigest()[:32]
+    return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+
+
 def a_servir(lot: dict) -> list[dict]:
-    """Les ressources prêtes à être servies, avec un etag neuf chacune."""
-    return [{"uri": r["uri"], "etag": nouvel_etag(), "resource": r["resource"]}
-            for r in lot["responses"] if isinstance(r.get("resource"), dict)]
+    """Les ressources à charger dans le hub, chacune avec un etag tiré de son contenu.
+
+    En synchro radio, la télécommande exige aussi CapabilityList et AutomationConfig
+    (autrefois servies par le cloud Logitech) : sans elles, la synchro s'arrête à 48 %.
+    Des versions vides suffisent ; on les ajoute si le lot ne les contient pas."""
+    res = [{"uri": r["uri"], "etag": etag_contenu(r["resource"]), "resource": r["resource"]}
+           for r in lot["responses"] if isinstance(r.get("resource"), dict)]
+    uris = [r["uri"] for r in res]
+    compte = next((m.group(1) for u in uris for m in [re.search(r"Account/(\d+)/", u)] if m), None)
+    if compte and not any(u.endswith("/CapabilityList") for u in uris):
+        res.append({"uri": f"harmony://Account/{compte}/CapabilityList", "etag": ETAG_CAPABILITY_LIST,
+                    "resource": {"Capabilities": []}})
+    if not any("HomeAutomationService/Config" in u for u in uris):
+        res.append({"uri": "dynamite://HomeAutomationService/Config/", "etag": ETAG_AUTOMATION_CONFIG,
+                    "resource": {"devices": {}, "gateways": {}, "groups": {}, "scenes2": {}}})
+    return res

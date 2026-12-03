@@ -1,4 +1,6 @@
 """Hub Harmony DIY : nRF24L01+ qui se fait passer pour un recepteur Logitech Unifying."""
+import voluptuous as vol
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import binary_sensor, button, event, remote_transmitter, sensor, text_sensor
@@ -28,6 +30,15 @@ CONF_STATE = "state"
 CONF_KEY = "key"
 CONF_REPAIR = "repair"
 CONF_TEST_IR = "test_ir"
+CONF_ACCOUNT_ID = "account_id"
+CONF_REMOTE_ID = "remote_id"
+CONF_EMAIL = "email"
+
+# Identite annoncee a la telecommande (getProvisionInfo) : elle doit etre celle que la
+# telecommande a deja enregistree, sinon elle efface ses donnees ou refuse la synchro radio.
+# Sans guillemet ni antislash : la valeur est recopiee dans une chaine C.
+_texte_simple = cv.All(cv.string_strict, cv.Length(min=1, max=63),
+                       vol.Match(r'^[^"\\]*$', msg="sans guillemet ni antislash"))
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -36,6 +47,9 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_CSN_PIN, default=5): cv.int_range(0, 39),
         cv.Optional(CONF_TRANSMITTER): cv.use_id(remote_transmitter.RemoteTransmitterComponent),
         cv.Optional(CONF_FORWARD_IR, default=True): cv.boolean,
+        cv.Optional(CONF_ACCOUNT_ID): _texte_simple,
+        cv.Optional(CONF_REMOTE_ID): _texte_simple,
+        cv.Optional(CONF_EMAIL): _texte_simple,
         cv.Optional(CONF_CONNECTED, default={"name": "Télécommande connectée"}): binary_sensor.binary_sensor_schema(
             device_class="connectivity", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
         ),
@@ -65,6 +79,10 @@ async def to_code(config):
 
     cg.add_define("HARMONY_CE_PIN", config[CONF_CE_PIN])
     cg.add_define("HARMONY_CSN_PIN", config[CONF_CSN_PIN])
+    for cle, macro in ((CONF_ACCOUNT_ID, "HARMONIE_ACCOUNT_ID"), (CONF_REMOTE_ID, "HARMONIE_REMOTE_ID"),
+                       (CONF_EMAIL, "HARMONIE_EMAIL")):
+        if cle in config:
+            cg.add_define(macro, cg.RawExpression('"%s"' % config[cle]))
     cg.add(var.set_ce_pin(config[CONF_CE_PIN]))
     cg.add(var.set_csn_pin(config[CONF_CSN_PIN]))
     cg.add(var.set_forward_ir(config[CONF_FORWARD_IR]))

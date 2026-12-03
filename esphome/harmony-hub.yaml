@@ -66,6 +66,11 @@ harmony_hub:
   csn_pin: 5
   transmitter: ir_tx
   forward_ir: true      # rejoue aussi sur la LED IR les ordres IR de la telecommande
+  # Identite du compte : celle que la telecommande a deja enregistree (lue par USB avec
+  # Harmony Full, ou dans la reponse getProvisionInfo). Sans elle, pas de synchro radio.
+  account_id: !secret harmonie_account_id
+  remote_id: !secret harmonie_remote_id
+  email: !secret harmonie_email
 
 button:
   - platform: restart

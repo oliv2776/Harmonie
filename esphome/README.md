@@ -15,13 +15,23 @@ tout seul dans Home Assistant (module ESPHome), sans logiciel sur le Mac ni brok
 | Tester l'émetteur IR | bouton | émet une trame NEC de test |
 
 ## Installation
-1. Copier `secrets.example.yaml` en `secrets.yaml` (ignoré par git) et le remplir.
+1. Copier `secrets.example.yaml` en `secrets.yaml` (ignoré par git) et le remplir : Wi-Fi,
+   clé API (`openssl rand -base64 32`), mot de passe OTA et **identité du compte** (ci-dessous).
 2. Dans le module ESPHome de Home Assistant : *Nouvel appareil* → coller `harmony-hub.yaml`
    (ou le déposer dans `/config/esphome/`), puis *Installer*.
    Premier flash : « Branchement à cet ordinateur » (navigateur) ; ensuite en OTA.
 3. L'appareil est découvert par Home Assistant ; accepter l'intégration ESPHome.
 4. Mettre la télécommande en mode appairage et vérifier que *État de la liaison* passe à « lié ».
    La liaison est mémorisée en flash et reprise au démarrage.
+5. Installer l'intégration `harmonie` (HACS, dépôt personnalisé) : panneau de configuration et
+   service `harmonie.synchroniser` (`node: harmony_hub`), qui charge les ressources dans le hub.
+   La télécommande se synchronise alors d'elle-même (ou *Paramètres → Synchroniser*).
+
+### Identité du compte
+`account_id`, `remote_id` et `email` (options du composant, à mettre dans `secrets.yaml`) sont
+annoncés à la télécommande (`getProvisionInfo`, `connect.statedigest`). Ils doivent être ceux
+qu'elle a déjà enregistrés : sinon elle efface ses données ou refuse la synchronisation radio.
+Sans guillemet ni antislash.
 
 ## Associer une touche à une action
 1. Appuyer sur la touche : lire *Dernier code reçu* (ex. `3A9F01C2`).
@@ -34,35 +44,28 @@ configuration de la télécommande (un « appareil fantôme » : par exemple un 
 inutilisé dont chaque touche sert de déclencheur). Voir la section limites.
 
 ## État et limites (honnêtes)
-- **Non compilé ni flashé** : le composant est validé côté configuration ESPHome
-  (`esphome config`) uniquement. La compilation et le test radio restent à faire sur le matériel.
-- La logique radio (appairage Unifying, protocole HOT) est écrite **une seule fois**, dans
-  `components/harmony_hub/` (`unifying_core.h`, `hot_core.h`, `provision_core.h`). Le
-  contrôleur PlatformIO `Tools/ESP32Controller` l'inclut depuis ici (`-I` dans son
-  `platformio.ini`) et fournit ses propres crochets `harmony_on_ir` / `harmony_on_cmd`.
-  Elle tourne dans une tâche FreeRTOS dédiée côté ESPHome.
+- **Compilé, pas encore flashé** : le firmware ESPHome se construit (ESPHome 2026.11, RAM 38 %,
+  flash 48 %). Le même code radio tourne sur le contrôleur PlatformIO `Tools/ESP32Controller`,
+  lui testé sur la télécommande (appairage, mode hub, synchro radio).
+- La logique radio (appairage Unifying, protocole HOT, ressources) est écrite **une seule fois**,
+  dans `components/harmony_hub/`. Le contrôleur PlatformIO l'inclut depuis ici.
+- **Synchro radio** : ActivityList, Settings, Context… passent (renommage d'activité et format
+  d'heure vérifiés). **Problème ouvert** : quand DeviceList ou MapList changent, la télécommande
+  télécharge tout puis échoue à redémarrer son moteur (« unable to restart harmony engine ») et
+  garde l'ancienne configuration. Ces changements passent encore par l'USB (Harmony Full).
 - Émission IR : toujours non validée côté matériel (voir `Documentation/RF/PROTOCOLE-HOT.md`).
-  Les touches sont détectées par la commande radio, indépendamment de la LED.
-- La configuration de la télécommande (activités, appareils) se synchronise encore par USB
-  avec Harmony Full ; la servir par radio n'est pas implémenté.
 - Sens Home Assistant → écran de la télécommande : non étudié.
 
 ## Mode hub : réponse à `getProvisionInfo`
 
 Après l'appairage, la télécommande demande `setup.account?getProvisionInfo` et passe en mode hub
-si le hub répond `mode 3` (voir `Documentation/RF/PROTOCOLE-HOT.md`). Le composant y répond avec des
-valeurs par défaut fictives (`provision_core.h`). Pour les changer, dans `harmony-hub.yaml` :
-
-```yaml
-esphome:
-  platformio_options:
-    build_flags:
-      - '-DHARMONIE_EMAIL="moi@exemple.fr"'
-      - '-DHARMONIE_ACCOUNT_ID="1000"'
-```
+si le hub répond `mode 3` (voir `Documentation/RF/PROTOCOLE-HOT.md`). L'identité vient des options
+`account_id`, `remote_id` et `email` (voir plus haut) ; les autres valeurs ont des défauts
+(`provision_core.h`). Pour le contrôleur PlatformIO, ce sont des `build_flags`
+(`-DHARMONIE_ACCOUNT_ID='"1000"'`…).
 
 Valeurs réglables : `HARMONIE_ACCOUNT_ID`, `HARMONIE_REMOTE_ID`, `HARMONIE_EMAIL`,
 `HARMONIE_DISCOVERY_SERVER`, `HARMONIE_SUS_CHANNEL`, `HARMONIE_LANGUAGE` (sans guillemet ni antislash).
 
 Test hôte (sans ESP32) : `cd esphome/tests && g++ -std=c++11 -o /tmp/tp test_provision.cpp && /tmp/tp`.
-**Non testé sur le matériel** : compilation ESPHome et comportement de la télécommande.
+Mode hub vérifié sur la télécommande avec le contrôleur PlatformIO ; firmware ESPHome compilé, pas encore flashé.

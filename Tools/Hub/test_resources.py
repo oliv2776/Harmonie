@@ -57,6 +57,22 @@ def decoder(lignes):
     return ack, typ, cpt, json.loads(zlib.decompress(z))
 
 
+def decoder_fichier(lignes):
+    """Reponse a hot.1.data.resource : JSON puis, collés, les octets du fichier."""
+    flux = b"".join(bytes.fromhex(l)[4:31] for l in lignes)
+    i = 0
+    for _ in range(6):
+        _, i = varint(flux, i)
+    lg = varint(flux, 1)[0]
+    brut = zlib.decompress(flux[i:i + lg])
+    entete, fin = json.JSONDecoder().raw_decode(brut.decode())
+    return entete, brut[len(brut.decode()[:fin].encode()):]
+
+
+def fichier(nom):
+    return {"id": 8, "cmd": "data.resource", "data": {"file": "/data/resources/%s.json" % nom}}
+
+
 def lancer(tmp, nom, etag, raw_json, requete, morceau=700):
     brut = json.dumps(raw_json, separators=(",", ":")).encode()
     d = deflate_sync(brut)
@@ -83,19 +99,29 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         grosse = {"Devices": [{"Id": i, "Name": "Appareil %d" % i, "Cmd": ["c%03d" % k for k in range(30)]}
                               for i in range(60)]}
+        # DeviceList (comme ActivityList, MapList, CapabilityList) : la telecommande ignore
+        # « resource » du get et lit le fichier envoye par hot.1.data.resource -> en-tete seul.
         act, tr, brut = lancer(tmp, "DeviceList", "e1", grosse, requete("get", "harmony://Account/1/DeviceList"))
-        assert act == "ACTION get", act
+        assert act == "ACTION getEntete", act
         _, typ, cpt, rep = decoder(tr)
         assert typ == 9 | 0x80 and cpt == 5
         assert rep["id"] == 7 and rep["code"] == 200 and rep["data"]["code"] == "200"
-        assert rep["data"]["etag"] == "e1" and rep["data"]["resource"] == grosse
-        print("get 200 : %d octets JSON -> %d trames" % (len(brut), len(tr)))
+        assert rep["data"]["etag"] == "e1" and rep["data"]["resource"] == {} and len(tr) <= 10
+        act, tr, _ = lancer(tmp, "DeviceList", "e1", grosse, fichier("DeviceList"))
+        assert act == "ACTION fichier", act
+        entete, contenu = decoder_fichier(tr)
+        assert entete["code"] == 200 and entete["data"] == {} and contenu == brut
+        print("get 200 : en-tete ; data.resource : %d octets JSON -> %d trames" % (len(brut), len(tr)))
+        act, tr, _ = lancer(tmp, "DeviceList", "e1", grosse, fichier("Inconnue"))
+        assert act == "ACTION fichier404"
+        act, tr, _ = lancer(tmp, "Settings", "s1", grosse, requete("get", "harmony://Account/1/Remote/2/Settings"))
+        assert act == "ACTION get" and decoder(tr)[3]["data"]["resource"] == grosse
         act, tr, _ = lancer(tmp, "DeviceList", "e1", grosse, requete("get", "harmony://Account/1/DeviceList", "e1"))
         assert act == "ACTION get304"
         rep = decoder(tr)[3]
         assert rep["data"]["code"] == "304" and "resource" not in rep["data"] and len(tr) <= 4
         act, tr, _ = lancer(tmp, "DeviceList", "e2", grosse, requete("get", "harmony://Account/1/DeviceList", "e1"))
-        assert act == "ACTION get" and decoder(tr)[3]["data"]["resource"] == grosse
+        assert act == "ACTION getEntete" and decoder(tr)[3]["data"]["etag"] == "e2"
         act, tr, _ = lancer(tmp, "DeviceList", "e1", grosse, requete("get", "harmony://Account/1/Nope"))
         assert act == "ACTION get404" and decoder(tr)[3]["data"]["code"] == "404"
         act, tr, _ = lancer(tmp, "Settings", "s1", {"a": 1}, requete("put", "harmony://Remote/2/Settings", "s9"))
@@ -103,11 +129,11 @@ def main():
         for n in (0, 1, 2, 30, 200, 3000, 20000):
             petit = {"k": "x" * n}
             for m in (1, 13, 700, 5000):
-                act, tr, _ = lancer(tmp, "MapList", "m", petit, requete("get", "harmony://A/1/MapList"), m)
+                act, tr, _ = lancer(tmp, "Context", "m", petit, requete("get", "harmony://Remote/1/Context"), m)
                 assert decoder(tr)[3]["data"]["resource"] == petit, (n, m)
         random.seed(1)
         bruit = {"b": binascii.hexlify(bytes(random.getrandbits(8) for _ in range(40000))).decode()}
-        act, tr, brut = lancer(tmp, "ActivityList", "a", bruit, requete("get", "harmony://A/1/ActivityList"))
+        act, tr, brut = lancer(tmp, "ProtocolList", "a", bruit, requete("get", "harmony://A/1/ProtocolList"))
         assert decoder(tr)[3]["data"]["resource"] == bruit
         print("pire cas : %d octets JSON -> %d trames (%d Ko radio)" % (len(brut), len(tr), len(tr) * 32 // 1024))
         act, tr, _ = lancer(tmp, "X", "e", {"a": 1}, {"id": 1, "uri": "proxy.ir/ir_send"})
