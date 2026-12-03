@@ -5,23 +5,44 @@ import WebKit
 
 let logPath = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Logs/HarmonyNative.log").path
-let logQueue = DispatchQueue(label: "log")
+let logQueue = DispatchQueue(label: "log", qos: .utility)
 private let df: DateFormatter = {
     let d = DateFormatter()
     d.dateFormat = "HH:mm:ss.SSS"
     return d
 }()
 
-func log(_ message: String) {
-    let line = "[\(df.string(from: Date()))] \(message)\n"
-    logQueue.async {
-        if let fh = FileHandle(forWritingAtPath: logPath) {
-            fh.seekToEndOfFile()
-            fh.write(line.data(using: .utf8)!)
-            fh.closeFile()
-        } else {
-            try? line.write(toFile: logPath, atomically: true, encoding: .utf8)
+/// Journal : un seul descripteur gardé ouvert (l'ancienne version rouvrait et
+/// refermait le fichier à chaque ligne), rotation au-delà de 5 Mo.
+enum Journal {
+    static var handle: FileHandle?
+    static let tailleMax: UInt64 = 5 * 1024 * 1024
+
+    static func ouvrir() -> FileHandle? {
+        let fm = FileManager.default
+        if let attrs = try? fm.attributesOfItem(atPath: logPath),
+           let taille = attrs[.size] as? UInt64, taille > tailleMax {
+            let ancien = logPath + ".1"
+            try? fm.removeItem(atPath: ancien)
+            try? fm.moveItem(atPath: logPath, toPath: ancien)
         }
+        if !fm.fileExists(atPath: logPath) {
+            fm.createFile(atPath: logPath, contents: nil)
+        }
+        guard let fh = FileHandle(forWritingAtPath: logPath) else { return nil }
+        _ = try? fh.seekToEnd()
+        return fh
+    }
+}
+
+func log(_ message: String) {
+    let maintenant = Date()
+    logQueue.async {
+        let ligne = "[\(df.string(from: maintenant))] \(message)\n"
+        if Journal.handle == nil { Journal.handle = Journal.ouvrir() }
+        guard let fh = Journal.handle, let data = ligne.data(using: .utf8) else { return }
+        do { try fh.write(contentsOf: data) }
+        catch { Journal.handle = nil }   // fichier supprimé : on rouvrira
     }
 }
 
@@ -77,7 +98,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bridge = Bridge(hid: hid, webView: webView)
         installerMenu()
 
-        bridge.startControlChannel()
+        // Canal de pilotage par fichier : sondé deux fois par seconde, donc
+        // réservé au diagnostic (HARMONY_CONTROL=1).
+        if ProcessInfo.processInfo.environment["HARMONY_CONTROL"] == "1" {
+            bridge.startControlChannel()
+        }
         NotificationCenter.default.addObserver(forName: Notification.Name("HarmonyBackupRequested"),
                                                object: nil, queue: .main) { [weak self] _ in
             self?.backupRemote()

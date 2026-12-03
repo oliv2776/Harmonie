@@ -192,43 +192,6 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
         };
       })();
 
-      // Le numéro de série lu nativement est réinjecté dans l'unité avant que
-      // la page ne l'utilise pour rechercher le compte associé.
-      (function patchRemoteCommunicator(){
-        var RC;
-        try { RC = require("desktopapplibs/remote-communicator"); } catch(e) { return setTimeout(patchRemoteCommunicator, 250); }
-        if (!RC || !RC.prototype || !RC.prototype.unitInitialized) return setTimeout(patchRemoteCommunicator, 250);
-        if (RC.prototype.__harmonyPatched) return;
-        RC.prototype.__harmonyPatched = true;
-        var original = RC.prototype.unitInitialized;
-        RC.prototype.unitInitialized = function(unit){
-          try {
-            if (unit && !unit.guid && window.__harmonySerial) {
-              unit.guid = window.__harmonySerial;
-              send({dbg:"SERIAL", injected:window.__harmonySerial});
-            }
-          } catch(e) {}
-          return original.apply(this, arguments);
-        };
-      })();
-
-      // La journalisation analytique lève une exception dans notre contexte
-      // (données de consentement absentes) et fait échouer toute la navigation.
-      // On la rend non bloquante.
-      (function patchAnalytics(){
-        var app = window.app;
-        if (!app || !app.userFlow) return setTimeout(patchAnalytics, 250);
-        if (app.userFlow.__harmonyPatched) return;
-        app.userFlow.__harmonyPatched = true;
-        var original = app.userFlow.postAnalyticLog;
-        if (typeof original === 'function') {
-          app.userFlow.postAnalyticLog = function(){
-            try { return original.apply(this, arguments); }
-            catch(e) { send({dbg:"JSERR", msg:"postAnalyticLog neutralisé: "+String(e).slice(0,150)}); }
-          };
-        }
-      })();
-
       boot();
     })();
     """
@@ -329,11 +292,13 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         let body = message.body
-        if let data = try? JSONSerialization.data(withJSONObject: body),
-           let text = String(data: data, encoding: .utf8) {
-            log("jsHandler ← \(text.prefix(700))")
-        } else {
-            log("jsHandler ← \(body)")
+        if Self.traceActive {
+            if let data = try? JSONSerialization.data(withJSONObject: body),
+               let text = String(data: data, encoding: .utf8) {
+                log("jsHandler ← \(text.prefix(700))")
+            } else {
+                log("jsHandler ← \(body)")
+            }
         }
 
         if let dict = body as? [String: Any], let dbg = dict["dbg"] as? String {
@@ -548,23 +513,30 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
     // MARK: - Sonde d'état (diagnostic)
 
     private var probeTimer: Timer?
+    private static let traceActive = ProcessInfo.processInfo.environment["HARMONY_TRACE"] == "1"
 
     func startProbes() {
         guard probeTimer == nil else { return }
-        probeTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 12, repeats: true) { [weak self] _ in
             self?.probe()
         }
+        t.tolerance = 3          // laisse macOS regrouper les réveils
+        RunLoop.main.add(t, forMode: .common)
+        probeTimer = t
     }
 
     private func probe() {
         // Signale les ressources nouvellement chargées (scripts, fragments) :
         // permet de repérer un module récupéré au moment de la synchronisation.
         let seen = "window.__harmonySeen = window.__harmonySeen || {};"
+        let suivi = Self.traceActive
+            ? seen
+              + "var fresh=[];performance.getEntriesByType('resource').forEach(function(r){"
+              + "if(!window.__harmonySeen[r.name]){window.__harmonySeen[r.name]=1;fresh.push(r.name);}});"
+              + "if(fresh.length){try{window.webkit.messageHandlers.jsHandler.postMessage({dbg:'NEWRES',urls:fresh.slice(0,8)});}catch(e){}}"
+            : ""
         let js = "(function(){try{"
-            + seen
-            + "var fresh=[];performance.getEntriesByType('resource').forEach(function(r){"
-            + "if(!window.__harmonySeen[r.name]){window.__harmonySeen[r.name]=1;fresh.push(r.name);}});"
-            + "if(fresh.length){try{window.webkit.messageHandlers.jsHandler.postMessage({dbg:'NEWRES',urls:fresh.slice(0,8)});}catch(e){}}"
+            + suivi
             + "return JSON.stringify({url:location.href,text:(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,320)})"
             + "}catch(e){return 'ERR '+e}})()"
         webView?.evaluateJavaScript(js) { [weak self] result, error in
@@ -576,10 +548,6 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
                 if s.contains("ERREUR") || s.contains("ERROR") {
                     self?.dismissErrorPage()
                 }
-                // La page attend un « unité initialisée » pour reprendre la
-                // synchro. Si elle est bloquée sur l'écran de reconnexion alors
-                // que la télécommande est présente, on simule un bref
-                // débranchement pour déclencher cet événement.
                 // La page attend un « unité initialisée » pour reprendre la
                 // synchro après un redémarrage. Si elle reste bloquée sur son
                 // écran de reconnexion alors que la télécommande est présente,

@@ -16,7 +16,7 @@ clang -O2 -c ../shared/usbreset.c -o .cache/usbreset.o \
   -framework IOKit -framework CoreFoundation
 
 echo "==> compilation (arm64)"
-TMPDIR="$PWD/.tmp" swiftc -O -swift-version 5 \
+TMPDIR="$PWD/.tmp" swiftc -O -wmo -swift-version 5 \
   -target arm64-apple-macos14.0 \
   -module-cache-path "$PWD/.cache" \
   -import-objc-header ../shared/HarmonyUSBReset.h \
