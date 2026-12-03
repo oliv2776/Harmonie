@@ -42,6 +42,8 @@ static constexpr size_t HOT_MAX = 1536;
 static uint8_t hotBuf[HOT_MAX];
 static size_t hotLong = 0;
 static bool hotEnCours = false;
+static uint8_t hotIdxAttendu = 0;   // index (4 bits) du prochain fragment de suite
+static uint16_t hotDoublons = 0;
 static uint8_t hotSeqDistant = 0;
 static uint8_t hotJson[2048];
 static void hotEmettreIR(const uint8_t *b, size_t n);
@@ -163,7 +165,21 @@ static void hotTraiterObjet() {
                                            TINFL_FLAG_PARSE_ZLIB_HEADER |
                                            TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
   if (st != TINFL_STATUS_DONE) {
-    Serial.println(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"zlib\"}"));
+    // releve brut pour analyse sur le Mac (tools/Hub/decoder_trace.py)
+    Serial.print(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"zlib\",\"statut\":"));
+    Serial.print(static_cast<int>(st));
+    Serial.print(F(",\"lg\":"));
+    Serial.print(static_cast<unsigned long>(lg));
+    Serial.print(F(",\"recu\":"));
+    Serial.print(static_cast<unsigned long>(hotLong));
+    Serial.print(F(",\"doublons\":"));
+    Serial.print(hotDoublons);
+    Serial.print(F(",\"hex\":\""));
+    for (size_t q = 0; q < hotLong && q < 900; ++q) {
+      if (hotBuf[q] < 16) Serial.print('0');
+      Serial.print(hotBuf[q], HEX);
+    }
+    Serial.println(F("\"}"));
     return;
   }
   const size_t nj = hotFinJson(hotJson, n);
@@ -202,6 +218,26 @@ static void hotTraiterObjet() {
     Serial.print(static_cast<unsigned long>(hotOut.trames()));
     Serial.println('}');
     return;
+  }
+  // Écran « Synchroniser » de la télécommande (luadraws/appscommon/syncwifi.lua, firmware 4.15.330) :
+  //  1. hot.1.wifi.status : il faut data.wlan.ssid non vide et un serveur data.servers.* dont
+  //     l'adresse differe de la passerelle, avec http ; sinon l'ecran reste sur « Verification
+  //     du logiciel » (next(nil) sur data.servers) ou affiche l'echec de verification ;
+  //  2. setup.firmware?check : remote.data.status == 0 et hub.data.status == 0 (« a jour ») ;
+  //  3. hot.1.setup.sync : data.errorCode == "200", puis la telecommande demande ses ressources.
+  if (!provisionRepondu && nj) {
+    static const char CLE_WIFI[] = "\"wifi.status\"";
+    static const char CLE_FW[] = "setup.firmware?check";
+    static const char CLE_SYNC[] = "\"setup.sync\"";
+    if (memmem(hotJson, nj, CLE_WIFI, sizeof(CLE_WIFI) - 1)) {
+      donnees = "{\"wlan\":{\"ssid\":\"harmonie\",\"status\":\"connected\",\"gateway\":\"192.168.1.1\"},"
+                "\"servers\":{\"harmonie\":{\"address\":\"192.168.1.2\",\"http\":true,\"https\":true}}}";
+    } else if (memmem(hotJson, nj, CLE_FW, sizeof(CLE_FW) - 1)) {
+      donnees = "{\"errorCode\":\"200\",\"status\":0,\"remote\":{\"data\":{\"status\":0}},"
+                "\"hub\":{\"data\":{\"status\":0}}}";
+    } else if (memmem(hotJson, nj, CLE_SYNC, sizeof(CLE_SYNC) - 1)) {
+      donnees = "{\"errorCode\":\"200\"}";
+    }
   }
   hotRepondre(idBrut, type, compteur, donnees);
   if (provisionRepondu) {
@@ -278,11 +314,35 @@ static void hotRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
   if (pipe == 0 || n != 32 || (p[1] & 0x1F) != 0x12) return;
   const uint8_t h = p[3];
   if ((h & 0xE0) == 0x20) {
+    // premier fragment : une reemission du meme debut (ACK perdu) ne doit pas tout relancer
+    if (hotEnCours && hotLong == 27 && hotSeqDistant == (h & 0x0F) && memcmp(hotBuf, p + 4, 27) == 0) {
+      ++hotDoublons;
+      return;
+    }
     hotLong = 0;
     hotEnCours = true;
     hotSeqDistant = h & 0x0F;
+    hotIdxAttendu = 0;
   } else if ((h & 0xE0) != 0x60 || !hotEnCours) {
     return;
+  } else {
+    // fragment de suite : son index (4 bits) doit etre celui attendu. Une trame reemise parce
+    // que son ACK s'est perdu porte l'index precedent : on l'ignore au lieu de la recoller.
+    const uint8_t idx = h & 0x0F;
+    if (idx == static_cast<uint8_t>((hotIdxAttendu - 1) & 0x0F)) {
+      ++hotDoublons;
+      return;
+    }
+    if (idx != hotIdxAttendu) {
+      Serial.print(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"fragment manquant\",\"attendu\":"));
+      Serial.print(hotIdxAttendu);
+      Serial.print(F(",\"recu\":"));
+      Serial.print(idx);
+      Serial.println('}');
+      hotEnCours = false;
+      return;
+    }
+    hotIdxAttendu = static_cast<uint8_t>((hotIdxAttendu + 1) & 0x0F);
   }
   if (hotLong + 27 <= HOT_MAX) {
     memcpy(hotBuf + hotLong, p + 4, 27);
