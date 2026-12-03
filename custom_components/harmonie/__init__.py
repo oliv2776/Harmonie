@@ -139,6 +139,14 @@ def _clean(cfg: dict) -> dict:
             "wallpaper": wallpaper, "wallpapers": galerie, "pending": True}
 
 
+def _version_panneau() -> str:
+    """Change à chaque mise à jour du fichier : force le navigateur à recharger le panneau."""
+    try:
+        return str(int((Path(__file__).parent / "frontend" / "harmonie-panel.js").stat().st_mtime))
+    except OSError:
+        return "0"
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
     state = {"store": store, "data": await store.async_load() or dict(EMPTY)}
@@ -148,7 +156,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         [StaticPathConfig(URL_BASE, str(Path(__file__).parent / "frontend"), False)])
     await panel_custom.async_register_panel(
         hass, webcomponent_name="harmonie-panel", frontend_url_path="harmonie",
-        module_url=f"{URL_BASE}/harmonie-panel.js", sidebar_title="Harmony",
+        module_url=f"{URL_BASE}/harmonie-panel.js?v={_version_panneau()}", sidebar_title="Harmony",
         sidebar_icon="mdi:remote", require_admin=True)
 
     @websocket_api.require_admin
