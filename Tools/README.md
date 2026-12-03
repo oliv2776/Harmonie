@@ -6,6 +6,7 @@
 | [`ESP32Diagnostic`](ESP32Diagnostic/README.md) | Détection de la famille de puce et diagnostic PlatformIO (ESP32, S2, S3, C3, C6). `banc-arduino/` : ancien sketch du banc (SPI nRF24, liaison à deux nRF24, réception IR). | ESP32 |
 | [`RFMonitor`](RFMonitor/README.md) | Deuxième radio d'observation sur Raspberry Pi (test d'ACK, appairage instrumenté). | Raspberry Pi + nRF24 |
 | [`Lot`](Lot/) | `verifier.py` : contrôle un lot capturé (ressources présentes, aller-retour identique). Tests du module `custom_components/harmonie/lot.py`. | aucun |
+| [`Archive`](Archive/) | `archiver.py` : copie locale de l'interface web de Logitech (voir `Documentation/CACHE-HORS-LIGNE.md`). | aucun |
 | [`USB`](USB/) | Scripts Python pour parler à la télécommande en USB : `harmony-fs.py` (fichiers), `envoi-hlapi.py` (écriture), `probe-sequence.py`, `ecoute-passive.py`, `extraire-ressources.py` (capture de Native), `usbreset.c`. | Télécommande en USB |
 
 Les trois premiers sont des projets distincts mais complémentaires : le diagnostic dit

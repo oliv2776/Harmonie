@@ -26,3 +26,6 @@ __pycache__/
 # Secrets ESPHome
 esphome/secrets.yaml
 esphome/.esphome/
+
+# Copie locale de l'interface Logitech (fichiers propriétaires)
+archive-logitech/
