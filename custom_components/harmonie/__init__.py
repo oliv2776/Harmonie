@@ -26,6 +26,8 @@ BOOL_SETTINGS = {"TwelveHourClock", "IsWiFiEnabled", "ScreenLockFlag", "EditLock
                  "HapticFlag", "AccelFlag", "TimeZoneFlag"}
 NUM_SETTINGS = {"ScreenBrightness", "KeyBrightness", "ScreenTimeout", "HapticEffect"}
 B64 = re.compile(r"^[A-Za-z0-9+/=]*$")
+MAX_COMMANDS = 400
+MAX_KEYCODE = 160
 MAX_IMAGE_B64 = 90_000   # ~66 Ko : la télécommande sature bien avant, l'interface vise 20 Ko
 
 
@@ -39,7 +41,18 @@ def _clean(cfg: dict) -> dict:
     for d in (cfg.get("devices") or [])[:MAX_DEVICES]:
         if isinstance(d, dict) and _txt(d.get("id")) and _txt(d.get("name")):
             dev = {k: _txt(d.get(k)) for k in ("id", "name", "maker", "type", "model", "ha_entity")}
-            dev["commands"] = [_txt(c) for c in (d.get("commands") or [])[:200] if _txt(c)]
+            dev["commands"] = [{"name": _txt(c.get("name")), "keycode": c.get("keycode", "")[:MAX_KEYCODE] if isinstance(c.get("keycode"), str) else ""}
+                               for c in (d.get("commands") or [])[:MAX_COMMANDS] if isinstance(c, dict) and _txt(c.get("name"))]
+            dev["inputs"] = []
+            for i in (d.get("inputs") or [])[:40]:
+                if isinstance(i, dict) and _txt(i.get("name")):
+                    steps = [x if isinstance(x, int) and 0 <= x <= 60000 else _txt(x) for x in (i.get("commands") or [])[:12]
+                             if isinstance(x, (int, str)) and not isinstance(x, bool)]
+                    dev["inputs"].append({"name": _txt(i["name"]), "commands": steps})
+            p = d.get("power") if isinstance(d.get("power"), dict) else {}
+            dev["power"] = {"type": _txt(p.get("type"))[:12]}
+            for k in ("on", "off", "toggle"):
+                dev["power"][k] = [_txt(x) for x in (p.get(k) or [])[:4] if isinstance(x, str)]
             devices.append(dev)
     ids = {d["id"] for d in devices}
     acts = []

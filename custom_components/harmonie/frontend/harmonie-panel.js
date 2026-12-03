@@ -41,7 +41,7 @@ function icon(name, size = 26) {
 }
 function migrate(c) {
   c.settings = c.settings || {}; c.wallpaper = c.wallpaper || null;
-  c.devices.forEach(d => { d.commands = d.commands || []; });
+  c.devices.forEach(d => { d.commands = (d.commands || []).map(x => typeof x === "string" ? { name: x, keycode: "" } : x); d.inputs = d.inputs || []; d.power = d.power || {}; });
   c.activities.forEach(a => {
     if (!a.steps) a.steps = (a.devices || []).map(id => ({ device: id, command: "Power" }));
     if (!a.type) a.type = 5;
@@ -53,8 +53,7 @@ function migrate(c) {
 class HarmoniePanel extends HTMLElement {
   constructor() {
     super();
-    this._tab = "activites"; this._sel = null; this._cfg = null; this._cat = {}; this._adding = false;
-    this._add = { maker: "", type: "", model: "" }; this._err = ""; this._wmsg = "";
+    this._tab = "activites"; this._sel = null; this._cfg = null; this._adding = false; this._err = ""; this._wmsg = "";
     this.attachShadow({ mode: "open" });
   }
   set hass(h_) { const first = !this._hass; this._hass = h_; if (first) this._load(); }
@@ -62,9 +61,8 @@ class HarmoniePanel extends HTMLElement {
   async _load() {
     try {
       this._cfg = await this._hass.callWS({ type: "harmonie/get_config" });
-      const r = await fetch("/harmonie_static/catalog.json"); this._cat = r.ok ? await r.json() : {};
     } catch (e) {
-      this._local = true; this._cat = CATALOG_APERCU;
+      this._local = true;
       try { this._cfg = JSON.parse(localStorage.getItem("harmonie-apercu")); } catch (_) {}
       this._cfg = this._cfg || { devices: [], activities: [], pending: false };
     }
@@ -123,7 +121,7 @@ class HarmoniePanel extends HTMLElement {
     let body;
     if (w.step === 1) {
       body = h("div", { class: "grid" }, ...Object.entries(TYPES).map(([k, l]) => h("button", { class: "tile" + (w.type === +k ? " sel" : ""),
-        onclick: () => { w.type = +k; if (!w.name || Object.values(TYPES).includes(w.name)) w.name = l; this._render(); } },
+        onclick: () => { w.type = +k; this._render(); } },
         h("span", { class: "ico" }, icon(TYPE_ICON[k] || "tv")), h("b", {}, l))));
     } else if (w.step === 2) {
       const i = h("input", { value: w.name, "aria-label": "Nom de l'activité", maxlength: 80 });
@@ -145,9 +143,9 @@ class HarmoniePanel extends HTMLElement {
         return h("label", {}, label, s);
       };
       body = h("section", { class: "card wide" }, sel("Quel appareil change les chaînes ?", "channel"), sel("Quel appareil contrôle le volume ?", "volume"),
-        h("h3", {}, "Entrée à utiliser (facultatif)"),
-        ...w.devices.map(id => { const i = h("input", { value: w.inputs[id] || "", placeholder: "ex. HDMI 1", "aria-label": "Entrée de " + dev(id).name, maxlength: 40 });
-          i.addEventListener("input", () => { w.inputs[id] = i.value; }); return h("label", {}, dev(id).name, i); }));
+        h("h3", {}, "Entrée à utiliser (selon l'archive, facultatif)"),
+        ...w.devices.filter(id => dev(id).inputs.length).map(id => { const s = h("select", { "aria-label": "Entrée de " + dev(id).name }, h("option", { value: "" }, "Aucune"), ...dev(id).inputs.map(e => h("option", { value: e.name, selected: w.inputs[id] === e.name }, e.name)));
+          s.addEventListener("change", () => { w.inputs[id] = s.value; }); return h("label", {}, dev(id).name, s); }));
     } else if (w.step === 5) {
       body = h("section", { class: "card" }, h("p", {}, "Allume les appareils pour vérifier que tout répond, comme dans l'application officielle."),
         h("button", { class: "pri", disabled: true, title: "Le hub n'est pas encore connecté" }, "Allumer les appareils"),
@@ -163,7 +161,8 @@ class HarmoniePanel extends HTMLElement {
   }
   _finishWizard() {
     const w = this._wiz, steps = [];
-    w.devices.forEach(id => { steps.push({ device: id, command: "Power" }); if ((w.inputs[id] || "").trim()) steps.push({ device: id, command: "Input " + w.inputs[id].trim() }); });
+    const pw = d => { const p = d.power || {}; return (p.type === "discrete" && p.on && p.on[0]) || (p.toggle && p.toggle[0]) || "Power"; };
+    w.devices.forEach(id => { steps.push({ device: id, command: pw(this._cfg.devices.find(d => d.id === id)) }); if ((w.inputs[id] || "").trim()) steps.push({ device: id, command: "Input " + w.inputs[id].trim() }); });
     const a = { id: uid(), name: w.name.trim(), type: w.type, steps, roles: { channel: w.channel, volume: w.volume } };
     this._cfg.activities.push(a); this._sel = a.id; this._wiz = null; this._save();
   }
@@ -176,7 +175,7 @@ class HarmoniePanel extends HTMLElement {
       const d = this._cfg.devices.find(x => x.id === s.device);
       const cmd = h("input", { value: s.command, "aria-label": "Commande", maxlength: 80, list: "cmds-" + i });
       cmd.addEventListener("change", () => { s.command = cmd.value; this._save(); });
-      const dl = h("datalist", { id: "cmds-" + i }, ...(d ? d.commands : []).map(c => h("option", { value: c })));
+      const dl = h("datalist", { id: "cmds-" + i }, ...(d ? d.commands : []).map(c => h("option", { value: c.name })));
       const mv = (dx) => { const j = i + dx; if (j < 0 || j >= a.steps.length) return; [a.steps[i], a.steps[j]] = [a.steps[j], a.steps[i]]; this._save(); };
       return h("li", {}, h("span", { class: "stp" }, d ? d.name : "(appareil supprimé)"), cmd, dl,
         h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
@@ -184,7 +183,7 @@ class HarmoniePanel extends HTMLElement {
     }));
     const pick = h("select", { "aria-label": "Ajouter une étape" }, h("option", { value: "" }, "Ajouter une étape (appareil)…"),
       ...this._cfg.devices.map(d => h("option", { value: d.id }, d.name)));
-    pick.addEventListener("change", () => { if (pick.value) { a.steps.push({ device: pick.value, command: "Power" }); this._save(); } });
+    pick.addEventListener("change", () => { if (pick.value) { const d = this._cfg.devices.find(x => x.id === pick.value), pw = d.power || {}; a.steps.push({ device: pick.value, command: (pw.type === "discrete" && pw.on && pw.on[0]) || (pw.toggle && pw.toggle[0]) || "Power" }); this._save(); } });
     return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("label", {}, "Type (fixe l'icône sur la télécommande)", type),
       h("h3", {}, "Séquence d'allumage"), steps, pick,
       h("button", { class: "danger", onclick: () => { this._cfg.activities = this._cfg.activities.filter(x => x !== a); this._sel = null; this._save(); } }, "Supprimer l'activité"));
@@ -204,25 +203,47 @@ class HarmoniePanel extends HTMLElement {
       this._adding ? null : h("button", { class: "pri", onclick: () => { this._adding = true; this._render(); } }, "Ajouter un appareil")),
       this._adding ? this._addDevice() : null);
   }
-  _addDevice() {
-    const a = this._add, cat = this._cat;
-    const opts = (list, cur, ph, key) => {
-      const s = h("select", { "aria-label": ph }, h("option", { value: "" }, ph), ...list.map(x => h("option", { value: x, selected: x === cur }, x)));
-      s.addEventListener("change", () => { a[key] = s.value; if (key === "maker") a.type = a.model = ""; if (key === "type") a.model = ""; this._render(); });
-      return s;
-    };
-    const makers = Object.keys(cat).filter(k => !k.startsWith("_"));
-    const types = a.maker ? Object.keys(cat[a.maker] || {}) : [];
-    const models = a.maker && a.type ? (cat[a.maker][a.type] || []) : [];
-    const ok = a.maker && a.type && a.model;
-    return h("section", { class: "card" }, h("p", { class: "mut" }, "Fabricant, puis type, puis modèle. " + (cat._note || "")),
-      h("div", { class: "three" }, opts(makers, a.maker, "1 · Fabricant", "maker"), opts(types, a.type, "2 · Type", "type"), opts(models, a.model, "3 · Modèle", "model")),
-      h("button", { class: "pri", disabled: !ok, onclick: () => {
-        this._cfg.devices.push({ id: uid(), name: a.type + " " + a.maker, maker: a.maker, type: a.type, model: a.model, ha_entity: "", commands: ["Power"] });
-        this._add = { maker: "", type: "", model: "" }; this._adding = false; this._save(); } }, "Ajouter"),
-      h("button", { class: "danger", onclick: () => { this._adding = false; this._add = { maker: "", type: "", model: "" }; this._render(); } }, "Annuler"));
+  // Archive IR de Logitech (278 220 appareils, keycodes natifs), interrogée directement par le navigateur.
+  async _arch(path) {
+    const r = await fetch(ARCHIVE + path.split("/").map(encodeURIComponent).join("/"));
+    if (!r.ok) throw new Error("archive " + r.status);
+    return r.json();
   }
-
+  _addDevice() {
+    const A = this._ar = this._ar || { q: "", mq: "", makers: null, maker: null, models: null, pick: null, busy: "", err: "" };
+    const render = () => this._render();
+    const run = async (msg, fn) => { A.busy = msg; A.err = ""; render(); try { await fn(); } catch (e) { A.err = "Archive injoignable : " + (e.message || e); } A.busy = ""; render(); };
+    if (!A.makers && !A.busy && !A.err) run("Chargement de l'archive…", async () => { A.makers = await this._arch("index.json"); });
+    const list = (items, onpick) => h("div", { class: "pl" }, ...items.map(([label, v]) => h("button", { class: "pi", onclick: () => onpick(v) }, label)));
+    const search = (label, key, upd) => { const i = h("input", { value: A[key], placeholder: label, "aria-label": label }); i.addEventListener("input", () => { A[key] = i.value; upd(); }); return i; };
+    const box = h("div", { class: "pbox" });
+    const card = h("section", { class: "card" }, h("h3", {}, "Ajouter depuis l'archive Logitech"));
+    if (A.busy) card.append(h("p", { class: "mut" }, A.busy));
+    if (A.err) card.append(h("p", { class: "err", role: "alert" }, A.err), h("button", { class: "pri", onclick: () => { A.err = ""; render(); } }, "Réessayer"));
+    if (A.pick) {
+      const k = A.pick;
+      card.append(h("b", {}, k.maker + " " + k.model), h("small", {}, (DEVTYPES[k.type] || "Type " + k.type) + " · " + k.commands.length + " commande(s) · " + k.inputs.length + " entrée(s)"),
+        h("button", { class: "pri", onclick: () => { this._cfg.devices.push({ id: uid(), name: (k.maker + " " + k.model).trim(), maker: k.maker, model: k.model, type: k.type, ha_entity: "", commands: k.commands, inputs: k.inputs, power: k.power });
+          this._ar = null; this._adding = false; this._save(); } }, "Ajouter cet appareil"),
+        h("button", { class: "danger", onclick: () => { A.pick = null; render(); } }, "Choisir un autre modèle"));
+    } else if (A.maker) {
+      const refresh = () => { const q = A.mq.toLowerCase(); box.replaceChildren(list((A.models || []).map(m => [(m.m || m.f).trim() || m.f, m]).filter(([l]) => l.toLowerCase().includes(q)).slice(0, 60),
+        m => run("Chargement de l'appareil…", async () => { const dv = await this._arch("devices/" + A.maker.s + "/" + m.f);
+          const cs = dv.codeset ? await this._arch(dv.codeset) : { commands: [] };
+          A.pick = { maker: A.maker.n, model: (dv.model || m.m || m.f).trim(), type: String(dv.deviceType || ""), power: dv.power || {},
+            commands: (cs.commands || []).map(c => ({ name: c.name, keycode: c.keycode })),
+            inputs: ((dv.inputs || {}).list || []).map(i => ({ name: i.name, commands: (i.commands || []).map(x => typeof x === "string" ? x : (x && x.delayMs != null ? x.delayMs : null)).filter(x => x != null) })) }; }))); };
+      card.append(h("b", {}, A.maker.n), h("button", { class: "danger", onclick: () => { A.maker = null; A.models = null; A.mq = ""; render(); } }, "Changer de fabricant"),
+        search("Modèle (ex. KDL-32)", "mq", refresh), box);
+      if (!A.busy) refresh();
+    } else if (A.makers) {
+      const refresh = () => { const q = A.q.toLowerCase(); box.replaceChildren(q ? list(A.makers.filter(m => m.n.toLowerCase().includes(q)).slice(0, 40).map(m => [m.n, m]),
+        m => run("Chargement des modèles…", async () => { A.maker = m; A.models = await this._arch("devices/" + m.s + "/index.json"); })) : h("p", { class: "mut" }, "Tape un nom de fabricant.")); };
+      card.append(search("Fabricant (ex. Sony)", "q", refresh), box); refresh();
+    }
+    card.append(h("button", { class: "danger", onclick: () => { this._ar = null; this._adding = false; render(); } }, "Annuler"));
+    return card;
+  }
   // ----- Boutons programmables : lecture seule pour l'instant
   _buttons() {
     return h("section", { class: "card wide" }, h("h3", {}, "Boutons programmables"),
@@ -297,14 +318,12 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .x{background:none;border:0;color:var(--secondary-text-color);cursor:pointer;min-width:36px;min-height:36px;font-size:16px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--divider-color)}.row div{display:flex;flex-direction:column;gap:4px;flex:1}
 .set{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px}.inl{display:flex;align-items:center;gap:4px}.inl input{flex:1}
+.pl{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px}.pi{text-align:left;background:none;border:0;border-bottom:1px solid var(--divider-color);padding:10px 12px;min-height:44px;color:inherit;cursor:pointer}.pi:hover{background:var(--secondary-background-color)}
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;
-const CATALOG_APERCU = {
-  "_note": "Exemple : à remplacer par le catalogue généré depuis les bases IR publiques.",
-  "Exemple Marque A": {"Téléviseur": ["Modèle 1", "Modèle 2"], "Barre de son": ["Modèle 3"]},
-  "Exemple Marque B": {"Console": ["Modèle 4"], "Lecteur": ["Modèle 5"]}
-};
+const ARCHIVE = "https://raw.githubusercontent.com/pickysysadmin/logitech-harmony-ir-archive/main/";
+const DEVTYPES = { 1: "Téléviseur", 2: "Magnétoscope", 3: "Lecteur CD", 4: "Lecteur DVD / Blu-ray" };
 if (!customElements.get("harmonie-panel")) customElements.define("harmonie-panel", HarmoniePanel);
 class HarmonieCard extends HTMLElement {
   setConfig() { if (!this._p) { this._p = document.createElement("harmonie-panel"); this.append(this._p); } }
