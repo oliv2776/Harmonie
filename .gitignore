@@ -2,6 +2,7 @@
 build/
 .cache/
 .tmp/
+.pio/
 
 # Système
 .DS_Store
@@ -16,8 +17,12 @@ payload.cab
 # Binaires de l'outillage
 tools/usbreset
 reference-complete.log.gz
+*.log.gz
+
+# Python et traces locales
 __pycache__/
 *.pyc
 
+# Secrets ESPHome
 esphome/secrets.yaml
 esphome/.esphome/

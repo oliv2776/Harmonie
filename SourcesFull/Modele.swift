@@ -14,6 +14,10 @@ struct CommandeIR: Identifiable, Codable, Hashable {
 /// Un appareil de la configuration locale.
 struct Appareil: Identifiable, Codable, Hashable {
     var id = UUID()
+    /// Identifiant de l'appareil dans la configuration d'origine (`Id-`).
+    /// Il sert à retrouver le même appareil d'une synchronisation à l'autre :
+    /// apparier par position décalait tout dès qu'un appareil était supprimé.
+    var idOrigine: Int?
     var fabricant: String
     var modele: String
     var commandes: [CommandeIR] = []
@@ -33,7 +37,36 @@ struct Activite: Identifiable, Codable, Hashable {
     }
     var id = UUID()
     var nom: String
+    var type: Int = 9            // TypesActivite (9 = Apple TV par défaut)
+    /// Identifiant de l'activité dans la configuration d'origine (`Id-`).
+    var idOrigine: Int?
+    /// Identifiant de l'icône officielle choisie (champ `Icon` de Logitech).
+    var icone: String?
+    /// Image personnalisée (nom de fichier dans `images/`, ex. `activite-1a2b3c4d.png`).
+    /// Transmise par `ImageKey` : la télécommande la réclame à l'hôte pendant la
+    /// synchronisation, et `Repondeur` la sert depuis le Mac (sans Logitech).
+    var imagePerso: String?
     var etapes: [Etape] = []
+
+    enum CodingKeys: String, CodingKey { case id, nom, type, etapes, idOrigine, icone, imagePerso }
+}
+
+extension Activite {
+    /// Relit aussi les anciens fichiers, qui n'ont pas encore de champ « type »
+    /// (le décodage synthétisé exige la clé, même avec une valeur par défaut).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        nom = try c.decode(String.self, forKey: .nom)
+        type = try c.decodeIfPresent(Int.self, forKey: .type) ?? 9
+        etapes = try c.decodeIfPresent([Etape].self, forKey: .etapes) ?? []
+        // Sans ces deux champs, un redémarrage de l'application faisait perdre
+        // le lien avec la configuration d'origine : à l'écriture suivante, plus
+        // aucune activité ne servait de modèle et la liste envoyée était vide.
+        idOrigine = try c.decodeIfPresent(Int.self, forKey: .idOrigine)
+        icone = try c.decodeIfPresent(String.self, forKey: .icone)
+        imagePerso = try c.decodeIfPresent(String.self, forKey: .imagePerso)
+    }
 }
 
 /// Configuration locale complète, enregistrée sur le Mac.
@@ -47,9 +80,18 @@ struct Configuration: Codable {
 
 @MainActor
 final class Modele: ObservableObject {
-    @Published var appareils: [Appareil] = [] { didSet { sauvegarder() } }
-    @Published var activites: [Activite] = [] { didSet { sauvegarder() } }
+    @Published var appareils: [Appareil] = [] { didSet { sauvegarder(); marquerModifie() } }
+    @Published var activites: [Activite] = [] { didSet { sauvegarder(); marquerModifie() } }
+    /// Vrai tant que la configuration locale n'a pas été appliquée à la
+    /// télécommande. Mémorisé entre deux lancements.
+    @Published var nonSynchronise: Bool = UserDefaults.standard.bool(forKey: "HarmonyFull.nonSynchronise") {
+        didSet { UserDefaults.standard.set(nonSynchronise, forKey: "HarmonyFull.nonSynchronise") }
+    }
     @Published var statut = "Prêt"
+    // Progression de la synchronisation (0 à 1) et étape en cours.
+    @Published var progression: Double = 0
+    @Published var etapeSync = ""
+    @Published var syncEnCours = false
     @Published var journal = ""
 
     @Published var sourceCapture: String?
@@ -89,6 +131,12 @@ final class Modele: ObservableObject {
         // Si aucune configuration locale n'existe, on importe la dernière
         // configuration capturée lors d'une synchronisation.
         if appareils.isEmpty { importerDerniereCapture() }
+        // Les appareils enregistrés avant l'ajout du champ d'identité n'ont pas
+        // d'`idOrigine` : on le retrouve en comparant fabricant et modèle à la
+        // configuration d'origine, pour ne pas les recréer à chaque envoi.
+        reparerIdentites()
+        reparerIdentitesActivites()
+        forcerSauvegarde()
     }
 
     /// Dossier des configurations capturées par l'application de synchronisation.
@@ -158,6 +206,7 @@ final class Modele: ObservableObject {
                                                     keyCode: keyCode))
                     }
                     let appareil = Appareil(
+                        idOrigine: d["Id-"] as? Int,
                         fabricant: d["Manufacturer"] as? String ?? "Appareil",
                         modele: d["ModelNumber"] as? String ?? (d["Name"] as? String ?? ""),
                         commandes: commandes)
@@ -175,7 +224,11 @@ final class Modele: ObservableObject {
                     if nom.trimmingCharacters(in: .whitespaces).isEmpty {
                         nom = "Activité \(i + 1)"
                     }
-                    nouvellesActivites.append(Activite(nom: nom, etapes: []))
+                    let typeExistant = a["Type"] as? Int ?? 5
+                    var nouvelle = Activite(nom: nom, type: typeExistant,
+                                            idOrigine: a["Id-"] as? Int, etapes: [])
+                    nouvelle.icone = a["Icon"] as? String
+                    nouvellesActivites.append(nouvelle)
                 }
             }
         }
@@ -233,6 +286,10 @@ final class Modele: ObservableObject {
             + "\(activites.count) activité(s)."
     }
 
+    private func marquerModifie() {
+        if chargementTermine { nonSynchronise = true }
+    }
+
     private func sauvegarder() {
         guard chargementTermine else { return }
         let config = Configuration(appareils: appareils, activites: activites)
@@ -279,6 +336,165 @@ final class Modele: ObservableObject {
 
     // MARK: Appareils
 
+    /// Écrit la configuration sur le disque sans dépendre des observateurs.
+    func forcerSauvegarde() {
+        let config = Configuration(appareils: appareils, activites: activites)
+        guard let donnees = try? JSONEncoder().encode(config) else { return }
+        try? donnees.write(to: Self.fichier)
+    }
+
+    /// Rétablit l'identité d'origine des appareils qui n'en ont pas encore,
+    /// en comparant fabricant et modèle avec la configuration de référence.
+    func reparerIdentites() {
+        guard let reponses = brute?["responses"] as? [[String: Any]] else { return }
+        var candidats: [(id: Int, fabricant: String, modele: String)] = []
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("DeviceList"),
+                  let res = r["resource"] as? [String: Any],
+                  let liste = res["DevicesWithFeatures"] as? [[String: Any]] else { continue }
+            for dwf in liste {
+                let d = dwf["Device"] as? [String: Any] ?? [:]
+                guard let id = d["Id-"] as? Int else { continue }
+                // Le « modèle » d'origine est souvent dans Name : la capture a
+                // Manufacturer = Sony et ModelNumber = null, Name = « Sony TV ».
+                let nom = (d["Name"] as? String) ?? ""
+                let modele = (d["ModelNumber"] as? String) ?? nom
+                candidats.append((id,
+                                  (d["Manufacturer"] as? String ?? "").lowercased(),
+                                  modele.lowercased()))
+            }
+        }
+        guard !candidats.isEmpty else { return }
+        var utilises = Set(appareils.compactMap { $0.idOrigine })
+        for i in appareils.indices where appareils[i].idOrigine == nil {
+            let notreNom = appareils[i].nomAffiche.lowercased()
+            let notreModele = appareils[i].modele.lowercased()
+            if let trouve = candidats.first(where: { c in
+                !utilises.contains(c.id)
+                    && (notreNom == c.modele || notreModele == c.modele
+                        || notreNom == "\(c.fabricant) \(c.modele)")
+            }) {
+                appareils[i].idOrigine = trouve.id
+                utilises.insert(trouve.id)
+            }
+        }
+    }
+
+    /// Rétablit l'identité d'origine des activités qui n'en ont pas encore,
+    /// en comparant le nom à celui de la configuration de référence.
+    func reparerIdentitesActivites() {
+        guard let reponses = brute?["responses"] as? [[String: Any]] else {
+            log("réparation activités : pas de configuration de référence"); return
+        }
+        var candidats: [(id: Int, nom: String)] = []
+        for r in reponses {
+            guard let uri = r["uri"] as? String, uri.contains("ActivityList"),
+                  let res = r["resource"] as? [String: Any],
+                  let liste = res["Activities"] as? [[String: Any]] else { continue }
+            for a in liste {
+                guard let id = a["Id-"] as? Int else { continue }
+                let nom = (a["Name"] as? String) ?? (a["ActivityDisplayName"] as? String) ?? ""
+                candidats.append((id, nom.lowercased()))
+            }
+        }
+        log("réparation activités : \(candidats.count) candidate(s) dans la référence, "
+            + "\(activites.count) activité(s) locale(s)")
+        guard !candidats.isEmpty else { return }
+        var utilises = Set(activites.compactMap { $0.idOrigine })
+        for i in activites.indices where activites[i].idOrigine == nil {
+            let nom = activites[i].nom.lowercased()
+            if let t = candidats.first(where: { $0.nom == nom && !utilises.contains($0.id) }) {
+                activites[i].idOrigine = t.id
+                utilises.insert(t.id)
+                log("identité d'activité rétablie : « \(activites[i].nom) » -> \(t.id)")
+            }
+        }
+    }
+
+    /// **Définit un fond d'écran local.**
+    ///
+    /// La télécommande ne télécharge pas l'image : elle la réclame à l'hôte
+    /// pendant la synchronisation (relevé : `UserImages/100/<fichier>.png`).
+    /// On peut donc la servir depuis un fichier du Mac, sans passer par
+    /// Logitech : l'image est copiée dans `images/`, son nom est écrit dans le
+    /// réglage `BackgroundImage`.
+    func definirFondEcran(depuis chemin: String) {
+        guard let source = NSImage(contentsOfFile: chemin) else {
+            journal = "Image illisible : \(chemin)"; return
+        }
+        // 240×320, format de l'écran de la télécommande.
+        let cible = NSSize(width: 240, height: 320)
+        let redimensionnee = NSImage(size: cible)
+        redimensionnee.lockFocus()
+        NSColor.black.setFill()
+        NSRect(origin: .zero, size: cible).fill()
+        source.draw(in: NSRect(origin: .zero, size: cible),
+                    from: NSRect(origin: .zero, size: source.size),
+                    operation: .sourceOver, fraction: 1.0)
+        redimensionnee.unlockFocus()
+
+        guard let tiff = redimensionnee.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else {
+            journal = "Conversion de l'image impossible."; return
+        }
+        let nom = "fond-\(UUID().uuidString.prefix(8)).png"
+        let dossier = Repondeur.dossierImages
+        try? png.write(to: dossier.appendingPathComponent(nom))
+
+        // Vignette 60×80, réclamée elle aussi par la télécommande.
+        let petit = NSImage(size: NSSize(width: 60, height: 80))
+        petit.lockFocus()
+        redimensionnee.draw(in: NSRect(x: 0, y: 0, width: 60, height: 80))
+        petit.unlockFocus()
+        if let t2 = petit.tiffRepresentation, let b2 = NSBitmapImageRep(data: t2),
+           let png2 = b2.representation(using: .png, properties: [:]) {
+            let base = (nom as NSString).deletingPathExtension
+            try? png2.write(to: dossier.appendingPathComponent("\(base)_small.png"))
+        }
+
+        // Fiche lue au moment de construire la configuration.
+        let fiche: [String: Any] = ["cle": nom, "origine": chemin,
+                                    "date": ISO8601DateFormatter().string(from: Date())]
+        if let d = try? JSONSerialization.data(withJSONObject: fiche, options: [.prettyPrinted]) {
+            try? d.write(to: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/HarmonyFull/fond-ecran.json"))
+        }
+        journal = "Fond d'écran local : \(nom) (\(png.count) octets). "
+            + "Il sera transmis à la prochaine synchronisation."
+    }
+
+    /// Fond d'écran actuellement défini (nom de fichier), ou nil.
+    var fondActuel: String? {
+        let f = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyFull/fond-ecran.json")
+        guard let d = try? Data(contentsOf: f),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let cle = o["cle"] as? String else { return nil }
+        return cle
+    }
+
+    /// Aperçu du fond courant.
+    var fondApercu: NSImage? {
+        guard let cle = fondActuel else { return nil }
+        return NSImage(contentsOf: Repondeur.dossierImages.appendingPathComponent(cle))
+    }
+
+    /// Retire le fond personnalisé : la télécommande revient à son fond d'origine.
+    func supprimerFondEcran() {
+        let base = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyFull")
+        if let cle = fondActuel {
+            try? FileManager.default.removeItem(at: Repondeur.dossierImages.appendingPathComponent(cle))
+            let baseNom = (cle as NSString).deletingPathExtension
+            try? FileManager.default.removeItem(
+                at: Repondeur.dossierImages.appendingPathComponent("\(baseNom)_small.png"))
+        }
+        try? FileManager.default.removeItem(at: base.appendingPathComponent("fond-ecran.json"))
+        journal = "Fond d'écran personnalisé retiré : la télécommande reprendra son fond d'origine "
+            + "à la prochaine synchronisation."
+    }
+
     /// Supprime les doublons (même fabricant et même modèle).
     func dedoublonner() {
         var vus = Set<String>()
@@ -310,18 +526,83 @@ final class Modele: ObservableObject {
 
     // MARK: Activités
 
-    func ajouterActivite(nom: String, appareilIDs: [UUID]) {
+    func ajouterActivite(nom: String, type: Int = 5, icone: String? = nil,
+                         appareilIDs: [UUID]) {
         let etapes = appareilIDs.compactMap { id -> Activite.Etape? in
             guard let appareil = appareils.first(where: { $0.id == id }),
                   let power = appareil.power else { return nil }
             return Activite.Etape(appareilID: id, commandeID: power.id,
                                   libelle: "Allumer \(appareil.nomAffiche)")
         }
-        activites.append(Activite(nom: nom, etapes: etapes))
+        activites.append(Activite(nom: nom, type: type, icone: icone, etapes: etapes))
         journal = "Activité créée : \(nom) (\(etapes.count) étape(s))."
     }
 
     /// Renomme une activité (modification locale, transmise à l'écriture).
+    /// Change l'icône officielle d'une activité.
+    func definirIcone(_ id: UUID, _ guid: String?) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        activites[i].icone = guid
+        journal = guid == nil ? "Icône remise par défaut"
+                              : "Icône choisie (\(guid!.prefix(8))…)"
+    }
+
+    /// Image personnalisée d'une activité : redimensionnée aux formats de la
+    /// télécommande (70×70 et vignette 40×40, PNG avec transparence, relevés
+    /// dans `appscommon/asset/juniperactivity/` du firmware), puis rangée dans
+    /// `images/` où `Repondeur` la servira pendant la synchronisation.
+    func definirImagePerso(_ id: UUID, chemin: String) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        guard let source = NSImage(contentsOfFile: chemin) else {
+            journal = "Image illisible : \(chemin)"; return
+        }
+        func png(_ cote: CGFloat) -> Data? {
+            let cible = NSImage(size: NSSize(width: cote, height: cote))
+            cible.lockFocus()
+            NSGraphicsContext.current?.imageInterpolation = .high
+            // Rogné au centre pour garder des proportions carrées.
+            let s = source.size, c = min(s.width, s.height)
+            source.draw(in: NSRect(x: 0, y: 0, width: cote, height: cote),
+                        from: NSRect(x: (s.width - c) / 2, y: (s.height - c) / 2, width: c, height: c),
+                        operation: .copy, fraction: 1)
+            cible.unlockFocus()
+            guard let tiff = cible.tiffRepresentation,
+                  let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+            return bitmap.representation(using: .png, properties: [:])
+        }
+        guard let grande = png(70), let petite = png(40) else {
+            journal = "Conversion de l'image impossible."; return
+        }
+        retirerFichiersImage(activites[i].imagePerso)
+        let base = "activite-\(UUID().uuidString.prefix(8).lowercased())"
+        let dossier = Repondeur.dossierImages
+        try? grande.write(to: dossier.appendingPathComponent("\(base).png"))
+        try? petite.write(to: dossier.appendingPathComponent("\(base)_small.png"))
+        activites[i].imagePerso = "\(base).png"
+        journal = "Image personnalisée : \(base).png (transmise à la prochaine synchronisation)."
+    }
+
+    func retirerImagePerso(_ id: UUID) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        retirerFichiersImage(activites[i].imagePerso)
+        activites[i].imagePerso = nil
+        journal = "Image personnalisée retirée."
+    }
+
+    private func retirerFichiersImage(_ nom: String?) {
+        guard let nom else { return }
+        let base = (nom as NSString).deletingPathExtension
+        for f in ["\(base).png", "\(base)_small.png"] {
+            try? FileManager.default.removeItem(at: Repondeur.dossierImages.appendingPathComponent(f))
+        }
+    }
+
+    /// Image personnalisée (taille normale) pour l'affichage dans l'application.
+    func imagePerso(de activite: Activite) -> NSImage? {
+        guard let nom = activite.imagePerso else { return nil }
+        return NSImage(contentsOf: Repondeur.dossierImages.appendingPathComponent(nom))
+    }
+
     func renommerActivite(_ index: Int, _ nom: String) {
         guard index >= 0, index < activites.count else { return }
         activites[index].nom = nom
@@ -363,28 +644,51 @@ final class Modele: ObservableObject {
 
             if uri.contains("DeviceList"),
                var liste = ressource["DevicesWithFeatures"] as? [[String: Any]] {
-                for (index, appareil) in appareils.enumerated() where index < liste.count {
-                    var dwf = liste[index]
+                // Appariement PAR IDENTITÉ : chaque appareil d'origine est
+                // retrouvé par son « Id- », jamais par sa position. Un
+                // appariement par position décalait tous les noms dès qu'un
+                // appareil était supprimé (deux « Apple TV » sur la
+                // télécommande).
+                var restants: [[String: Any]] = []
+                for dwf in liste {
                     var d = dwf["Device"] as? [String: Any] ?? [:]
-                    d["Name"] = appareil.nomAffiche
-                    d["Manufacturer"] = appareil.fabricant
-                    d["ModelNumber"] = appareil.modele
-                    dwf["Device"] = d
-                    liste[index] = dwf
-                }
-                // Les appareils ajoutés dans l'application sont transmis aussi.
-                if appareils.count > liste.count {
-                    for appareil in appareils[liste.count...] {
-                        liste.append([
-                            "Commands": appareil.commandes.map { c in
-                                ["Name": c.nom, "KeyCode": c.keyCode, "IsLearned": false]
-                            },
-                            "Device": ["Name": appareil.nomAffiche,
-                                       "Manufacturer": appareil.fabricant,
-                                       "ModelNumber": appareil.modele],
-                            "DeviceFeatures": [],
-                        ])
+                    let identifiant = d["Id-"] as? Int
+                    if let identifiant,
+                       let nôtre = appareils.first(where: { $0.idOrigine == identifiant }) {
+                        d["Name"] = nôtre.nomAffiche
+                        d["Manufacturer"] = nôtre.fabricant
+                        d["ModelNumber"] = nôtre.modele
+                        var copie = dwf
+                        copie["Device"] = d
+                        restants.append(copie)      // conservé
                     }
+                    // Sinon : appareil supprimé dans l'application -> retiré
+                }
+                liste = restants
+                // Les appareils ajoutés dans l'application sont transmis aussi.
+                // Appareils ajoutés dans l'application (aucune identité
+                // d'origine) : transmis avec un identifiant neuf.
+                var prochainId = (liste.compactMap {
+                    ($0["Device"] as? [String: Any])?["Id-"] as? Int }.max()
+                    ?? (brute?["responses"] as? [[String: Any]])?
+                        .compactMap { r in
+                            (r["resource"] as? [String: Any])?["DevicesWithFeatures"]
+                                as? [[String: Any]] }
+                        .flatMap { $0 }
+                        .compactMap { ($0["Device"] as? [String: Any])?["Id-"] as? Int }
+                        .max() ?? 84028673) + 1
+                for appareil in appareils where appareil.idOrigine == nil {
+                    liste.append([
+                        "Commands": appareil.commandes.map { c in
+                            ["Name": c.nom, "KeyCode": c.keyCode, "IsLearned": false]
+                        },
+                        "Device": ["Name": appareil.nomAffiche,
+                                   "Manufacturer": appareil.fabricant,
+                                   "ModelNumber": appareil.modele,
+                                   "Id-": prochainId],
+                        "DeviceFeatures": [],
+                    ])
+                    prochainId += 1
                 }
                 ressource["DevicesWithFeatures"] = liste
             }
@@ -393,22 +697,49 @@ final class Modele: ObservableObject {
                var liste = ressource["Activities"] as? [[String: Any]] {
                 // Le nom affiché par la télécommande est le champ « Name » ;
                 // « ActivityDisplayName » est nul dans la base d'origine.
-                for (index, activite) in activites.enumerated() where index < liste.count {
-                    var a = liste[index]
-                    a["Name"] = activite.nom
-                    liste[index] = a
+                // Appariement PAR IDENTITÉ, comme pour les appareils : une
+                // activité supprimée dans l'application disparaît, et les
+                // autres ne se décalent pas.
+                var restantes: [[String: Any]] = []
+                for a0 in liste {
+                    var a = a0
+                    let identifiant = a["Id-"] as? Int
+                    guard let identifiant,
+                          let notre = activites.first(where: { $0.idOrigine == identifiant })
+                    else { continue }        // supprimée dans l'application
+                    a["Name"] = notre.nom
+                    let type = TypesActivite(rawValue: notre.type)
+                    a["Type"] = notre.type
+                    a["SuggestedDisplay"] = type?.code ?? "Custom"
+                    // L'ICÔNE est TOUJOURS transmise : c'était l'oubli qui
+                    // laissait les icônes d'origine sur la télécommande.
+                    a["Icon"] = notre.icone
+                        ?? type?.icone
+                        ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+                    Modele.appliquerImage(notre, a: &a)
+                    restantes.append(a)
                 }
+                liste = restantes
                 // Une activité doit être complète (Id-, Roles, Type, dates…).
                 // On clone donc une activité valide et on l'adapte : c'est la
                 // seule forme que la télécommande accepte.
-                if activites.count > liste.count, let modele = liste.first {
+                if let modele = liste.first {
                     var prochainId = (liste.compactMap { $0["Id-"] as? Int }.max() ?? 54050008) + 1
-                    for activite in activites[liste.count...] {
+                    for activite in activites where activite.idOrigine == nil {
                         var clone = modele
                         clone["Id-"] = prochainId
                         prochainId += 1
                         clone["Name"] = activite.nom
                         clone["ActivityDisplayName"] = NSNull()
+                        // Le TYPE détermine l'icône affichée par la télécommande.
+                        let type = TypesActivite(rawValue: activite.type)
+                        clone["Type"] = activite.type
+                        clone["SuggestedDisplay"] = type?.code ?? "Custom"
+                        // L'icône affichée par la télécommande vient de ce champ.
+                        clone["Icon"] = activite.icone
+                            ?? type?.icone
+                            ?? "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+                        Modele.appliquerImage(activite, a: &clone)
                         let ordre = (liste.compactMap { $0["ActivityOrder"] as? Int }.max() ?? 0) + 1
                         clone["ActivityOrder"] = ordre
                         let maintenant = Int(Date().timeIntervalSince1970 * 1000)
@@ -422,6 +753,46 @@ final class Modele: ObservableObject {
             }
 
             nouvelles[i]["resource"] = ressource
+        }
+
+        // Fond d'écran envoyé par l'application en ligne : son nom de fichier
+        // est écrit dans le réglage « BackgroundImage » de la télécommande.
+        if let dossier = Optional(FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/HarmonyFull")),
+           let donnees = try? Data(contentsOf: dossier.appendingPathComponent("fond-ecran.json")),
+           let fiche = try? JSONSerialization.jsonObject(with: donnees) as? [String: Any],
+           let cle = fiche["cle"] as? String, !cle.isEmpty {
+            for (i, r) in nouvelles.enumerated() {
+                guard let uri = r["uri"] as? String, uri.contains("/Settings"),
+                      var res = r["resource"] as? [String: Any],
+                      var reglages = res["Settings"] as? [[String: Any]] else { continue }
+                for (k, reglage) in reglages.enumerated() {
+                    switch reglage["Name"] as? String {
+                    case "BackgroundImage":
+                        // La page officielle écrit « Values[0] » ; on aligne
+                        // aussi DefaultValue, les deux lectures existant.
+                        var modifie = reglage
+                        modifie["Values"] = [cle]
+                        modifie["DefaultValue"] = cle
+                        reglages[k] = modifie
+                        journal = "Fond d'écran appliqué : \(cle)"
+                    case "UserImages":
+                        // La télécommande n'accepte que les images listées ici :
+                        // sans cette entrée, le fond est ignoré.
+                        var valeurs = (reglage["Values"] as? [String]) ?? []
+                        if !valeurs.contains(cle) { valeurs.append(cle) }
+                        var modifie = reglage
+                        modifie["Values"] = valeurs
+                        reglages[k] = modifie
+                        journal += " · ajouté à UserImages"
+                    default:
+                        break
+                    }
+                }
+                res["Settings"] = reglages
+                nouvelles[i]["resource"] = res
+                log("FOND: BackgroundImage = \(cle)")
+            }
         }
 
         objet["responses"] = nouvelles
@@ -439,19 +810,36 @@ extension Modele {
     /// Le format attendu par le matériel est la réponse proxy de Logitech :
     /// en-tête `vnd.logitech.proxy/vnd.logitech.response?write&sessionId=…`
     /// puis le corps encodé en URL, précédé de `Content-Length`.
-    func ecrireDansLaTelecommande(_ telecommande: Telecommande) {
+    func ecrireDansLaTelecommande(
+        _ telecommande: Telecommande,
+        completion: @escaping (ResultatSynchro) -> Void = { _ in }
+    ) {
         guard let contenu = construireConfiguration() else {
             journal = "Aucune configuration à écrire : importez d'abord une configuration."
+            completion(ResultatSynchro(etat: .echec, rapport: journal))
             return
         }
         _ = contenu
         statut = "Synchronisation en cours…"
         journal = "Synchronisation avec la télécommande…"
-        telecommande.synchroniser(ressources: Repondeur.ressources(de: configurationAEnvoyer)) { rapport in
-            self.statut = rapport.contains("terminée") ? "Configuration appliquée"
-                                                      : "Synchronisation terminée"
-            self.journal = rapport + "\n\n\(self.appareils.count) appareil(s), "
-                + "\(self.activites.count) activité(s) transmis."
+        progression = 0
+        etapeSync = "Démarrage"
+        syncEnCours = true
+        telecommande.synchroniserAvecResultat(
+            ressources: Repondeur.ressources(de: configurationAEnvoyer),
+            progres: { [weak self] etape, fraction in
+                guard let self else { return }
+                self.etapeSync = etape
+                self.progression = fraction
+            }) { resultat in
+            self.syncEnCours = false
+            self.progression = resultat.etat == .appliquee ? 1 : self.progression
+            self.etapeSync = resultat.etat == .appliquee ? "Terminé" : "Échec"
+            self.statut = resultat.resume
+            if resultat.etat == .appliquee { self.nonSynchronise = false }
+            self.journal = resultat.rapport + "\n\n\(self.appareils.count) appareil(s), "
+                + "\(self.activites.count) activité(s) dans la configuration."
+            completion(resultat)
         }
     }
 }
@@ -472,6 +860,8 @@ extension Modele {
                 guard let nom = s["Name"] as? String else { continue }
                 table[nom] = (s["DefaultValue"] as? String) ?? ""
             }
+            // Le fond choisi localement prime sur la valeur de la capture.
+            if let fond = fondActuel { table["BackgroundImage"] = fond }
             return table
         }
         return [:]
@@ -541,5 +931,52 @@ extension Modele {
             return nom
         }
         return "Harmony"
+    }
+}
+
+
+// MARK: - Modifications depuis l'interface
+
+extension Modele {
+    func definirType(_ id: UUID, _ type: Int) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        activites[i].type = type
+    }
+
+    func deplacerEtapes(_ id: UUID, de source: IndexSet, vers destination: Int) {
+        guard let i = activites.firstIndex(where: { $0.id == id }) else { return }
+        activites[i].etapes.move(fromOffsets: source, toOffset: destination)
+    }
+
+    func modifierAppareil(_ id: UUID, fabricant: String, modele: String) {
+        guard let i = appareils.firstIndex(where: { $0.id == id }) else { return }
+        appareils[i].fabricant = fabricant
+        appareils[i].modele = modele
+    }
+}
+
+// MARK: - Image personnalisée dans ActivityList
+
+extension Modele {
+    /// Base d'URI des images d'activité. La télécommande demande à l'hôte
+    /// `BaseImageUri + ImageKey` pendant la synchronisation ; `Repondeur` sert le
+    /// fichier depuis `images/` d'après son seul nom, aucun accès réseau n'a donc
+    /// lieu. On garde la forme des URI Logitech, déjà acceptée par la
+    /// télécommande pour le fond d'écran.
+    static let baseImagesActivite = "https://rcbu-prod-ssl-amr.myharmony.com/"
+
+    /// Renseigne `ImageKey` / `BaseImageUri` d'une activité de `ActivityList`.
+    /// - image personnalisée : `Activity/<fichier>.png` ;
+    /// - icône officielle choisie explicitement : l'image éventuelle est retirée,
+    ///   sinon elle masquerait l'icône (`ImageKey` est prioritaire sur `Icon`) ;
+    /// - sinon l'activité garde son image d'origine.
+    static func appliquerImage(_ activite: Activite, a: inout [String: Any]) {
+        if let nom = activite.imagePerso {
+            a["ImageKey"] = "Activity/\(nom)"
+            a["BaseImageUri"] = baseImagesActivite
+        } else if activite.icone != nil || activite.idOrigine == nil {
+            a["ImageKey"] = NSNull()
+            a["BaseImageUri"] = NSNull()
+        }
     }
 }

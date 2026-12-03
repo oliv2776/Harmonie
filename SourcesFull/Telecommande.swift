@@ -1,5 +1,38 @@
 import Foundation
 
+/// Verdict d'une synchronisation. L'interface ne doit afficher « appliquée »
+/// que si la télécommande a réellement confirmé la fin (`proxy://Finished`)
+/// et que toutes les ressources demandées ont été transmises sans refus.
+struct ResultatSynchro {
+    enum Etat { case appliquee, partielle, echec }
+    var etat: Etat
+    var rapport: String
+    /// Ressources transmises intégralement (morceaux tous acceptés).
+    var servies: [String] = []
+    /// Ressources dont au moins un morceau a été refusé.
+    var incompletes: [String] = []
+    /// Ressources demandées que la configuration locale ne contient pas.
+    var absentes: [String] = []
+
+    var resume: String {
+        switch etat {
+        case .appliquee:
+            // Après une synchronisation réussie, la télécommande REDÉMARRE
+            // pour appliquer la configuration (observé : disparition du bus
+            // USB une douzaine de secondes plus tard). Ce n'est ni un échec ni
+            // une boucle : il faut le dire clairement.
+            return "Configuration appliquée — la télécommande redémarre"
+        case .partielle:
+            if !incompletes.isEmpty {
+                return "Incomplète : \(incompletes.count) ressource(s) refusée(s)"
+            }
+            return "Non confirmée par la télécommande"
+        case .echec:
+            return "Échec : la télécommande n'a rien demandé"
+        }
+    }
+}
+
 /// Accès à la télécommande branchée en USB, **sans page web ni serveur**.
 ///
 /// Sert à écrire la configuration locale dans le matériel, par le protocole
@@ -101,7 +134,12 @@ final class Telecommande: ObservableObject {
             position += morceau.utf8.count
             morceaux += 1
             hid.writeHLAPI(deviceId: id, texte: morceau) { ok in
-                if !ok { toutAccepte = false }
+                guard ok else {
+                    // On ARRÊTE au premier refus : continuer à écrire sur une
+                    // télécommande muette l'a bloquée plusieurs fois.
+                    log("morcelé: refus au morceau \(morceaux) — envoi interrompu")
+                    completion(false); return
+                }
                 usleep(150_000)
                 suivant()
             }
@@ -115,6 +153,20 @@ final class Telecommande: ObservableObject {
         hid.writeHLAPI(deviceId: id, texte: texte, completion: completion)
     }
 
+    /// Réarme la télécommande par une réénumération USB : équivaut à la
+    /// débrancher et la rebrancher. Utile quand elle cesse de répondre.
+    func rearmer(completion: @escaping (String) -> Void) {
+        hid.reArmDevice()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            self.rafraichir()
+            completion(self.presente
+                       ? "Télécommande réarmée : elle répond de nouveau."
+                       : "Réarmement effectué, mais elle reste silencieuse. "
+                         + "Débranchez-la puis rebranchez-la.")
+        }
+    }
+
     /// Lit `/sys/sysinfo` par le protocole natif.
     func lireEtat(completion: @escaping (String) -> Void) {
         guard let id = hid.firstReadyDeviceId() else {
@@ -123,8 +175,7 @@ final class Telecommande: ObservableObject {
         // Une tentative de lecture peut echouer juste apres l'enumeration :
         // on laisse a la telecommande le temps de s'initialiser.
         usleep(1_500_000)
-        let chemins = ["/sys/unit", "/sys/config", "/sys/settings", "/sys/db", "/sys/database",
-                       "/sys/profiles", "/sys/activities", "/sys/devices", "/sys/info", "/sys/version"]
+        let chemins = ["/cfg/usercfg", "/sys/time", "/cfg/config", "/cfg/usercfg.bin"]
         var index = 0
         func suivant() {
             guard index < chemins.count else {
@@ -227,18 +278,61 @@ final class Telecommande: ObservableObject {
     /// les demandes de la télécommande et y répond avec les ressources locales.
     nonisolated func synchroniser(ressources: [String: Any],
                       completion: @escaping (String) -> Void) {
+        synchroniserAvecResultat(ressources: ressources) { completion($0.rapport) }
+    }
+
+    /// Même synchronisation, avec un verdict structuré (voir `ResultatSynchro`).
+    nonisolated func synchroniserAvecResultat(ressources: [String: Any],
+                      progres: ((String, Double) -> Void)? = nil,
+                      completion: @escaping (ResultatSynchro) -> Void) {
         guard let id = hid.firstReadyDeviceId() else {
-            completion("Télécommande absente."); return
+            completion(ResultatSynchro(etat: .echec, rapport: "Télécommande absente.")); return
         }
         var journal: [String] = []
         func noter(_ ligne: String) { journal.append(ligne); log("SYNC " + ligne) }
+        // Progression : 0 au départ, puis un pas par ressource servie.
+        var servisPourcent = 0.0
+        var toursMuets = 0
+        /// La télécommande a émis son POST « proxy://Finished » : la session
+        /// doit être close par la RÉPONSE à ce POST (c'est ce qui faisait
+        /// redémarrer la télécommande quand ça fonctionnait).
+        var finishedVu = false
+        // Une ressource refusée deux fois est abandonnée : insister faisait
+        // « tourner en boucle » la synchronisation.
+        var tentatives: [String: Int] = [:]
+        func annoncer(_ texte: String, _ fraction: Double) {
+            servisPourcent = fraction
+            Task { @MainActor in progres?(texte, fraction) }
+        }
         var tour = 0
-        var servies: Set<String> = []
+        var servies: [String] = []
+        var incompletes: [String] = []
+        var absentes: [String] = []
+        var clotureAcceptee = true
+
+        /// Verdict final, d'après ce qui s'est réellement passé : jamais
+        /// « appliquée » sans fin confirmée par la télécommande.
+        func terminer(finRecue: Bool) {
+            let etat: ResultatSynchro.Etat
+            if finRecue && incompletes.isEmpty && clotureAcceptee {
+                etat = .appliquee
+            } else if !finRecue && servies.isEmpty && incompletes.isEmpty {
+                etat = .echec
+            } else {
+                etat = .partielle
+            }
+            noter("verdict : \(etat) — servies \(servies.count), incomplètes \(incompletes.count), "
+                + "absentes \(absentes.count), fin confirmée \(finRecue)")
+            let resultat = ResultatSynchro(etat: etat, rapport: journal.joined(separator: "\n"),
+                                           servies: servies, incompletes: incompletes,
+                                           absentes: absentes)
+            Task { @MainActor in completion(resultat) }
+        }
 
         func boucle() {
             guard tour < 14 else {
-                noter("fin de boucle après \(tour) tours")
-                Task { @MainActor in completion(journal.joined(separator: "\n")) }
+                noter("délai dépassé après \(tour) tours : fin non signalée par la télécommande")
+                terminer(finRecue: false)
                 return
             }
             tour += 1
@@ -249,18 +343,46 @@ final class Telecommande: ObservableObject {
                 self.hid.lireHlapiComplet(deviceId: id) { reponse in
                     guard let reponse else {
                         noter("tour \(tour): pas de réponse")
+                        // Silence répété : la télécommande ne répond plus. On
+                        // le dit tout de suite au lieu d'attendre la fin de la
+                        // boucle (jusqu'à 14 tours).
+                        toursMuets += 1
+                        if toursMuets >= 2 {
+                            noter("la télécommande ne répond plus — débranchez-la "
+                                  + "puis rebranchez-la avant de réessayer")
+                            Task { @MainActor in
+                                progres?("Télécommande muette", 0)
+                                completion(ResultatSynchro(
+                                    etat: .echec,
+                                    rapport: "La télécommande ne répond plus.\n"
+                                        + "Débranchez-la, attendez 5 secondes, "
+                                        + "rebranchez-la, puis réessayez."))
+                            }
+                            return
+                        }
                         boucle(); return
                     }
+                    toursMuets = 0
                     let demandes = Repondeur.demandes(dans: reponse)
                     if demandes.isEmpty {
                         noter("tour \(tour): aucune demande")
                         boucle(); return
                     }
                     noter("tour \(tour): \(demandes.count) demande(s)")
+                    annoncer("Tour \(tour) : \(demandes.count) demande(s)", 0.05)
                     var aServir: [Repondeur.Demande] = []
                     var clore = false
                     for d in demandes {
-                        if d.uri.contains("Finished") { clore = true; continue }
+                        if d.uri.contains("Finished") { clore = true; finishedVu = true; continue }
+                        let n = (tentatives[d.uri] ?? 0) + 1
+                        tentatives[d.uri] = n
+                        if n > 2 {
+                            noter("  · \(d.uri) : abandonnée après \(n - 1) tentatives")
+                            // Une ressource abandonnée n'a PAS été reçue : la
+                            // synchronisation ne peut pas être dite « appliquée ».
+                            if !incompletes.contains(d.uri) { incompletes.append(d.uri) }
+                            continue
+                        }
                         aServir.append(d)
                     }
                     // Le tampon peut être tronqué au point de perdre l'URI :
@@ -287,19 +409,24 @@ final class Telecommande: ObservableObject {
                             + session + "&responses=" + encode
                         self.hid.writeHLAPI(deviceId: id, texte: charge) { ok in
                             noter("réponse à proxy://Finished → \(ok ? "acceptée" : "refusée")")
+                            clotureAcceptee = ok
                             usleep(500_000)
                             self.hid.lireHlapiComplet(deviceId: id) { fin in
                                 if let fin { noter("clôture : \(fin.prefix(120))") }
-                                boucleFinale()
+                                terminer(finRecue: true)
                             }
-                        }
-                        func boucleFinale() {
-                            Task { @MainActor in completion(journal.joined(separator: "\n")) }
                         }
                         return
                     }
                     if aServir.isEmpty {
-                        noter("toutes les ressources servies (Finished)")
+                        if finishedVu {
+                            // Clôture CORRECTE (celle qui fonctionnait) :
+                            // répondre au POST proxy://Finished. On réutilise
+                            // le chemin de `clore` ci-dessous.
+                            noter("plus rien à servir, Finished déjà signalé → clôture")
+                            clore = true
+                        } else {
+                            noter("toutes les ressources servies (Finished)")
                         // Clôture : l'application officielle envoie cette commande
                         // pour que la télécommande applique et sorte du mode
                         // synchronisation. Sans elle, il faut un redémarrage
@@ -311,21 +438,53 @@ final class Telecommande: ObservableObject {
                             usleep(800_000)
                             self.hid.lireHlapiComplet(deviceId: id) { fin in
                                 if let fin { noter("réponse de clôture : \(fin.prefix(120))") }
-                                Task { @MainActor in
-                                    completion(journal.joined(separator: "\n"))
-                                }
+                                terminer(finRecue: true)
                             }
                         }
                         return
+                        }
                     }
                     var index = 0
                     func servir() {
                         guard index < aServir.count else { usleep(250_000); boucle(); return }
                         let demande = aServir[index]; index += 1
+                        // URI d'image (http/https) : la télécommande ne va pas
+                        // la chercher sur le CDN, elle nous la réclame.
+                        if demande.uri.hasPrefix("http"), !demande.uri.hasSuffix(".json") {
+                            Repondeur.ressourceBinaire(pour: demande) { corpsImage in
+                                guard let corpsImage else {
+                                    noter("  · \(demande.uri) : image indisponible")
+                                    absentes.append(demande.uri)
+                                    servir(); return
+                                }
+                                let encodeImage = corpsImage.addingPercentEncoding(
+                                    withAllowedCharacters: .alphanumerics) ?? corpsImage
+                                let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
+                                    + session + "&responses=" + encodeImage
+                                // Comme pour les ressources JSON : annoncer la taille
+                                // AVANT le corps. Sans elle, la télécommande ne lit que
+                                // le premier morceau ; toute image de plus de 4 000
+                                // octets encodés était tronquée, redemandée en boucle
+                                // puis abandonnée, et la synchronisation jamais close.
+                                self.hid.writeHLAPI(deviceId: id,
+                                                    texte: "Content-Length: \(encodeImage.utf8.count)") { _ in
+                                    usleep(250_000)
+                                    self.ecrireMorcele(charge, completion: { ok in
+                                        noter("  · \(demande.uri) → image \(ok ? "servie" : "refusée") "
+                                              + "(\(encodeImage.utf8.count) car.)")
+                                        if ok { incompletes.removeAll { $0 == demande.uri } }
+                                        usleep(200_000)
+                                        servir()
+                                    })
+                                }
+                            }
+                            return
+                        }
                         let nouvelEtag = UUID().uuidString.lowercased()
                         guard let corps = Repondeur.reponse(pour: demande, ressources: ressources,
                                                             etag: nouvelEtag) else {
                             noter("  · \(demande.uri) : ressource absente")
+                            absentes.append(demande.uri)
                             servir(); return
                         }
                         let encode = corps.addingPercentEncoding(
@@ -339,12 +498,26 @@ final class Telecommande: ObservableObject {
                             let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
                                 + session + "&responses=" + encode
                             self.ecrireMorcele(charge) { ok in
+                                annoncer("\(demande.uri.replacingOccurrences(of: "harmony://", with: ""))",
+                                         min(0.95, 0.1 + Double(servies.count) / 8.0))
                                 noter("  · \(demande.uri) → \(ok ? "servie" : "partielle") "
                                              + "(\(encode.count) car., \(charge.utf8.count) o.)")
-                                servies.insert(demande.uri)
+                                // L'etag n'est mémorisé que si TOUS les morceaux ont été
+                                // acceptés : sinon la vérification affirmerait que la
+                                // télécommande détient une version qu'elle n'a pas reçue
+                                // en entier. On oublie l'ancien : son état est inconnu.
+                                let cle = demande.uri.replacingOccurrences(
+                                    of: "harmony://", with: "")
                                 var etags = Repondeur.etagsServis()
-                                etags[demande.uri.replacingOccurrences(
-                                    of: "harmony://", with: "")] = nouvelEtag
+                                if ok {
+                                    servies.append(demande.uri)
+                                    // Redemandée puis servie en entier : plus incomplète.
+                                    incompletes.removeAll { $0 == demande.uri }
+                                    etags[cle] = nouvelEtag
+                                } else {
+                                    incompletes.append(demande.uri)
+                                    etags.removeValue(forKey: cle)
+                                }
                                 Repondeur.enregistrer(etags: etags)
                                 usleep(400_000)
                                 servir()
@@ -446,6 +619,80 @@ final class Telecommande: ObservableObject {
                 }
             }
             ecouter()
+        }
+    }
+
+    /// **Apprend une touche d'une autre télécommande.**
+    /// L'utilisateur a quelques secondes pour appuyer, la capture est ensuite
+    /// enregistrée dans l'application.
+    func apprendreTouche(nom: String, completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else {
+            completion("Télécommande absente."); return
+        }
+        hid.apprendreIR(deviceId: id, dureeCaptureMs: 8000) { paquets in
+            guard let paquets,
+                  let capture = ApprentissageIR.interpreter(paquets: paquets, source: nom) else {
+                Task { @MainActor in
+                    completion("Aucun signal capté. Approchez la télécommande source "
+                             + "et appuyez pendant la capture.")
+                }
+                return
+            }
+            let url = ApprentissageIR.enregistrer(capture, nom: nom)
+            Task { @MainActor in
+                var texte = "Signal capté : \(capture.durees.count) durées, "
+                texte += "fréquence \(capture.frequence) Hz"
+                if let url { texte += "\nEnregistré : \(url.lastPathComponent)" }
+                completion(texte)
+            }
+        }
+    }
+
+    /// **Règle l'horloge de la télécommande.**
+    ///
+    /// Format relevé dans Concordance (`remote_mh.cpp`, arch 17) :
+    ///   0-1 année (BE16) · 2 mois · 3 jour · 4 heure · 5 minute
+    ///   6 seconde · 7 jour de semaine · 8-15 zéros · 16+ fuseau POSIX
+    ///
+    /// Le logiciel officiel écrivait un fuseau américain en dur
+    /// (`EST5EDT,M3.2.0,M11.1.0`) — d'où l'heure fausse. On écrit le fuseau
+    /// français (`CET-1CEST,M3.5.0,M10.5.0/3`).
+    func reglerHorlogeLosAngeles(_ ignore: String = "", completion: @escaping (String) -> Void) {
+        reglerHorloge(completion: completion)
+    }
+
+    func reglerHorloge(fuseau: String = "CET-1CEST,M3.5.0,M10.5.0/3",
+                       completion: @escaping (String) -> Void) {
+        guard let id = hid.firstReadyDeviceId() else {
+            completion("Télécommande absente."); return
+        }
+        var calendrier = Calendar(identifier: .gregorian)
+        calendrier.timeZone = TimeZone(identifier: "Europe/Paris") ?? .current
+        let maintenant = Date()
+        let c = calendrier.dateComponents([.year, .month, .day, .hour, .minute,
+                                           .second, .weekday], from: maintenant)
+        let annee = c.year ?? 2026
+        // Concordance écrit le jour de la semaine à partir de 0 (dimanche).
+        let jourSemaine = max(0, (c.weekday ?? 1) - 1)
+
+        var tsv: [UInt8] = [
+            UInt8((annee >> 8) & 0xFF), UInt8(annee & 0xFF),
+            UInt8(c.month ?? 1), UInt8(c.day ?? 1),
+            UInt8(c.hour ?? 0), UInt8(c.minute ?? 0), UInt8(c.second ?? 0),
+            UInt8(jourSemaine),
+        ]
+        tsv += [UInt8](repeating: 0, count: 8)
+        tsv += Array(fuseau.utf8)
+
+        let lisible = String(format: "%02d/%02d/%04d %02d:%02d:%02d",
+                             c.day ?? 0, c.month ?? 0, annee,
+                             c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
+        log("horloge: écriture de \(tsv.count) octets (fuseau \(fuseau)) pour \(lisible)")
+        hid.ecrireFichier(deviceId: id, chemin: "/sys/time", octets: tsv) { ok in
+            Task { @MainActor in
+                completion(ok ? "Horloge réglée sur \(lisible) (\"fuseau\" : \(fuseau))"
+                              : "La télécommande a refusé le réglage de l'horloge.")
+            }
         }
     }
 

@@ -442,6 +442,22 @@ final class HarmonyHID {
                 if request.count >= 128 {
                     log("TRAME W2 \(Self.hexString(Array(request[64..<min(request.count,128)])))")
                 }
+                // Capture COMPLÈTE des trames volumineuses : c'est ainsi que l'on
+                // peut connaître le format exact d'une réponse contenant une
+                // image (base64 ? chemin ? enveloppe ?). Écrit dans un fichier
+                // séparé pour ne pas noyer le journal.
+                if request.count > 200 {
+                    let dossier = FileManager.default.homeDirectoryForCurrentUser
+                        .appendingPathComponent("Library/Logs")
+                    let f = dossier.appendingPathComponent("HarmonyNative-trames.txt")
+                    let texte = "=== \(request.count) octets ===\n"
+                        + Self.hexString(request) + "\n\n"
+                    if let h = try? FileHandle(forWritingTo: f) {
+                        h.seekToEndOfFile(); h.write(Data(texte.utf8)); try? h.close()
+                    } else {
+                        try? texte.write(to: f, atomically: true, encoding: .utf8)
+                    }
+                }
             }
             if request.count >= 64 && request[0] == 0xFF && request[1] == 0x01 {
                 log("TRAME OUV \(Self.hexString(Array(request.prefix(64))))")

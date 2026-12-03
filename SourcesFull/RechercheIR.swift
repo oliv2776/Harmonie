@@ -124,6 +124,50 @@ enum RechercheIR {
         }.resume()
     }
 
+    // MARK: Index complets (pour les listes en cascade)
+
+    /// Tous les jeux de codes de la base irdb : fabricant / type / jeu.
+    static func tousLesJeux(completion: @escaping ([Jeu]) -> Void) {
+        func convertir(_ lignes: [String]) -> [Jeu] {
+            lignes.compactMap { ligne -> Jeu? in
+                let morceaux = ligne.split(separator: "/")
+                guard morceaux.count == 3 else { return nil }
+                return Jeu(fabricant: String(morceaux[0]), type: String(morceaux[1]),
+                           jeu: String(morceaux[2]).replacingOccurrences(of: ".csv", with: ""))
+            }
+        }
+        if let cache = cacheIndex { completion(convertir(cache)); return }
+        guard let url = URL(string: "https://cdn.jsdelivr.net/gh/probonopd/irdb@master/codes/index")
+        else { completion([]); return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            var lignes: [String] = []
+            if let data, let texte = String(data: data, encoding: .utf8) {
+                lignes = texte.split(separator: "\n").map(String.init)
+                cacheIndex = lignes
+            }
+            let jeux = convertir(lignes)
+            DispatchQueue.main.async { completion(jeux) }
+        }.resume()
+    }
+
+    /// Tous les modèles de la base Flipper-IRDB (noms seulement).
+    static func tousLesModeles(completion: @escaping ([Modele]) -> Void) {
+        if let cache = cacheModeles { completion(cache.map { Modele(chemin: $0) }); return }
+        guard let url = URL(string: "https://api.github.com/repos/Lucaslhm/Flipper-IRDB/git/trees/main?recursive=1")
+        else { completion([]); return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            var chemins: [String] = []
+            if let data,
+               let objet = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let arbre = objet["tree"] as? [[String: Any]] {
+                chemins = arbre.compactMap { $0["path"] as? String }.filter { $0.hasSuffix(".ir") }
+                cacheModeles = chemins
+            }
+            let modeles = chemins.map { Modele(chemin: $0) }
+            DispatchQueue.main.async { completion(modeles) }
+        }.resume()
+    }
+
     // MARK: Codes d'un jeu
 
     static func chargerCodes(_ jeu: Jeu, completion: @escaping ([CommandeIR]) -> Void) {

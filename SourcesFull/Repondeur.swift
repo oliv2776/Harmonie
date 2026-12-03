@@ -135,6 +135,49 @@ enum Repondeur {
         return (coherents, differents)
     }
 
+    /// **Ressources binaires** : la télécommande ne télécharge pas les images
+    /// depuis le CDN, elle les réclame à l'hôte (relevé : 242 demandes pour
+    /// `UserImages/100/<fichier>.png` et sa vignette `_small`).
+    ///
+    /// On les sert donc depuis une copie locale, encodées en base64, avec le
+    /// type « image/png ».
+    static var dossierImages: URL {
+        let d = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HarmonyFull/images")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    /// Réponse pour une URI d'image : lit la copie locale, sinon la télécharge.
+    static func ressourceBinaire(pour demande: Demande, completion: @escaping (String?) -> Void) {
+        let nom = (demande.uri as NSString).lastPathComponent
+        let local = dossierImages.appendingPathComponent(nom)
+        if let donnees = try? Data(contentsOf: local), !donnees.isEmpty {
+            completion(encoderImage(donnees, uri: demande.uri, etag: demande.etag))
+            return
+        }
+        guard let url = URL(string: demande.uri) else { completion(nil); return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data, !data.isEmpty else { DispatchQueue.main.async { completion(nil) }; return }
+            try? data.write(to: local)
+            let reponse = encoderImage(data, uri: demande.uri, etag: demande.etag)
+            DispatchQueue.main.async { completion(reponse) }
+        }.resume()
+    }
+
+    private static func encoderImage(_ donnees: Data, uri: String, etag: String) -> String? {
+        let entree: [String: Any] = [
+            "statusCode": "200",
+            "uri": uri,
+            "body-type": "image/png",
+            "etag": etag.isEmpty ? UUID().uuidString.lowercased() : etag,
+            "resource": donnees.base64EncodedString(),
+        ]
+        guard let d = try? JSONSerialization.data(withJSONObject: ["responses": [entree]]),
+              let texte = String(data: d, encoding: .utf8) else { return nil }
+        return texte
+    }
+
     /// Indexe les ressources d'une configuration capturée par URI sans préfixe.
     static func ressources(de configuration: [String: Any]) -> [String: Any] {
         var table: [String: Any] = [:]

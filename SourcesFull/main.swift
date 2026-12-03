@@ -16,13 +16,14 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         installerMenu()
 
         let fenetre = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 700),
+            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
             styleMask: [.titled, .closable, .resizable, .miniaturizable,
                         .fullSizeContentView],
             backing: .buffered, defer: false)
         fenetre.title = "Harmony Full"
         fenetre.titlebarAppearsTransparent = true
         fenetre.titleVisibility = .hidden
+        fenetre.contentMinSize = NSSize(width: 1000, height: 640)
         fenetre.center()
         fenetre.isReleasedWhenClosed = false
         fenetre.contentView = NSHostingView(rootView: VuePrincipale(modele: modele, telecommande: telecommande))
@@ -64,13 +65,13 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                     let tv = m.appareils.first { $0.nomAffiche.lowercased().contains("tv") }
                     let apple = m.appareils.first { $0.nomAffiche.lowercased().contains("apple") }
                     if !noms.contains("Vinyle"), let r = recepteur {
-                        m.ajouterActivite(nom: "Vinyle", appareilIDs: [r.id])
+                        m.ajouterActivite(nom: "Vinyle", type: 4, appareilIDs: [r.id])
                         log("ACT: « Vinyle » créée")
                     }
                     if !noms.contains("Regarder Netflix"), let t = tv {
                         var ids = [t.id]
                         if let a = apple { ids.append(a.id) }
-                        m.ajouterActivite(nom: "Regarder Netflix", appareilIDs: ids)
+                        m.ajouterActivite(nom: "Regarder Netflix", type: 12, appareilIDs: ids)
                         log("ACT: « Regarder Netflix » créée")
                     }
                     m.enregistrer()
@@ -128,6 +129,27 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                             }
                         }
                     }
+                }
+            }
+        }
+        // Apprentissage infrarouge.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_IR"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.telecommande.rafraichir()
+                log("TEST_IR: début de la capture (8 s) — appuyez sur une touche")
+                self.telecommande.apprendreTouche(nom: "test") { rapport in
+                    log("TEST_IR: \(rapport.replacingOccurrences(of: "\n", with: " | "))")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+                }
+            }
+        }
+        // Réglage de l'horloge de la télécommande.
+        if ProcessInfo.processInfo.environment["HARMONY_TEST_HORLOGE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                self.telecommande.rafraichir()
+                self.telecommande.reglerHorloge { rapport in
+                    log("TEST_HORLOGE: \(rapport)")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
                 }
             }
         }
