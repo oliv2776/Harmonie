@@ -22,6 +22,7 @@ static size_t hotLong = 0;
 static bool hotEnCours = false;
 static uint8_t hotSeqDistant = 0;
 static uint8_t hotJson[2048];
+static void hotEmettreIR(const uint8_t *b, size_t n);
 
 static void aqAjouterOctets(const uint8_t *t, uint8_t n) {
   if (aqNb >= AQ_MAX || n == 0 || n > 32) return;
@@ -179,6 +180,56 @@ static void hotTraiterObjet() {
     Serial.print('"');
   }
   Serial.println('}');
+
+  // Emission IR apres la reponse (la reponse part deja dans l'ACK suivant)
+  static const char CLE_IR[] = "\"cmd\":\"/ir/ir_send\"";
+  static const char CLE_ON[] = "\"enable\":true";
+  if (nj && nj < n && memmem(hotJson, nj, CLE_IR, sizeof(CLE_IR) - 1) &&
+      memmem(hotJson, nj, CLE_ON, sizeof(CLE_ON) - 1)) {
+    hotEmettreIR(hotJson + nj, n - nj);
+  }
+}
+
+
+// --- Emission infrarouge des commandes /ir/ir_send -------------------------
+// Donnees binaires (firmware telecommande, irmanager.lua) :
+//   [2..4] periode de la porteuse en ns (big-endian), [8] nombre d'emissions,
+//   [16..17] nombre de durees, puis durees 16 bits : bit 15 = impulsion,
+//   sinon silence, valeur en microsecondes.
+static uint16_t irBrut[320];
+
+static void hotEmettreIR(const uint8_t *b, size_t n) {
+  if (n < 18) return;
+  const uint32_t periode = (static_cast<uint32_t>(b[2]) << 16) | (b[3] << 8) | b[4];
+  const uint8_t emissions = b[8] ? b[8] : 1;
+  const uint16_t nb = static_cast<uint16_t>((b[16] << 8) | b[17]);
+  if (periode == 0 || 18 + 2u * nb > n) return;
+  const uint16_t khz = static_cast<uint16_t>((1000000UL + periode / 2) / periode);
+
+  // sendRaw attend impulsion, silence, impulsion... : fusion des durees de meme type
+  uint16_t k = 0;
+  bool impulsion = true;
+  uint32_t cumul = 0;
+  for (uint16_t i = 0; i < nb; ++i) {
+    const uint16_t v = static_cast<uint16_t>((b[18 + 2 * i] << 8) | b[19 + 2 * i]);
+    const bool m = v & 0x8000;
+    const uint32_t us = v & 0x7FFF;
+    if (i == 0 && !m) continue;                        // silence initial ignore
+    if (m == impulsion) { cumul += us; continue; }
+    if (k < sizeof(irBrut) / 2) irBrut[k++] = cumul > 65535 ? 65535 : cumul;
+    impulsion = m;
+    cumul = us;
+  }
+  if (k < sizeof(irBrut) / 2) irBrut[k++] = cumul > 65535 ? 65535 : cumul;
+
+  for (uint8_t r = 0; r < emissions; ++r) irsend.sendRaw(irBrut, k, khz);
+  Serial.print(F("{\"event\":\"IR_EMIS\",\"khz\":"));
+  Serial.print(khz);
+  Serial.print(F(",\"durees\":"));
+  Serial.print(k);
+  Serial.print(F(",\"emissions\":"));
+  Serial.print(emissions);
+  Serial.println('}');
 }
 
 /// Appelee pour chaque trame recue une fois la telecommande appairee.
@@ -225,7 +276,14 @@ static void hotReprendreLiaison() {
   const uint64_t a = pr.getULong64("adresse", 0);
   const uint8_t c = pr.getUChar("canal", 0);
   pr.end();
-  if (a == 0 || c == 0) return;
+  if (a == 0 || c == 0) {
+    // rien de memorise (ex. apres un flash) : adresse d'appairage par defaut et
+    // balayage des canaux jusqu'a entendre la telecommande
+    startHubLink(nullptr);
+    hpVerrouille = false;
+    Serial.println(F("{\"event\":\"HUBLINK_RECHERCHE\",\"info\":\"balayage des canaux\"}"));
+    return;
+  }
   char arg[40];
   snprintf(arg, sizeof(arg), "0x%010llX,%u", static_cast<unsigned long long>(a), c);
   startHubLink(arg);

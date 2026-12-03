@@ -123,7 +123,7 @@ static bool sendRawCommand(char *arguments) {
     durations[count++] = static_cast<uint16_t>(value);
   }
   if (count < 2) return false;
-  if (irListening) stopIr();
+  // le recepteur reste actif : il capte l'emission, ce qui sert de test de bouclage
   irsend.sendRaw(durations, static_cast<uint16_t>(count), static_cast<uint16_t>(frequency));
   Serial.print(F("{\"event\":\"IR_TX_OK\",\"frequency_khz\":"));
   Serial.print(frequency);

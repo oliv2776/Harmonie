@@ -139,6 +139,7 @@ static void hpRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
     Serial.print(F("{\"event\":\"HUBPAIR_CANAL_FIXE\",\"canal\":"));
     Serial.print(rfChannel);
     Serial.println('}');
+    if (hpPhase >= 4) hotMemoriserLiaison(hpAdresse, rfChannel);
   }
   if (hpPhase >= 4) return;   // liaison etablie : la couche HOT prend le relais
   const uint8_t prefixe = p[0];
