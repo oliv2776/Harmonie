@@ -70,6 +70,7 @@ async def to_code(config):
     cg.add(var.set_forward_ir(config[CONF_FORWARD_IR]))
     # RF24 (embarqué) a besoin de la bibliothèque Arduino SPI, absente par défaut en mode ESP-IDF.
     cg.add_library("SPI", None)
+    cg.add_library("Preferences", None)  # mémorisation du mode hub (NVS)
 
     if CONF_TRANSMITTER in config:
         tx = await cg.get_variable(config[CONF_TRANSMITTER])
