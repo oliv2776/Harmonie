@@ -206,14 +206,40 @@ class HarmoniePanel extends HTMLElement {
           this._cfg.activities.forEach(a => a.steps = a.steps.filter(s => s.device !== d.id)); this._save(); } }, "Supprimer"));
     });
     return h("div", { class: "split" }, h("section", { class: "card wide" }, rows.length ? rows : h("p", { class: "mut" }, "Aucun appareil."),
-      this._adding ? null : h("button", { class: "pri", onclick: () => { this._adding = true; this._render(); } }, "Ajouter un appareil")),
-      this._adding ? this._addDevice() : null);
+      this._adding ? null : h("div", { class: "inl" },
+        h("button", { class: "pri", onclick: () => { this._adding = true; this._render(); } }, "Ajouter un appareil"),
+        h("button", { class: "pri", onclick: () => { this._adding = "ha"; this._render(); } }, "Ajouter une entité Home Assistant"))),
+      this._adding === "ha" ? this._addHaDevice() : this._adding ? this._addDevice() : null);
   }
   // Archive IR de Logitech (278 220 appareils, keycodes natifs), interrogée directement par le navigateur.
   async _arch(path) {
     const r = await fetch(ARCHIVE + path.split("/").map(encodeURIComponent).join("/"));
     if (!r.ok) throw new Error("archive " + r.status);
     return r.json();
+  }
+  _addHaDevice() {
+    const st = (this._hass && this._hass.states) || {}, q = (this._haq || "").toLowerCase();
+    const DOM = { light: "Lumière", switch: "Prise / interrupteur", scene: "Scène", script: "Script", fan: "Ventilateur", cover: "Volet", input_boolean: "Interrupteur virtuel", climate: "Thermostat" };
+    const ents = Object.keys(st).filter(e => DOM[e.split(".")[0]]).map(e => [e, (st[e].attributes || {}).friendly_name || e])
+      .filter(([e, n]) => (e + " " + n).toLowerCase().includes(q)).sort((a, b) => a[1].localeCompare(b[1])).slice(0, 80);
+    const box = h("div", { class: "pl" }, ...ents.map(([e, n]) => h("button", { class: "pi", onclick: () => this._pickHa(e, n) }, n + " · " + e)));
+    const i = h("input", { value: this._haq || "", placeholder: "Chercher (ex. salon)", "aria-label": "Chercher une entité" });
+    i.addEventListener("input", () => { this._haq = i.value; this._render(); const n = this.shadowRoot.querySelector("input[aria-label='Chercher une entité']"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } });
+    return h("section", { class: "card" }, h("h3", {}, "Ajouter une entité Home Assistant"),
+      h("p", { class: "mut" }, "Lumières, prises, scènes, scripts, ventilateurs, volets. Les ordres passeront par Home Assistant quand le hub sera synchronisé."),
+      Object.keys(st).length ? [i, ents.length ? box : h("p", { class: "mut" }, "Aucune entité trouvée.")] : h("p", { class: "mut" }, "Entités indisponibles (Home Assistant non joint)."),
+      h("button", { class: "danger", onclick: () => { this._adding = false; this._haq = ""; this._render(); } }, "Annuler"));
+  }
+  _pickHa(entity, name) {
+    const dom = entity.split(".")[0];
+    const C = { light: ["Allumer", "Éteindre", "Basculer", "Luminosité +", "Luminosité -"], scene: ["Activer"], script: ["Lancer"], cover: ["Ouvrir", "Fermer", "Stop"],
+      fan: ["Allumer", "Éteindre", "Basculer"], switch: ["Allumer", "Éteindre", "Basculer"], input_boolean: ["Allumer", "Éteindre", "Basculer"], climate: ["Allumer", "Éteindre"] }[dom] || ["Allumer", "Éteindre"];
+    const svc = { "Allumer": "turn_on", "Éteindre": "turn_off", "Basculer": "toggle", "Activer": "turn_on", "Lancer": "turn_on", "Ouvrir": "open_cover", "Fermer": "close_cover", "Stop": "stop_cover", "Luminosité +": "brightness_up", "Luminosité -": "brightness_down" };
+    const on = C.find(c => ["Allumer", "Activer", "Lancer", "Ouvrir"].includes(c)), off = C.find(c => ["Éteindre", "Fermer"].includes(c));
+    this._cfg.devices.push({ id: uid(), name, maker: "Home Assistant", model: entity, type: "ha", ha_entity: entity,
+      commands: C.map(c => ({ name: c, keycode: "ha:" + dom + "." + svc[c] })), inputs: [],
+      power: { type: off ? "discrete" : "", on: on ? [on] : [], off: off ? [off] : [], toggle: C.includes("Basculer") ? ["Basculer"] : [] } });
+    this._adding = false; this._haq = ""; this._save();
   }
   _addDevice() {
     const A = this._ar = this._ar || { q: "", mq: "", makers: null, maker: null, models: null, pick: null, busy: "", err: "" };
@@ -330,7 +356,7 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;
 const ARCHIVE = "https://raw.githubusercontent.com/pickysysadmin/logitech-harmony-ir-archive/main/";
-const DEVTYPES = { 1: "Téléviseur", 2: "Magnétoscope", 3: "Lecteur CD", 4: "Lecteur DVD / Blu-ray" };
+const DEVTYPES = { ha: "Home Assistant", 1: "Téléviseur", 2: "Magnétoscope", 3: "Lecteur CD", 4: "Lecteur DVD / Blu-ray" };
 if (!customElements.get("harmonie-panel")) customElements.define("harmonie-panel", HarmoniePanel);
 class HarmonieCard extends HTMLElement {
   setConfig() { if (!this._p) { this._p = document.createElement("harmonie-panel"); this.append(this._p); } }
