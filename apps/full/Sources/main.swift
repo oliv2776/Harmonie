@@ -153,6 +153,27 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        // Export du lot : les ressources exactes que l'app sert en USB, au format
+        // {"responses":[{uri, etag, resource}]}, pour les charger dans le hub (radio).
+        // HARMONY_EXPORT_LOT=/chemin/lot.json : écrit le fichier puis quitte.
+        if let chemin = ProcessInfo.processInfo.environment["HARMONY_EXPORT_LOT"], !chemin.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                Task { @MainActor in
+                    let lot = self.modele.configurationAEnvoyer
+                    if let data = try? JSONSerialization.data(withJSONObject: lot, options: [.sortedKeys]) {
+                        do {
+                            try data.write(to: URL(fileURLWithPath: chemin))
+                            log("EXPORT_LOT: \(data.count) octets -> \(chemin)")
+                        } catch {
+                            log("EXPORT_LOT: échec \(error.localizedDescription)")
+                        }
+                    } else {
+                        log("EXPORT_LOT: configuration non sérialisable")
+                    }
+                    NSApp.terminate(nil)
+                }
+            }
+        }
         // Synchronisation native : répondre aux demandes de la télécommande.
         if ProcessInfo.processInfo.environment["HARMONY_TEST_SYNC"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {

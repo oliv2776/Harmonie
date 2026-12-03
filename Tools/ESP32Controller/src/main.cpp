@@ -846,10 +846,94 @@ static void handleRfReceive() {
   Serial.println(F("\"}"));
 }
 
+// --- Chargement des ressources depuis le Mac (equivalent des actions ESPHome) ---------------
+// Meme format que custom_components/harmonie/hubpush.py : ressource deja compressee
+// (deflate brut, Z_SYNC_FLUSH), envoyee en morceaux base64. Outil : tools/Hub/pousser_serie.py.
+//   RES_CLEAR
+//   RES_BEGIN,nom,etag,hetag,maxAge,defLen,rawLen,adler
+//   RES_CHUNK,nom,offset,base64
+//   RES_END,nom
+//   RES_LIST
+static void resRepondre(const char *op, const char *nom, bool ok) {
+  Serial.print(F("{\"event\":\"RES_"));
+  Serial.print(ok ? F("OK") : F("ERR"));
+  Serial.print(F("\",\"op\":\""));
+  Serial.print(op);
+  Serial.print(F("\",\"nom\":\""));
+  Serial.print(nom ? nom : "");
+  Serial.println(F("\"}"));
+}
+
+static char *resChamp(char *&p) {
+  if (!p) return nullptr;
+  char *debut = p;
+  char *v = strchr(p, ',');
+  if (v) { *v = '\0'; p = v + 1; } else { p = nullptr; }
+  return debut;
+}
+
+static void resCommande(const char *cmd, char *args) {
+  static uint8_t tampon[1600];
+  if (strcmp(cmd, "RES_CLEAR") == 0) {
+    RES_VERROU();
+    const bool ok = !hotOut.actif();
+    if (ok) resToutEffacer();
+    RES_DEVERROU();
+    resRepondre("clear", "", ok);
+  } else if (strcmp(cmd, "RES_BEGIN") == 0) {
+    char *nom = resChamp(args), *etag = resChamp(args), *hetag = resChamp(args);
+    char *age = resChamp(args), *def = resChamp(args), *raw = resChamp(args), *ad = resChamp(args);
+    bool ok = nom && etag && hetag && age && def && raw && ad;
+    if (ok) {
+      RES_VERROU();
+      ok = resDebut(nom, etag, hetag, strtoul(age, nullptr, 10), strtoul(def, nullptr, 10),
+                    strtoul(raw, nullptr, 10), strtoul(ad, nullptr, 10));
+      RES_DEVERROU();
+    }
+    resRepondre("begin", nom, ok);
+  } else if (strcmp(cmd, "RES_CHUNK") == 0) {
+    char *nom = resChamp(args), *off = resChamp(args), *b64 = args;
+    bool ok = nom && off && b64;
+    if (ok) {
+      const int n = resBase64(b64, tampon, sizeof(tampon));
+      RES_VERROU();
+      ok = n > 0 && resMorceau(nom, strtoul(off, nullptr, 10), tampon, static_cast<uint32_t>(n));
+      RES_DEVERROU();
+    }
+    resRepondre("chunk", nom, ok);
+  } else if (strcmp(cmd, "RES_END") == 0) {
+    RES_VERROU();
+    const bool ok = args && resFin(args);
+    RES_DEVERROU();
+    resRepondre("end", args, ok);
+  } else if (strcmp(cmd, "RES_LIST") == 0) {
+    RES_VERROU();
+    Serial.print(F("{\"event\":\"RES_LIST\",\"ressources\":["));
+    bool premier = true;
+    for (auto &e : resTable) {
+      if (!e.utilise) continue;
+      if (!premier) Serial.print(',');
+      premier = false;
+      Serial.print(F("{\"nom\":\""));  Serial.print(e.name);
+      Serial.print(F("\",\"etag\":\"")); Serial.print(e.etag);
+      Serial.print(F("\",\"def\":"));    Serial.print(static_cast<unsigned long>(e.defLen));
+      Serial.print(F(",\"brut\":"));     Serial.print(static_cast<unsigned long>(e.rawLen));
+      Serial.print(F(",\"pret\":"));     Serial.print(e.pret ? F("true") : F("false"));
+      Serial.print('}');
+    }
+    Serial.print(F("],\"tas_libre\":"));
+    Serial.print(static_cast<unsigned long>(ESP.getFreeHeap()));
+    Serial.println('}');
+    RES_DEVERROU();
+  }
+}
+
 static void processLine(char *line) {
   char *separator = strchr(line, ',');
   if (separator) *separator++ = '\0';
-  if (strcmp(line, "PING") == 0) {
+  if (strncmp(line, "RES_", 4) == 0) {
+    resCommande(line, separator);
+  } else if (strcmp(line, "PING") == 0) {
     Serial.println(F("{\"event\":\"PONG\",\"firmware\":\"harmonie-controller-0.1\"}"));
   } else if (strcmp(line, "IR_LISTEN") == 0) {
     startIr();
@@ -918,7 +1002,7 @@ void setup() {
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
   irsend.begin();
   Serial.println(F("{\"event\":\"BOOT\",\"firmware\":\"harmonie-controller-0.1\",\"chip\":\"ESP32\"}"));
-  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_RAW,RF_WATCH,RF_HUB,RF_HUB_PAIR,RF_HUB_LINK,RF_ACKQ,RF_ACKQ_CLEAR,RF_DUMP,RF_HUB_STOP,RF_STOP\"}"));
+  Serial.println(F("{\"event\":\"READY\",\"commands\":\"PING,IR_LISTEN,IR_STOP,IR_SEND_RAW,RF_LISTEN,RF_SNIFF_PAIR,RF_PAIR,RF_PAIR_STOP,RF_PAIR_SWEEP,RF_TEST_ACK,RF_RAW,RF_WATCH,RF_HUB,RF_HUB_PAIR,RF_HUB_LINK,RF_ACKQ,RF_ACKQ_CLEAR,RF_DUMP,RF_HUB_STOP,RF_STOP,RES_CLEAR,RES_BEGIN,RES_CHUNK,RES_END,RES_LIST\"}"));
   hotReprendreLiaison();   // hub autonome : reprend la telecommande appairee
 }
 
