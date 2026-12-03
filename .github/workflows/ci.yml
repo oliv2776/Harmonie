@@ -11,8 +11,8 @@ jobs:
     name: Tests (Python, C++ hôte, JavaScript)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with: { node-version: "20" }
       - name: Tests Python
         run: |
@@ -31,8 +31,8 @@ jobs:
     name: Compilation ESPHome (composant harmony_hub)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
       - run: pip install esphome
       - name: Configuration de CI (composant local, faux secrets)
@@ -54,10 +54,10 @@ jobs:
     name: Compilation PlatformIO (contrôleur et diagnostic ESP32)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: ~/.platformio
           key: pio-${{ runner.os }}-${{ hashFiles('Tools/ESP32Controller/platformio.ini', 'Tools/ESP32Diagnostic/platformio.ini') }}
@@ -68,11 +68,32 @@ jobs:
   macos:
     name: Applications Mac (Native et Full)
     runs-on: macos-latest
+    permissions:
+      contents: write          # publier la version téléchargeable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Harmony Native
         working-directory: apps/native
         run: ./build.sh
       - name: Harmony Full
         working-directory: apps/full
         run: ./build.sh
+      - name: Archives (.zip, signature ad hoc)
+        run: |
+          ditto -c -k --keepParent "apps/native/build/Harmony Native.app" Harmony-Native.zip
+          ditto -c -k --keepParent "apps/full/build/Harmony Full.app" Harmony-Full.zip
+          ls -l Harmony-*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: applications-mac
+          path: Harmony-*.zip
+      # À chaque poussée sur main : une version « dernière » toujours à jour dans l'onglet Releases.
+      - name: Publier la dernière version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete dernier --cleanup-tag --yes || true
+          gh release create dernier Harmony-Native.zip Harmony-Full.zip --prerelease \
+            --target "$GITHUB_SHA" --title "Dernière version (main)" \
+            --notes "Applications Mac compilées par la CI (arm64, signature ad hoc, non notarisées). Après téléchargement : clic droit > Ouvrir, ou  xattr -dr com.apple.quarantine \"Harmony Native.app\"  dans le Terminal. Commit : $GITHUB_SHA"

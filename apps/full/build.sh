@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 APP="build/Harmony Full.app"
-mkdir -p "$APP/Contents/MacOS" .cache .tmp
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" .cache .tmp
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -13,6 +13,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>Harmony Full</string>
   <key>CFBundleIdentifier</key><string>com.local.harmonyfull</string>
   <key>CFBundleExecutable</key><string>HarmonyFull</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
@@ -34,6 +35,7 @@ TMPDIR="$PWD/.tmp" swiftc -O -swift-version 5 \
   -o "$APP/Contents/MacOS/HarmonyFull" \
   Sources/*.swift ../shared/HarmonyHID.swift ../shared/HarmonyIdentify.swift \
   .cache/usbreset.o
+cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Icônes officielles des activités (extraites du sprite de l'application Logitech)
 rm -rf "$APP/Contents/Resources/icones"
 mkdir -p "$APP/Contents/Resources/icones"

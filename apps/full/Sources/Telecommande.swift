@@ -305,6 +305,10 @@ final class Telecommande: ObservableObject {
             Task { @MainActor in progres?(texte, fraction) }
         }
         var tour = 0
+        // Tours consécutifs sans rien à servir : c'est ce compteur, et non le nombre total de
+        // tours, qui borne l'attente. Une synchronisation avec beaucoup d'images (une centaine
+        // de requêtes) dépassait l'ancienne limite fixe de 14 tours alors qu'elle progressait.
+        var toursSansProgres = 0
         var servies: [String] = []
         var incompletes: [String] = []
         var absentes: [String] = []
@@ -330,12 +334,14 @@ final class Telecommande: ObservableObject {
         }
 
         func boucle() {
-            guard tour < 14 else {
-                noter("délai dépassé après \(tour) tours : fin non signalée par la télécommande")
+            guard tour < 400, toursSansProgres < 12 else {
+                noter("délai dépassé après \(tour) tours (\(toursSansProgres) sans progrès) : "
+                      + "fin non signalée par la télécommande")
                 terminer(finRecue: false)
                 return
             }
             tour += 1
+            toursSansProgres += 1
             let session = UUID().uuidString
             self.hid.writeHLAPI(deviceId: id,
                                 texte: "vnd.logitech.proxy/vnd.logitech.request?read&sessionId=\(session)") { _ in
@@ -388,10 +394,14 @@ final class Telecommande: ObservableObject {
                     // Le tampon peut être tronqué au point de perdre l'URI :
                     // sa simple présence suffit à déclencher la clôture.
                     if reponse.contains("Finished") && !demandes.isEmpty { clore = true }
+                    if !aServir.isEmpty { toursSansProgres = 0 }
                     // La télécommande émet un POST « proxy://Finished » : l'hôte
                     // doit y RÉPONDRE pour clore la session. Sans cette réponse
                     // elle reste sur l'écran « synchronisation en cours ».
-                    if clore {
+                    // Clôture : répond au POST « proxy://Finished ». Elle n'a lieu qu'APRÈS avoir servi
+                    // les ressources demandées dans le même tour : la télécommande peut émettre Finished
+                    // avec d'autres demandes (images…) ; clore tout de suite les laissait sans réponse.
+                    func cloturer() {
                         // Forme attendue pour clore la session proxy : une
                         // reponse standard portant sur l'URI « proxy://Finished ».
                         let variante = ProcessInfo.processInfo.environment["HARMONY_FIN"] ?? "enveloppe"
@@ -416,8 +426,8 @@ final class Telecommande: ObservableObject {
                                 terminer(finRecue: true)
                             }
                         }
-                        return
                     }
+                    if clore && aServir.isEmpty { cloturer(); return }
                     if aServir.isEmpty {
                         if finishedVu {
                             // Clôture CORRECTE (celle qui fonctionnait) :
@@ -446,7 +456,11 @@ final class Telecommande: ObservableObject {
                     }
                     var index = 0
                     func servir() {
-                        guard index < aServir.count else { usleep(250_000); boucle(); return }
+                        guard index < aServir.count else {
+                            usleep(250_000)
+                            if clore { cloturer() } else { boucle() }
+                            return
+                        }
                         let demande = aServir[index]; index += 1
                         // URI d'image (http/https) : la télécommande ne va pas
                         // la chercher sur le CDN, elle nous la réclame.

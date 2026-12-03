@@ -26,6 +26,7 @@ TMPDIR="$PWD/.tmp" swiftc -O -wmo -swift-version 5 \
   .cache/usbreset.o
 
 cp Info.plist "$APP/Contents/Info.plist"
+cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 echo "==> signature ad hoc"
