@@ -118,12 +118,12 @@ class HarmoniePanel extends HTMLElement {
       h("img", { src: ICONS_BASE + i.fichier, width: 44, height: 44, alt: "", loading: "lazy" }))));
   }
   _newActivity() {
-    this._wiz = { step: 1, name: "", icon: "", devices: [], channel: "", volume: "", inputs: {} };
+    this._wiz = { step: 1, name: "", icon: "", devices: [], channel: "", volume: "", inputs: {}, ha: {} };
     this._render();
   }
   _wizard() {
     const w = this._wiz, N = 6, dev = id => this._cfg.devices.find(d => d.id === id);
-    const titles = ["Nom de l'activité", "Icône", "Appareils utilisés", "Chaînes, volume et entrées", "Test", "Récapitulatif"];
+    const titles = ["Nom de l'activité", "Icône", "Appareils utilisés", "Réglages des appareils", "Test", "Récapitulatif"];
     let nextBtn;
     const ok = () => (w.step === 1 ? !!w.name.trim() : w.step === 3 ? w.devices.length > 0 : true);
     nextBtn = h("button", { class: "pri", disabled: !ok(), onclick: () => { if (w.step === N) this._finishWizard(); else { w.step++; this._render(); } } }, w.step === N ? "Terminer" : w.step === 5 ? "Passer" : "Suivant");
@@ -144,15 +144,24 @@ class HarmoniePanel extends HTMLElement {
         }) : [h("p", { class: "mut" }, "Aucun appareil. Ajoutes-en d'abord dans l'onglet Appareils."),
           h("button", { class: "pri", onclick: () => { this._wiz = null; this._tab = "appareils"; this._adding = true; this._render(); } }, "Ajouter un appareil")]);
     } else if (w.step === 4) {
+      const ir = w.devices.filter(id => dev(id).type !== "ha"), ha = w.devices.filter(id => dev(id).type === "ha");
       const sel = (label, key) => {
-        const s = h("select", { "aria-label": label }, h("option", { value: "" }, "Aucun"), ...w.devices.map(id => h("option", { value: id, selected: w[key] === id }, dev(id).name)));
+        const s = h("select", { "aria-label": label }, h("option", { value: "" }, "Aucun"), ...ir.map(id => h("option", { value: id, selected: w[key] === id }, dev(id).name)));
         s.addEventListener("change", () => { w[key] = s.value; });
         return h("label", {}, label, s);
       };
-      body = h("section", { class: "card wide" }, sel("Quel appareil change les chaînes ?", "channel"), sel("Quel appareil contrôle le volume ?", "volume"),
-        h("h3", {}, "Entrée à utiliser (selon l'archive, facultatif)"),
-        ...w.devices.filter(id => dev(id).inputs.length).map(id => { const s = h("select", { "aria-label": "Entrée de " + dev(id).name }, h("option", { value: "" }, "Aucune"), ...dev(id).inputs.map(e => h("option", { value: e.name, selected: w.inputs[id] === e.name }, e.name)));
+      const parts = [];
+      if (ir.length) {
+        parts.push(sel("Quel appareil change les chaînes ?", "channel"), sel("Quel appareil contrôle le volume ?", "volume"));
+        const wi = ir.filter(id => dev(id).inputs.length);
+        if (wi.length) parts.push(h("h3", {}, "Entrée à utiliser (facultatif)"), ...wi.map(id => { const s = h("select", { "aria-label": "Entrée de " + dev(id).name }, h("option", { value: "" }, "Aucune"), ...dev(id).inputs.map(e => h("option", { value: e.name, selected: w.inputs[id] === e.name }, e.name)));
           s.addEventListener("change", () => { w.inputs[id] = s.value; }); return h("label", {}, dev(id).name, s); }));
+      }
+      if (ha.length) parts.push(h("h3", {}, "Home Assistant : action au lancement de l'activité"), ...ha.map(id => {
+        const d = dev(id), p = d.power || {}, def = (p.type === "discrete" && p.on && p.on[0]) || (p.toggle && p.toggle[0]) || "Power";
+        const s = h("select", { "aria-label": "Action pour " + d.name }, ...d.commands.map(c => h("option", { value: c.name, selected: (w.ha[id] || def) === c.name }, c.name)));
+        s.addEventListener("change", () => { w.ha[id] = s.value; }); return h("label", {}, d.name, s); }));
+      body = h("section", { class: "card wide" }, ...parts);
     } else if (w.step === 5) {
       body = h("section", { class: "card" }, h("p", {}, "Allume les appareils pour vérifier que tout répond, comme dans l'application officielle."),
         h("button", { class: "pri", disabled: true, title: "Le hub n'est pas encore connecté" }, "Allumer les appareils"),
@@ -160,7 +169,7 @@ class HarmoniePanel extends HTMLElement {
     } else {
       const n = id => dev(id).name;
       body = h("section", { class: "card wide" }, h("h3", {}, w.name), w.icon ? this._actIcon({ icon: w.icon }, 56) : null,
-        h("ol", {}, ...w.devices.map(id => h("li", {}, n(id) + (w.inputs[id] ? " · entrée " + w.inputs[id] : "") +
+        h("ol", {}, ...w.devices.map(id => h("li", {}, n(id) + (w.inputs[id] ? " · entrée " + w.inputs[id] : "") + (w.ha[id] ? " · " + w.ha[id] : "") +
           (w.channel === id ? " · chaînes" : "") + (w.volume === id ? " · volume" : "")))),
         h("p", { class: "mut" }, "Les modifications seront envoyées à la télécommande à la prochaine synchronisation."));
     }
@@ -169,7 +178,7 @@ class HarmoniePanel extends HTMLElement {
   _finishWizard() {
     const w = this._wiz, steps = [];
     const pw = d => { const p = d.power || {}; return (p.type === "discrete" && p.on && p.on[0]) || (p.toggle && p.toggle[0]) || "Power"; };
-    w.devices.forEach(id => { steps.push({ device: id, command: pw(this._cfg.devices.find(d => d.id === id)) }); if ((w.inputs[id] || "").trim()) steps.push({ device: id, command: "Input " + w.inputs[id].trim() }); });
+    w.devices.forEach(id => { steps.push({ device: id, command: w.ha[id] || pw(this._cfg.devices.find(d => d.id === id)) }); if ((w.inputs[id] || "").trim()) steps.push({ device: id, command: "Input " + w.inputs[id].trim() }); });
     const a = { id: uid(), name: w.name.trim(), type: 5, icon: w.icon, steps, roles: { channel: w.channel, volume: w.volume } };
     this._cfg.activities.push(a); this._sel = a.id; this._wiz = null; this._save();
   }
