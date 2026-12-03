@@ -266,6 +266,7 @@ class HarmoniePanel extends HTMLElement {
         parts.push(h("label", {}, "Entité Home Assistant (même type)", s));
       } else parts.push(h("small", {}, "Entité : " + d.ha_entity));
     } else parts.push(h("small", {}, [d.maker, d.model].filter(Boolean).join(" · ")));
+    if (isHa && (d.ha_entity || "").startsWith("light.")) parts.push(h("p", { class: "mut" }, "Luminosité et couleur se règlent dans l'activité : ouvre une activité qui contient cette lumière, sous son étape « Allumer »."));
     parts.push(h("h3", {}, "Commandes"));
     const rename = (c, v) => {
       const old = c.name; c.name = v.trim() || old;
