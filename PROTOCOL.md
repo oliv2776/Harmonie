@@ -165,7 +165,7 @@ Un crédit de N vaut donc **N rapports au total**, accusé et paquet de fin incl
    (`numberOfResponsePackets`). Une coupure prématurée laisse la trame
    incomplète et la télécommande refuse les écritures ensuite.
 4. **Arrêt en pleine transaction** : laisse l'endpoint interrupt bloqué.
-   Remède : `USBDeviceReEnumerate` (voir `Sources/usbreset.c`).
+   Remède : `USBDeviceReEnumerate` (voir `apps/shared/usbreset.c`).
 
 ## 6. Réseau
 

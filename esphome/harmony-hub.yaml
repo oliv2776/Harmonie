@@ -31,7 +31,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/oliv2776/Harmonie
-      ref: esphome-hub
+      ref: main
       path: esphome/components
     components: [harmony_hub]
   # Developpement local : remplacer le bloc ci-dessus par

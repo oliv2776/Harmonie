@@ -2,7 +2,7 @@
 """Reconstitue les ressources envoyées à la télécommande à partir d'une capture
 de Harmony Native (HARMONY_CAPTURE=1).
 
-Entrée  : un fichier .jsonl produit par Sources/Capture.swift
+Entrée  : un fichier .jsonl produit par apps/native/Sources/Capture.swift
           (une ligne par appel `execute` : {"t","dev","req","rep"} en hexadécimal).
 Sortie  : un dossier contenant
             ecritures/NNN-<chemin>.bin     chaque fichier écrit sur la télécommande
@@ -12,7 +12,7 @@ Sortie  : un dossier contenant
             ressources/index.json          URI -> {fichier, etag}
             RAPPORT.txt                    ce qui a été trouvé
 
-Format relevé sur l'application officielle (voir Sources/HarmonyIdentify.swift) :
+Format relevé sur l'application officielle (voir apps/shared/HarmonyIdentify.swift) :
   ouverture écriture : FF 01 <seq> 02 80 <chemin> 00 80 57 00 04 <taille BE32>
   accusé + données   : FF 03 <seq> 02 01 <handle> 01 <nb>, complété à 64 octets,
                        puis des paquets de 64 octets : <seq> <len> <données>

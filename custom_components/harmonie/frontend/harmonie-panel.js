@@ -14,7 +14,7 @@ const ICONS = {
   lamp: "M9 18h6M10 21h4M12 3a6 6 0 00-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0012 3z",
 };
 // Icônes officielles des activités (113, extraites de l'application Logitech) : le champ Icon d'une activité est le GUID de l'icône.
-const ICONS_BASE = "https://raw.githubusercontent.com/oliv2776/Harmonie/full-natif/Resources/icones/";
+const ICONS_BASE = "https://raw.githubusercontent.com/oliv2776/Harmonie/main/apps/full/Resources/icones/";
 // Réglages de la télécommande (champs « Settings » de la configuration)
 function devKind(d) {
   if (d.icon && ICONS[d.icon]) return d.icon;

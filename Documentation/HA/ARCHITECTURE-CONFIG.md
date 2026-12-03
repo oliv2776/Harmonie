@@ -9,7 +9,7 @@ sans logiciel sur le Mac.
   configuration doit naître côté serveur, ici Home Assistant.
 - Elle **réclame** ses ressources à chaque synchronisation : ActivityList, DeviceList,
   Context, Settings, ProtocolList (≈ 100 Ko JSON au total, dont DeviceList ≈ 86 Ko).
-  Harmony Full les produit déjà (`SourcesFull/Modele.swift`, `Repondeur.swift`).
+  Harmony Full les produit déjà (`apps/full/Sources/Modele.swift`, `Repondeur.swift`).
 - Côté radio, ces demandes passent par `hot.1.proxy.resource?get/put` (observé, non implémenté).
 - Les codes IR viennent des bases publiques déjà converties par Harmony Full (`RechercheIR.swift`, `ArchiveIR.swift`).
 

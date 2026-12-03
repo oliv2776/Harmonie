@@ -22,17 +22,17 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-clang -O2 -c Sources/usbreset.c -o .cache/usbreset.o \
+clang -O2 -c ../shared/usbreset.c -o .cache/usbreset.o \
   -framework IOKit -framework CoreFoundation 2>/dev/null || \
-clang -O2 -c Sources/usbreset.c -o .cache/usbreset.o
+clang -O2 -c ../shared/usbreset.c -o .cache/usbreset.o
 
 TMPDIR="$PWD/.tmp" swiftc -O -swift-version 5 \
   -target arm64-apple-macos14.0 \
   -module-cache-path .cache \
-  -import-objc-header Sources/HarmonyUSBReset.h \
+  -import-objc-header ../shared/HarmonyUSBReset.h \
   -framework Cocoa -framework SwiftUI -framework Foundation -framework IOKit \
   -o "$APP/Contents/MacOS/HarmonyFull" \
-  SourcesFull/*.swift Sources/HarmonyHID.swift Sources/HarmonyIdentify.swift \
+  Sources/*.swift ../shared/HarmonyHID.swift ../shared/HarmonyIdentify.swift \
   .cache/usbreset.o
 # Icônes officielles des activités (extraites du sprite de l'application Logitech)
 rm -rf "$APP/Contents/Resources/icones"

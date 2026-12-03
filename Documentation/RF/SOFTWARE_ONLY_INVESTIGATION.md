@@ -94,9 +94,9 @@ Ne pas figer le choix du transceiver final, ni annoncer un Hub RF fonctionnel, a
 
 ## Fichiers concernés
 
-- `Sources/HarmonyHID.swift` : points d'observation HID, sans changer le protocole ni le comportement.
-- `Sources/HarmonyIdentify.swift` : lecture sysinfo existante.
-- `Sources/RF/RFSoftwareDiagnostics.swift` : tampon et export local des observations HID.
+- `apps/shared/HarmonyHID.swift` : points d'observation HID, sans changer le protocole ni le comportement.
+- `apps/shared/HarmonyIdentify.swift` : lecture sysinfo existante.
+- `apps/native/Sources/RF/RFSoftwareDiagnostics.swift` : tampon et export local des observations HID.
 - `Documentation/RF/PLAN_TESTS_NRF24L01.md` : protocole de test du matériel acheté.
 
 ---

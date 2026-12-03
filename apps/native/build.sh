@@ -12,17 +12,18 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 echo "==> compilation (arm64)"
 mkdir -p .tmp .cache
 echo "==> compilation du module USB (C)"
-clang -O2 -c Sources/usbreset.c -o .cache/usbreset.o \
+clang -O2 -c ../shared/usbreset.c -o .cache/usbreset.o \
   -framework IOKit -framework CoreFoundation
 
 echo "==> compilation (arm64)"
 TMPDIR="$PWD/.tmp" swiftc -O -swift-version 5 \
   -target arm64-apple-macos14.0 \
   -module-cache-path "$PWD/.cache" \
-  -import-objc-header Sources/HarmonyUSBReset.h \
+  -import-objc-header ../shared/HarmonyUSBReset.h \
   -framework Cocoa -framework WebKit -framework IOKit \
   -o "$APP/Contents/MacOS/HarmonyNative" \
-  Sources/*.swift .cache/usbreset.o
+  Sources/*.swift ../shared/HarmonyHID.swift ../shared/HarmonyIdentify.swift \
+  .cache/usbreset.o
 
 cp Info.plist "$APP/Contents/Info.plist"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist" >/dev/null

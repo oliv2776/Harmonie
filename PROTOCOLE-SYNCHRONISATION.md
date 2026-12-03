@@ -188,7 +188,7 @@ réelle :
 | PowerOff | `0xF50` | `0x0AF` | commande 47 ✅ |
 
 **Harmony stocke le code SIRC inversé bit à bit.** L'implémentation
-(`SourcesFull/RechercheIR.swift`) reproduit exactement ces trois valeurs.
+(`apps/full/Sources/RechercheIR.swift`) reproduit exactement ces trois valeurs.
 
 Protocoles pris en charge : Sony 12/15/20 Bit, NEC1/NEC2.
 
@@ -271,7 +271,7 @@ Le même mécanisme suffit à être autonome :
 | Éviter un transfert inutile | servir le même `etag` |
 | Savoir de quelle télécommande il s'agit | `serial_number` de `/sys/sysinfo` |
 
-C'est exactement ce que fait le répondeur de `SourcesFull/Repondeur.swift` : il
+C'est exactement ce que fait le répondeur de `apps/full/Sources/Repondeur.swift` : il
 reprend l'`etag` demandé et renvoie la ressource correspondante.
 
 ---

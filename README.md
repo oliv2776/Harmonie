@@ -10,9 +10,13 @@ Feuille de route : [`Documentation/FEUILLE-DE-ROUTE-HUB-SEUL.md`](Documentation/
 
 | Ensemble | Dossier | Rôle | Build |
 |---|---|---|---|
-| **Harmony Native** | `Sources/` | Charge l'éditeur web officiel de Logitech et remplace `Harmony Desktop` pour le transport USB. Édite avec toutes les options de l'original, mais dépend du cloud. `HARMONY_CAPTURE=1` enregistre ce qui est envoyé à la télécommande. | `./build.sh` |
-| **Harmony Full** | `SourcesFull/`, `Resources/`, `Ressources-locales/` | Application SwiftUI autonome : appareils, activités, recherche de codes IR, réglages, fond d'écran, icônes. Sert aussi de répondeur USB hors ligne. N'a pas toutes les options de l'original. | `./build-full.sh` |
+| **Harmony Native** | `apps/native/` | Charge l'éditeur web officiel de Logitech et remplace `Harmony Desktop` pour le transport USB. Édite avec toutes les options de l'original, mais dépend du cloud. `HARMONY_CAPTURE=1` enregistre ce qui est envoyé à la télécommande. | `cd apps/native && ./build.sh` |
+| **Harmony Full** | `apps/full/` | Application SwiftUI autonome : appareils, activités, recherche de codes IR, réglages, fond d'écran, icônes. Sert aussi de répondeur USB hors ligne. N'a pas toutes les options de l'original. | `cd apps/full && ./build.sh` |
 | **Hub DIY** | `esphome/`, `custom_components/`, `homeassistant/`, `Tools/ESP32Controller` | Fait le travail du hub Logitech par radio : appairage, mode hub (`getProvisionInfo`), IR, intégration Home Assistant. **Non testé sur la télécommande réelle.** | ESPHome ou PlatformIO |
+
+Le code USB commun aux deux applications (`HarmonyHID`, `HarmonyIdentify`, `usbreset`) est dans
+`apps/shared/`. Le hub reste à la racine (`esphome/`, `custom_components/`, `hacs.json`) parce que
+HACS et ESPHome y cherchent leurs fichiers.
 
 Le protocole radio (appairage Unifying, couche HOT) est écrit **une fois**, dans
 `esphome/components/harmony_hub/`. Le contrôleur PlatformIO l'inclut depuis là.
@@ -35,4 +39,3 @@ Que deux nRF24 se parlent ne prouve pas la compatibilité avec la liaison propri
 ## Divers
 
 - `correctifs/` : archive de correctifs historique (`correctifs.patch.gz`).
-- `Info.plist` : fichier de l'application Native.
