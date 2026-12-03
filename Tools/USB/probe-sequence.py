@@ -17,7 +17,7 @@ import time
 import hid
 
 VID, PID = 0x046D, 0xC12B
-TOOL = "<projet>/tools/usbreset"
+TOOL = "<projet>/Tools/USB/usbreset"
 
 
 def reset():

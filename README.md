@@ -1,23 +1,38 @@
+# Harmonie
 
+Piloter une **Harmony Ultimate One** (firmware 4.15.330) sans les serveurs de Logitech :
+par USB depuis un Mac aujourd'hui, par un **hub DIY** (ESP32 + nRF24L01+, avec Home
+Assistant en option) demain.
 
-## Investigation radio du Hub Harmonie
+Feuille de route : [`Documentation/FEUILLE-DE-ROUTE-HUB-SEUL.md`](Documentation/FEUILLE-DE-ROUTE-HUB-SEUL.md).
 
-Le plan de travail matériel et les limites de l'investigation RF sont documentés dans :
+## Les trois ensembles
 
-- [Investigation RF — phase logicielle et banc de test](Documentation/RF/SOFTWARE_ONLY_INVESTIGATION.md)
-- [Plan de tests ESP32 / nRF24L01+ / infrarouge](Documentation/RF/PLAN_TESTS_NRF24L01.md)
-- [Plan du hub DIY : étapes et critères de passage](Documentation/RF/DIY_HUB_PLAN.md)
+| Ensemble | Dossier | Rôle | Build |
+|---|---|---|---|
+| **Harmony Native** | `Sources/` | Charge l'éditeur web officiel de Logitech et remplace `Harmony Desktop` pour le transport USB. Édite avec toutes les options de l'original, mais dépend du cloud. `HARMONY_CAPTURE=1` enregistre ce qui est envoyé à la télécommande. | `./build.sh` |
+| **Harmony Full** | `SourcesFull/`, `Resources/`, `Ressources-locales/` | Application SwiftUI autonome : appareils, activités, recherche de codes IR, réglages, fond d'écran, icônes. Sert aussi de répondeur USB hors ligne. N'a pas toutes les options de l'original. | `./build-full.sh` |
+| **Hub DIY** | `esphome/`, `custom_components/`, `homeassistant/`, `Tools/ESP32Controller` | Fait le travail du hub Logitech par radio : appairage, mode hub (`getProvisionInfo`), IR, intégration Home Assistant. **Non testé sur la télécommande réelle.** | ESPHome ou PlatformIO |
 
-**Important :** les modules nRF24L01+ PA/LNA sont actuellement des candidats de banc de test. Leur fonctionnement entre eux ne démontre pas leur compatibilité avec la liaison radio propriétaire Logitech. Ne pas présenter la fonction Hub RF comme acquise avant des mesures indépendantes.
+Le protocole radio (appairage Unifying, couche HOT) est écrit **une fois**, dans
+`esphome/components/harmony_hub/`. Le contrôleur PlatformIO l'inclut depuis là.
 
+## Documentation
 
-## Firmware ESP32 de diagnostic
+- [`PROTOCOL.md`](PROTOCOL.md) : protocole USB.
+- [`PROTOCOLE-SYNCHRONISATION.md`](PROTOCOLE-SYNCHRONISATION.md) : synchronisation et ressources.
+- [`Documentation/RF/`](Documentation/RF/) : radio, appairage, HOT, plan du hub, câblage.
+- [`Documentation/HA/ARCHITECTURE-CONFIG.md`](Documentation/HA/ARCHITECTURE-CONFIG.md) : configuration par Home Assistant.
 
-Le firmware Arduino de test du banc matériel est disponible dans [Firmware/ESP32_Diagnostic](Firmware/ESP32_Diagnostic/README.md) avec le sketch [ESP32_Diagnostic.ino](Firmware/ESP32_Diagnostic/ESP32_Diagnostic.ino). Il propose les tests SPI nRF24, la liaison entre deux nRF24 et la réception IR de la Harmony.
+## Outils de laboratoire
 
+Voir [`Tools/README.md`](Tools/README.md) : contrôleur ESP32, diagnostic, moniteur Raspberry Pi, outils USB.
 
-## Contrôleur autonome ESP32 (IR + RF expérimental)
+**Attention matériel.** Un nRF24L01+ PA/LNA ne doit jamais recevoir 5 V sur VCC
+(voir [`Tools/ESP32Diagnostic/banc-arduino`](Tools/ESP32Diagnostic/banc-arduino/README.md)).
+Que deux nRF24 se parlent ne prouve pas la compatibilité avec la liaison propriétaire de Logitech.
 
-Le contrôleur ESP32 relié au Mac pour apprendre et émettre des commandes IR, ainsi que tester la réception nRF24 expérimentale, est documenté dans [Tools/ESP32Controller](Tools/ESP32Controller/README.md). Il complète le diagnostic multi-familles [Tools/ESP32Diagnostic](Tools/ESP32Diagnostic/README.md).
+## Divers
 
-La réception RF Logitech reste expérimentale : l'adresse 40 bits Harmoino est normalement obtenue depuis un Hub appairé, et la compatibilité de la Harmony Ultimate One à écran tactile n'est pas confirmée.
+- `correctifs/` : archive de correctifs historique (`correctifs.patch.gz`).
+- `Info.plist` : fichier de l'application Native.

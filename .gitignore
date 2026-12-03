@@ -15,7 +15,7 @@ build/
 payload.cab
 
 # Binaires de l'outillage
-tools/usbreset
+Tools/USB/usbreset
 reference-complete.log.gz
 *.log.gz
 

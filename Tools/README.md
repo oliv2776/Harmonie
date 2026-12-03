@@ -1,0 +1,11 @@
+# Outils de laboratoire
+
+| Dossier | Contenu | Matériel |
+|---|---|---|
+| [`ESP32Controller`](ESP32Controller/README.md) | Firmware PlatformIO : apprendre/émettre de l'IR, écouter la radio, appairage et mode hub. Le protocole vient de `../esphome/components/harmony_hub/`. | ESP32 + nRF24 + LED/récepteur IR |
+| [`ESP32Diagnostic`](ESP32Diagnostic/README.md) | Détection de la famille de puce et diagnostic PlatformIO (ESP32, S2, S3, C3, C6). `banc-arduino/` : ancien sketch du banc (SPI nRF24, liaison à deux nRF24, réception IR). | ESP32 |
+| [`RFMonitor`](RFMonitor/README.md) | Deuxième radio d'observation sur Raspberry Pi (test d'ACK, appairage instrumenté). | Raspberry Pi + nRF24 |
+| [`USB`](USB/) | Scripts Python pour parler à la télécommande en USB : `harmony-fs.py` (fichiers), `envoi-hlapi.py` (écriture), `probe-sequence.py`, `ecoute-passive.py`, `extraire-ressources.py` (capture de Native), `usbreset.c`. | Télécommande en USB |
+
+Les trois premiers sont des projets distincts mais complémentaires : le diagnostic dit
+ce que la carte sait faire, le contrôleur la fait travailler, le moniteur observe ce qu'elle émet.

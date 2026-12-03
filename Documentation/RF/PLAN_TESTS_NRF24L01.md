@@ -71,7 +71,7 @@ Les deux modules ont besoin d'une alimentation 3,3 V stable. Un test à deux rad
 
 ## Firmware de diagnostic prêt à utiliser
 
-Le sketch Arduino et ses instructions sont dans [Firmware/ESP32_Diagnostic](../../Firmware/ESP32_Diagnostic/README.md). Il propose un menu série à 115200 bauds : contrôle d'alimentation (rappel de mesure au multimètre), test SPI du nRF24 A, test radio bidirectionnel entre deux nRF24, et réception infrarouge VS1838B.
+Le sketch Arduino et ses instructions sont dans [Firmware/ESP32_Diagnostic](../../Tools/ESP32Diagnostic/banc-arduino/README.md). Il propose un menu série à 115200 bauds : contrôle d'alimentation (rappel de mesure au multimètre), test SPI du nRF24 A, test radio bidirectionnel entre deux nRF24, et réception infrarouge VS1838B.
 
 Le firmware n'a pas encore été compilé sur la carte réelle ni testé avec les composants physiques. Confirmer le modèle exact d'ESP32 et le brochage des modules avant câblage.
 

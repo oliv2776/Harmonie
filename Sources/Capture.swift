@@ -6,7 +6,7 @@ import Foundation
 /// page est écrit sur une ligne JSON (requête et réponse en hexadécimal) dans
 ///   ~/Library/Application Support/HarmonyNative/captures/session-<date>.jsonl
 ///
-/// Ce fichier sert ensuite à `tools/extraire-ressources.py`, qui reconstitue
+/// Ce fichier sert ensuite à `Tools/USB/extraire-ressources.py`, qui reconstitue
 /// les ressources (`ActivityList`, `DeviceList`, `Settings`…) envoyées à la
 /// télécommande. Elles pourront être servies par le hub sans passer par les
 /// serveurs de Logitech.

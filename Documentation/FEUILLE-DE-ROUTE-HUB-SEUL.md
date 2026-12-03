@@ -34,7 +34,7 @@ Le paquet actuel doit être sauvegardé (phase 0).
 2. Se connecter, puis **forcer une synchronisation complète** de la télécommande
    (modifier un réglage anodin puis le remettre suffit en général).
 3. Extraire les ressources :
-   `python3 tools/extraire-ressources.py ~/Library/Application\ Support/HarmonyNative/captures/session-*.jsonl sauvegarde/`
+   `python3 Tools/USB/extraire-ressources.py ~/Library/Application\ Support/HarmonyNative/captures/session-*.jsonl sauvegarde/`
 4. Contrôler `sauvegarde/RAPPORT.txt` : on attend les six ressources
    (`ActivityList`, `DeviceList`, `MapList`, `ProtocolList`, `Settings`, `Context`).
    Si le rapport dit « aucune ressource trouvée », m'envoyer la ligne `EXEC`/`TRAME`
@@ -45,7 +45,7 @@ Le paquet actuel doit être sauvegardé (phase 0).
    - les **images** d'activités/appareils utilisées (les ressources pointent vers
      le serveur d'images de Logitech) ;
    - la liste des **appareils avec leurs codes IR** (déjà dans `DeviceList`) ;
-   - la sortie de `tools/harmony-fs.py` sur la télécommande (copie des fichiers locaux) ;
+   - la sortie de `Tools/USB/harmony-fs.py` sur la télécommande (copie des fichiers locaux) ;
    - une capture complète **d'un appairage et d'une synchro avec la vraie Hub
      Logitech**, si tu la possèdes encore : c'est la seule référence pour la radio.
 6. Mettre le tout dans un dépôt privé (les ressources contiennent le compte et
