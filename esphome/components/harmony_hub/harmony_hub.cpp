@@ -29,6 +29,7 @@ namespace {
 // Le "journal serie" du firmware d'origine devient du log ESPHome (niveau DEBUG).
 class LogPrint : public Print {
  public:
+  using Print::write;  // garde write(const uint8_t*, size_t), masquée par la surcharge ci-dessous
   size_t write(uint8_t c) override {
     if (c == '\n') {
       buf_[n_] = 0;
@@ -45,6 +46,7 @@ class LogPrint : public Print {
 };
 LogPrint harmony_log;
 }  // namespace
+#undef Serial
 #define Serial harmony_log
 
 RF24 radio(HARMONY_CE_PIN, HARMONY_CSN_PIN);
@@ -218,7 +220,7 @@ void HarmonyHub::loop() {
       }
     }
     char code[9];
-    snprintf(code, sizeof(code), "%08X", ~crc);
+    snprintf(code, sizeof(code), "%08X", (unsigned) ~crc);
     ESP_LOGI(TAG, "Touche : code %s (%u durees, %u kHz)", code, m.n, m.khz);
     if (last_code_) last_code_->publish_state(code);
     // le code est publie AVANT l'evenement : le blueprint lit le capteur "dernier code"
