@@ -4,9 +4,14 @@ Objectif : configurer et faire vivre la télécommande **uniquement** par le hub
 (ESP32 + Home Assistant), sans l'application Logitech, ni Harmony Native, ni
 Harmony Full, et sans les serveurs de Logitech.
 
-Hypothèse de départ (donnée par le propriétaire, non vérifiée ici) : les serveurs
-de Logitech vont fermer bientôt. La date exacte n'est pas connue, donc **la phase 0
-est à faire en premier**.
+État du service Logitech : un avis de mai 2025 (cité par un blog et dans
+`Documentation/PROJETS-HARMONY.md`) annonce l'arrêt du service et du support du
+logiciel Harmony. Je n'ai pas pu vérifier si les serveurs répondent encore aujourd'hui.
+**Premier test à faire : lancer Native et voir s'il arrive à se connecter à ton compte.**
+- S'il se connecte : la phase 0 (capture) est possible et urgente.
+- S'il ne se connecte plus : la source de vérité est ce que **Harmony Full** a déjà
+  produit (son `configuration.json` et les ressources qu'il sert en USB). La phase 0
+  consiste alors à sauvegarder ces fichiers et à vérifier leur contenu, sans capture.
 
 Légende : ✅ fait et vérifié · 🟡 écrit, non testé sur le matériel · ⬜ à faire · ❓ inconnu.
 
@@ -25,9 +30,9 @@ Légende : ✅ fait et vérifié · 🟡 écrit, non testé sur le matériel · 
 Le dernier point est important : sans serveur Logitech, plus de nouveau firmware.
 Le paquet actuel doit être sauvegardé (phase 0).
 
-## 2. Phase 0 — Sauvegarde, tant que les serveurs répondent (urgent)
+## 2. Phase 0 — Sauvegarde (urgent)
 
-À faire sur le Mac, avec Harmony Native, **avant** toute autre chose.
+Si Native se connecte encore (voir plus haut), à faire sur le Mac, **avant** toute autre chose.
 
 1. Lancer Native avec la capture activée :
    `HARMONY_CAPTURE=1 "build/Harmony Native.app/Contents/MacOS/HarmonyNative"`
