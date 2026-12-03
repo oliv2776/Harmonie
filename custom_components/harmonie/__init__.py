@@ -1,0 +1,147 @@
+"""Panneau Harmony : configuration de la télécommande (activités, appareils) dans Home Assistant.
+
+Version 0.1 : stockage et interface uniquement. La synchronisation radio vers le
+hub n'est pas encore branchée (voir Documentation/HA/ARCHITECTURE-CONFIG.md).
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import voluptuous as vol
+
+from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.storage import Store
+
+from .const import (DOMAIN, MAX_ACTIVITIES, MAX_DEVICES, MAX_TEXT, STORAGE_KEY,
+                    STORAGE_VERSION, URL_BASE)
+
+EMPTY = {"devices": [], "activities": [], "settings": {}, "wallpaper": None, "pending": False}
+
+ACTIVITY_TYPES = {1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+BOOL_SETTINGS = {"TwelveHourClock", "IsWiFiEnabled", "ScreenLockFlag", "EditLock",
+                 "HapticFlag", "AccelFlag", "TimeZoneFlag"}
+NUM_SETTINGS = {"ScreenBrightness", "KeyBrightness", "ScreenTimeout", "HapticEffect"}
+GUID = re.compile(r"^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$")
+B64 = re.compile(r"^[A-Za-z0-9+/=]*$")
+MAX_COMMANDS = 400
+MAX_KEYCODE = 160
+MAX_IMAGE_B64 = 90_000   # ~66 Ko : la télécommande sature bien avant, l'interface vise 20 Ko
+
+
+def _txt(v) -> str:
+    return v.strip()[:MAX_TEXT] if isinstance(v, str) else ""
+
+
+def _light_data(d):
+    """Réglage de lumière d'une étape : luminosité 1-100 %, couleur RVB."""
+    out = {}
+    if isinstance(d, dict):
+        b = d.get("brightness")
+        if isinstance(b, int) and not isinstance(b, bool) and 1 <= b <= 100:
+            out["brightness"] = b
+        k = d.get("kelvin")
+        if isinstance(k, int) and not isinstance(k, bool) and 1500 <= k <= 9000 and not d.get("rgb"):
+            out["kelvin"] = k
+        c = d.get("rgb")
+        if isinstance(c, list) and len(c) == 3 and all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 255 for x in c):
+            out["rgb"] = c
+    return out
+
+
+def _clean(cfg: dict) -> dict:
+    """Ne garde que les champs connus, bornés : la configuration vient du navigateur."""
+    devices = []
+    for d in (cfg.get("devices") or [])[:MAX_DEVICES]:
+        if isinstance(d, dict) and _txt(d.get("id")) and _txt(d.get("name")):
+            dev = {k: _txt(d.get(k)) for k in ("id", "name", "maker", "type", "model", "ha_entity")}
+            ic = d.get("icon")
+            dev["icon"] = ic if isinstance(ic, str) and re.fullmatch(r"[a-z]{2,12}", ic) else ""
+            dev["commands"] = [{"name": _txt(c.get("name")), "keycode": c.get("keycode", "")[:MAX_KEYCODE] if isinstance(c.get("keycode"), str) else ""}
+                               for c in (d.get("commands") or [])[:MAX_COMMANDS] if isinstance(c, dict) and _txt(c.get("name"))]
+            dev["inputs"] = []
+            for i in (d.get("inputs") or [])[:40]:
+                if isinstance(i, dict) and _txt(i.get("name")):
+                    steps = [x if isinstance(x, int) and 0 <= x <= 60000 else _txt(x) for x in (i.get("commands") or [])[:12]
+                             if isinstance(x, (int, str)) and not isinstance(x, bool)]
+                    dev["inputs"].append({"name": _txt(i["name"]), "commands": steps})
+            p = d.get("power") if isinstance(d.get("power"), dict) else {}
+            dev["power"] = {"type": _txt(p.get("type"))[:12]}
+            for k in ("on", "off", "toggle"):
+                dev["power"][k] = [_txt(x) for x in (p.get(k) or [])[:4] if isinstance(x, str)]
+            devices.append(dev)
+    ids = {d["id"] for d in devices}
+    acts = []
+    for a in (cfg.get("activities") or [])[:MAX_ACTIVITIES]:
+        if isinstance(a, dict) and _txt(a.get("id")) and _txt(a.get("name")):
+            steps = []
+            for s in (a.get("steps") or [])[:20]:
+                if isinstance(s, dict) and _txt(s.get("device")) in ids:
+                    step = {"device": _txt(s["device"]), "command": _txt(s.get("command")) or "Power"}
+                    data = _light_data(s.get("data"))
+                    if data:
+                        step["data"] = data
+                    steps.append(step)
+            typ = a.get("type")
+            roles = a.get("roles") if isinstance(a.get("roles"), dict) else {}
+            roles = {k: (_txt(roles.get(k)) if _txt(roles.get(k)) in ids else "") for k in ("channel", "volume")}
+            acts.append({"id": _txt(a["id"]), "name": _txt(a["name"]),
+                         "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps, "roles": roles,
+                         "icon": a["icon"] if isinstance(a.get("icon"), str) and GUID.match(a["icon"]) else ""})
+    settings = {}
+    for k, v in (cfg.get("settings") or {}).items():
+        if k in BOOL_SETTINGS and v in ("true", "false"):
+            settings[k] = v
+        elif k in NUM_SETTINGS and isinstance(v, str) and v.isdigit() and len(v) <= 6:
+            settings[k] = v
+    wp = cfg.get("wallpaper")
+    wallpaper = None
+    if isinstance(wp, dict):
+        img, thumb = wp.get("image"), wp.get("thumb")
+        if (isinstance(img, str) and isinstance(thumb, str) and B64.match(img) and B64.match(thumb)
+                and 0 < len(img) <= MAX_IMAGE_B64 and 0 < len(thumb) <= MAX_IMAGE_B64):
+            wallpaper = {"image": img, "thumb": thumb, "bytes": len(img) * 3 // 4}
+    return {"devices": devices, "activities": acts, "settings": settings,
+            "wallpaper": wallpaper, "pending": True}
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+    state = {"store": store, "data": await store.async_load() or dict(EMPTY)}
+    hass.data[DOMAIN] = state
+
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(URL_BASE, str(Path(__file__).parent / "frontend"), False)])
+    await panel_custom.async_register_panel(
+        hass, webcomponent_name="harmonie-panel", frontend_url_path="harmonie",
+        module_url=f"{URL_BASE}/harmonie-panel.js", sidebar_title="Harmony",
+        sidebar_icon="mdi:remote", require_admin=True)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/get_config"})
+    @callback
+    def ws_get(hass, connection, msg):
+        connection.send_result(msg["id"], hass.data[DOMAIN]["data"])
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/save_config",
+                                      vol.Required("config"): dict})
+    @websocket_api.async_response
+    async def ws_save(hass, connection, msg):
+        data = _clean(msg["config"])
+        hass.data[DOMAIN]["data"] = data
+        await hass.data[DOMAIN]["store"].async_save(data)
+        connection.send_result(msg["id"], data)
+
+    websocket_api.async_register_command(hass, ws_get)
+    websocket_api.async_register_command(hass, ws_save)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    frontend.async_remove_panel(hass, "harmonie")
+    hass.data.pop(DOMAIN, None)
+    return True

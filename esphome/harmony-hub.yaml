@@ -1,0 +1,53 @@
+# Hub Harmony DIY pour Home Assistant (ESP32 + nRF24L01+ + LED IR)
+# Premier flash : navigateur (https://web.esphome.io) ou module ESPHome de Home Assistant.
+# Les identifiants vont dans secrets.yaml (jamais dans le depot) : voir secrets.example.yaml
+substitutions:
+  name: harmony-hub
+
+esphome:
+  name: ${name}
+  friendly_name: Hub Harmony
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+logger:
+api:
+  encryption:
+    key: !secret api_key
+ota:
+  - platform: esphome
+    password: !secret ota_password
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Harmony Hub"
+    password: !secret ap_password
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/oliv2776/Harmonie
+      ref: esphome-hub
+      path: esphome/components
+    components: [harmony_hub]
+  # Developpement local : remplacer le bloc ci-dessus par
+  # - source: { type: local, path: components }
+
+remote_transmitter:
+  id: ir_tx
+  pin: GPIO26
+  carrier_duty_percent: 50%
+
+harmony_hub:
+  ce_pin: 4
+  csn_pin: 5
+  transmitter: ir_tx
+  forward_ir: true      # rejoue aussi sur la LED IR les ordres IR de la telecommande
+
+button:
+  - platform: restart
+    name: "Redémarrer le hub"

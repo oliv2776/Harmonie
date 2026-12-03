@@ -1,0 +1,69 @@
+#pragma once
+#include "esphome/core/component.h"
+#include "esphome/core/preferences.h"
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/sensor/sensor.h"
+#include "esphome/components/text_sensor/text_sensor.h"
+#include "esphome/components/event/event.h"
+#include "esphome/components/button/button.h"
+#include "esphome/components/remote_transmitter/remote_transmitter.h"
+
+namespace esphome {
+namespace harmony_hub {
+
+class HarmonyHub : public Component {
+ public:
+  void setup() override;
+  void loop() override;
+  float get_setup_priority() const override { return setup_priority::LATE; }
+  void dump_config() override;
+
+  void set_ce_pin(uint8_t p) { ce_pin_ = p; }
+  void set_csn_pin(uint8_t p) { csn_pin_ = p; }
+  void set_transmitter(remote_transmitter::RemoteTransmitterComponent *t) { tx_ = t; }
+  void set_forward_ir(bool v) { forward_ir_ = v; }
+  void set_connected_sensor(binary_sensor::BinarySensor *s) { connected_ = s; }
+  void set_channel_sensor(sensor::Sensor *s) { channel_ = s; }
+  void set_last_code_sensor(text_sensor::TextSensor *s) { last_code_ = s; }
+  void set_state_sensor(text_sensor::TextSensor *s) { state_ = s; }
+  void set_key_event(event::Event *e) { key_event_ = e; }
+
+  // appelees par les boutons (thread principal)
+  void request_repair();
+  void test_ir();
+
+  // appelees depuis la tache radio (via file d'attente, jamais directement)
+  struct IrMsg {
+    uint16_t khz;
+    uint16_t n;
+    uint8_t repeats;
+    uint16_t d[320];
+  };
+
+ protected:
+  void send_ir_(const IrMsg &m);
+  uint8_t ce_pin_{4}, csn_pin_{5};
+  remote_transmitter::RemoteTransmitterComponent *tx_{nullptr};
+  bool forward_ir_{true};
+  binary_sensor::BinarySensor *connected_{nullptr};
+  sensor::Sensor *channel_{nullptr};
+  text_sensor::TextSensor *last_code_{nullptr};
+  text_sensor::TextSensor *state_{nullptr};
+  event::Event *key_event_{nullptr};
+  uint32_t last_status_{0};
+  int last_channel_{-1};
+  int last_connected_{-1};
+  int last_state_{-1};
+};
+
+class RepairButton : public button::Button, public Parented<HarmonyHub> {
+ protected:
+  void press_action() override { this->parent_->request_repair(); }
+};
+class TestIrButton : public button::Button, public Parented<HarmonyHub> {
+ protected:
+  void press_action() override { this->parent_->test_ir(); }
+};
+
+}  // namespace harmony_hub
+}  // namespace esphome

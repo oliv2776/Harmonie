@@ -1,0 +1,50 @@
+blueprint:
+  name: Touche Harmony → action
+  description: >
+    Déclenche des actions quand une touche précise de la télécommande Harmony
+    est reçue par le Hub Harmony DIY. Pour connaître le code d'une touche :
+    appuyez dessus et lisez « Dernier code reçu » sur la page de l'appareil.
+  domain: automation
+  author: oliv2776
+  input:
+    touche:
+      name: Touche (événement du hub)
+      selector:
+        entity:
+          filter:
+            - domain: event
+              integration: esphome
+    capteur_code:
+      name: Capteur « Dernier code reçu »
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              integration: esphome
+    code:
+      name: Code de la touche
+      description: Huit caractères, par exemple 3A9F01C2.
+      default: ""
+      selector:
+        text:
+    actions:
+      name: Actions à exécuter
+      selector:
+        action: {}
+
+mode: single
+max_exceeded: silent
+
+variables:
+  capteur_code_id: !input capteur_code
+  code_voulu: !input code
+
+triggers:
+  - trigger: state
+    entity_id: !input touche
+
+conditions:
+  - condition: template
+    value_template: "{{ states(capteur_code_id) | upper == code_voulu | upper }}"
+
+actions: !input actions
