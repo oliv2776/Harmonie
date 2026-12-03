@@ -43,6 +43,9 @@ def _light_data(d):
         b = d.get("brightness")
         if isinstance(b, int) and not isinstance(b, bool) and 1 <= b <= 100:
             out["brightness"] = b
+        k = d.get("kelvin")
+        if isinstance(k, int) and not isinstance(k, bool) and 1500 <= k <= 9000 and not d.get("rgb"):
+            out["kelvin"] = k
         c = d.get("rgb")
         if isinstance(c, list) and len(c) == 3 and all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 255 for x in c):
             out["rgb"] = c

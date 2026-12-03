@@ -120,15 +120,23 @@ class HarmoniePanel extends HTMLElement {
   _lightCtl(d, cmd, holder, onchg) {
     if (!d || d.type !== "ha" || !(d.ha_entity || "").startsWith("light.") || cmd !== "Allumer") return null;
     const D = () => holder.data || (holder.data = {}), cur = holder.data || {};
-    const hex = c => "#" + c.map(x => x.toString(16).padStart(2, "0")).join("");
     const val = h("b", {}, (cur.brightness || 100) + " %");
     const bri = h("input", { type: "range", min: 1, max: 100, value: cur.brightness || 100, "aria-label": "Luminosité de " + d.name });
     bri.addEventListener("input", () => { val.textContent = bri.value + " %"; });
     bri.addEventListener("change", () => { D().brightness = +bri.value; onchg(); });
-    const col = h("input", { type: "color", value: cur.rgb ? hex(cur.rgb) : "#ffffff", "aria-label": "Couleur de " + d.name });
-    col.addEventListener("change", () => { D().rgb = [1, 3, 5].map(i => parseInt(col.value.slice(i, i + 2), 16)); onchg(); });
-    const clr = cur.rgb ? h("button", { class: "danger", onclick: () => { delete D().rgb; onchg(); } }, "Sans couleur") : h("small", {}, "Couleur inchangée");
-    return h("div", { class: "lc" }, h("label", {}, h("span", {}, "Luminosité ", val), bri), h("label", {}, "Couleur", h("div", { class: "inl" }, col, clr)));
+    const SW = [["Blanc chaud", { kelvin: 2700 }, "#ffb35c"], ["Blanc neutre", { kelvin: 4000 }, "#ffd9a8"], ["Blanc froid", { kelvin: 6500 }, "#d6e4ff"],
+      ["Rouge", { rgb: [255, 0, 0] }, "#ff0000"], ["Orange", { rgb: [255, 128, 0] }, "#ff8000"], ["Jaune", { rgb: [255, 220, 0] }, "#ffdc00"], ["Vert", { rgb: [0, 200, 0] }, "#00c800"],
+      ["Cyan", { rgb: [0, 200, 255] }, "#00c8ff"], ["Bleu", { rgb: [0, 64, 255] }, "#0040ff"], ["Violet", { rgb: [150, 0, 255] }, "#9600ff"], ["Rose", { rgb: [255, 64, 160] }, "#ff40a0"]];
+    const same = v => v.kelvin ? cur.kelvin === v.kelvin : !!cur.rgb && cur.rgb.join() === v.rgb.join();
+    const pick = v => { const x = D(); delete x.rgb; delete x.kelvin; Object.assign(x, v); onchg(); };
+    const none = !cur.rgb && !cur.kelvin;
+    const sw = [h("button", { class: "sw none" + (none ? " on" : ""), title: "Couleur inchangée", "aria-label": "Couleur inchangée", onclick: () => { const x = D(); delete x.rgb; delete x.kelvin; onchg(); } }, "∅"),
+      ...SW.map(([n, v, c]) => h("button", { class: "sw" + (same(v) ? " on" : ""), title: n, "aria-label": n, style: "background:" + c, onclick: () => pick(v) }))];
+    const other = h("input", { type: "color", class: "sw oth", title: "Autre couleur", "aria-label": "Autre couleur", value: cur.rgb ? "#" + cur.rgb.map(x => x.toString(16).padStart(2, "0")).join("") : "#ffffff" });
+    other.addEventListener("change", () => pick({ rgb: [1, 3, 5].map(i => parseInt(other.value.slice(i, i + 2), 16)) }));
+    const label = cur.kelvin ? (SW.find(([, v]) => v.kelvin === cur.kelvin) || ["Blanc"])[0] : cur.rgb ? ((SW.find(([, v]) => v.rgb && same(v)) || ["Personnalisée"])[0]) : "inchangée";
+    return h("div", { class: "lc" }, h("label", {}, h("span", {}, "Luminosité ", val), bri),
+      h("div", { class: "lcc" }, h("span", { class: "mut" }, "Couleur : " + label), h("div", { class: "sws" }, ...sw, other)));
   }
   _newActivity() {
     this._wiz = { step: 1, name: "", icon: "", devices: [], channel: "", volume: "", inputs: {}, ha: {}, hd: {} };
@@ -402,7 +410,7 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .pl{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px}.pi{text-align:left;background:none;border:0;border-bottom:1px solid var(--divider-color);padding:10px 12px;min-height:44px;color:inherit;cursor:pointer}.pi:hover{background:var(--secondary-background-color)}
 .igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:360px;overflow:auto}.ib{background:var(--secondary-background-color);border:2px solid transparent;border-radius:10px;padding:4px;cursor:pointer;min-height:52px}.ib.on{border-color:var(--primary-color)}.oi{border-radius:10px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--divider-color);border-radius:99px;background:none;padding:0 14px;min-height:40px;color:inherit;cursor:pointer}.chip.on{background:var(--primary-color);color:#fff;border-color:transparent}.hal{max-height:400px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px;padding:0 12px}.hal h4{margin:12px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color)}.hal .chk small{margin-left:auto}
-.lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=color]{height:42px;width:64px;padding:2px}.lc input[type=range]{padding:0}
+.lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=range]{padding:0}.lcc{flex:2;min-width:240px;display:flex;flex-direction:column;gap:8px}.sws{display:flex;gap:8px;flex-wrap:wrap}.sw{width:40px;height:40px;min-height:40px;border-radius:50%;border:2px solid var(--divider-color);padding:0;cursor:pointer;color:var(--secondary-text-color);background:var(--card-background-color)}.sw.on{outline:3px solid var(--primary-color);outline-offset:2px}.sw.oth{background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);padding:0;border-radius:50%}
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;
