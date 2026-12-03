@@ -58,6 +58,8 @@ def _clean(cfg: dict) -> dict:
     for d in (cfg.get("devices") or [])[:MAX_DEVICES]:
         if isinstance(d, dict) and _txt(d.get("id")) and _txt(d.get("name")):
             dev = {k: _txt(d.get(k)) for k in ("id", "name", "maker", "type", "model", "ha_entity")}
+            ic = d.get("icon")
+            dev["icon"] = ic if isinstance(ic, str) and re.fullmatch(r"[a-z]{2,12}", ic) else ""
             dev["commands"] = [{"name": _txt(c.get("name")), "keycode": c.get("keycode", "")[:MAX_KEYCODE] if isinstance(c.get("keycode"), str) else ""}
                                for c in (d.get("commands") or [])[:MAX_COMMANDS] if isinstance(c, dict) and _txt(c.get("name"))]
             dev["inputs"] = []

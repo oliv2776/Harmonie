@@ -1,6 +1,12 @@
 // Panneau Harmony pour Home Assistant (composant web sans dépendance).
 // Tout le texte saisi passe par textContent / value : jamais d'innerHTML.
 const ICONS = {
+  speaker: "M7 3h10v18H7zM12 8a1 1 0 100-2 1 1 0 000 2zM12 18a3 3 0 100-6 3 3 0 000 6z",
+  plug: "M9 2v5M15 2v5M6 7h12v4a6 6 0 01-12 0zM12 17v5",
+  fan: "M12 12m-1 0a1 1 0 102 0 1 1 0 10-2 0M12 11c0-4 1-8 4-8s2 5-4 8zM13 12c4 0 8 1 8 4s-5 2-8-4zM12 13c0 4-1 8-4 8s-2-5 4-8zM11 12c-4 0-8-1-8-4s5-2 8 4z",
+  blinds: "M4 3h16M5 7h14M5 11h14M5 15h14M12 15v6",
+  projector: "M3 8h18v8H3zM15 12a2 2 0 104 0 2 2 0 00-4 0M6 16v2M18 16v2",
+  thermo: "M10 14V5a2 2 0 014 0v9a4 4 0 11-4 0z",
   tv: "M3 5h18v12H3zM8 21h8M12 17v4",
   pad: "M3 8h18v9H3zM8 11v3M6.5 12.5h3",
   music: "M9 18V6l10-2v12M6.5 20a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM16.5 18a2.5 2.5 0 100-5 2.5 2.5 0 000 5z",
@@ -10,6 +16,13 @@ const ICONS = {
 // Icônes officielles des activités (113, extraites de l'application Logitech) : le champ Icon d'une activité est le GUID de l'icône.
 const ICONS_BASE = "https://raw.githubusercontent.com/oliv2776/Harmonie/full-natif/Resources/icones/";
 // Réglages de la télécommande (champs « Settings » de la configuration)
+function devKind(d) {
+  if (d.icon && ICONS[d.icon]) return d.icon;
+  if (d.type === "ha") return ({ switch: "plug", fan: "fan", cover: "blinds", climate: "thermo" })[(d.ha_entity || "").split(".")[0]] || "lamp";
+  return ({ 1: "tv", 2: "film", 3: "music", 4: "film" })[d.type] || "pad";
+}
+const DEV_ICONS = [["tv", "Télévision"], ["film", "Lecteur"], ["pad", "Boîtier"], ["music", "Audio"], ["speaker", "Enceinte"], ["projector", "Projecteur"],
+  ["lamp", "Lumière"], ["plug", "Prise"], ["fan", "Ventilateur"], ["blinds", "Volet"], ["thermo", "Chauffage"]];
 const BOOLS = { TwelveHourClock: "Horloge 12 heures", IsWiFiEnabled: "Wi-Fi", ScreenLockFlag: "Verrouillage de l'écran",
   EditLock: "Verrouillage de l'édition", HapticFlag: "Retour haptique", AccelFlag: "Capteur de mouvement",
   TimeZoneFlag: "Fuseau horaire automatique" };
@@ -240,7 +253,7 @@ class HarmoniePanel extends HTMLElement {
 
   // ----- Appareils : renommer, supprimer, ajouter (fabricant → type → modèle)
   _devices() {
-    const kind = d => d.type === "ha" ? "lamp" : ({ 1: "tv", 2: "film", 3: "music", 4: "film" })[d.type] || "pad";
+    const kind = devKind;
     const st = (this._hass && this._hass.states) || {}, STATE = { on: "allumé", off: "éteint", unavailable: "indisponible" };
     const cards = this._cfg.devices.map(d => {
       const used = this._cfg.activities.filter(a => a.steps.some(s => s.device === d.id)).length;
@@ -268,7 +281,8 @@ class HarmoniePanel extends HTMLElement {
     const isHa = d.type === "ha", save = () => this._save(), p = d.power = d.power || {};
     const nm = h("input", { value: d.name, maxlength: 80, "aria-label": "Nom de l'appareil" });
     nm.addEventListener("change", () => { d.name = nm.value.trim() || d.name; save(); });
-    const parts = [h("h3", {}, "Modifier l'appareil"), h("label", {}, "Nom", nm)];
+    const parts = [h("h3", {}, "Modifier l'appareil"), h("label", {}, "Nom", nm),
+      h("h3", {}, "Icône"), h("div", { class: "igrid" }, ...DEV_ICONS.map(([k, l]) => h("button", { class: "ib" + (devKind(d) === k ? " on" : ""), title: l, "aria-label": "Icône " + l, onclick: () => { d.icon = k; save(); } }, icon(k, 26))))];
     if (isHa) {
       const dom = (d.ha_entity || "").split(".")[0], es = this._haEntities().filter(e => e.dom === dom);
       if (es.length) {
