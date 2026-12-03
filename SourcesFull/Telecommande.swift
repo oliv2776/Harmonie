@@ -378,6 +378,9 @@ final class Telecommande: ObservableObject {
                         tentatives[d.uri] = n
                         if n > 2 {
                             noter("  · \(d.uri) : abandonnée après \(n - 1) tentatives")
+                            // Une ressource abandonnée n'a PAS été reçue : la
+                            // synchronisation ne peut pas être dite « appliquée ».
+                            if !incompletes.contains(d.uri) { incompletes.append(d.uri) }
                             continue
                         }
                         aServir.append(d)
@@ -454,15 +457,26 @@ final class Telecommande: ObservableObject {
                                     absentes.append(demande.uri)
                                     servir(); return
                                 }
+                                let encodeImage = corpsImage.addingPercentEncoding(
+                                    withAllowedCharacters: .alphanumerics) ?? corpsImage
                                 let charge = "vnd.logitech.proxy/vnd.logitech.response?write&sessionId="
-                                    + session + "&responses="
-                                    + (corpsImage.addingPercentEncoding(
-                                        withAllowedCharacters: .alphanumerics) ?? corpsImage)
-                                self.ecrireMorcele(charge, completion: { ok in
-                                    noter("  · \(demande.uri) → image \(ok ? "servie" : "refusée")")
-                                    usleep(200_000)
-                                    servir()
-                                })
+                                    + session + "&responses=" + encodeImage
+                                // Comme pour les ressources JSON : annoncer la taille
+                                // AVANT le corps. Sans elle, la télécommande ne lit que
+                                // le premier morceau ; toute image de plus de 4 000
+                                // octets encodés était tronquée, redemandée en boucle
+                                // puis abandonnée, et la synchronisation jamais close.
+                                self.hid.writeHLAPI(deviceId: id,
+                                                    texte: "Content-Length: \(encodeImage.utf8.count)") { _ in
+                                    usleep(250_000)
+                                    self.ecrireMorcele(charge, completion: { ok in
+                                        noter("  · \(demande.uri) → image \(ok ? "servie" : "refusée") "
+                                              + "(\(encodeImage.utf8.count) car.)")
+                                        if ok { incompletes.removeAll { $0 == demande.uri } }
+                                        usleep(200_000)
+                                        servir()
+                                    })
+                                }
                             }
                             return
                         }
