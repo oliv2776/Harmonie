@@ -66,6 +66,9 @@ def _light_data(d):
     return out
 
 
+MAX_FAVORITES = 50
+
+
 def _clean(cfg: dict) -> dict:
     """Ne garde que les champs connus, bornés : la configuration vient du navigateur."""
     devices = []
@@ -103,7 +106,11 @@ def _clean(cfg: dict) -> dict:
             typ = a.get("type")
             roles = a.get("roles") if isinstance(a.get("roles"), dict) else {}
             roles = {k: (_txt(roles.get(k)) if _txt(roles.get(k)) in ids else "") for k in ("channel", "volume")}
-            acts.append({"id": _txt(a["id"]), "name": _txt(a.get("name")), "origin_id": _origin(a),
+            favs = []
+            for f in (a.get("favorites") or [])[:MAX_FAVORITES]:
+                if isinstance(f, dict) and _txt(f.get("name")) and re.fullmatch(r"[0-9A-Za-z.\-]{1,8}", str(f.get("channel") or "")):
+                    favs.append({"id": _txt(f.get("id")) or f"f{len(favs)}", "name": _txt(f["name"])[:40], "channel": str(f["channel"])})
+            acts.append({"id": _txt(a["id"]), "name": _txt(a.get("name")), "origin_id": _origin(a), "favorites": favs,
                          "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps, "roles": roles,
                          "icon": a["icon"] if isinstance(a.get("icon"), str) and GUID.match(a["icon"]) else ""})
     settings = {}

@@ -57,6 +57,7 @@ function migrate(c) {
   c.activities.forEach(a => {
     if (!a.steps) a.steps = (a.devices || []).map(id => ({ device: id, command: "Power" }));
     if (!a.type) a.type = 5;
+    a.favorites = Array.isArray(a.favorites) ? a.favorites : [];
     delete a.devices;
   });
   return c;
@@ -120,13 +121,12 @@ class HarmoniePanel extends HTMLElement {
 
   // ----- Activités : nom, type (donc icône), séquence d'étapes appareil + commande
   _activities() {
-    if (this._wiz) return this._wizard();
     const c = this._cfg, sel = c.activities.find(a => a.id === this._sel);
     const grid = h("div", { class: "grid" }, ...c.activities.map(a =>
       h("button", { class: "tile" + (a === sel ? " sel" : ""), onclick: () => { this._sel = a.id; this._render(); } },
         h("span", { class: "ico" }, this._actIcon(a, 46)), h("b", {}, a.name), h("small", {}, a.steps.length + " étape(s)"))),
       h("button", { class: "tile", onclick: () => this._newActivity() }, h("span", { class: "ico alt" }, icon("lamp")), h("b", {}, "Ajouter une activité")));
-    return h("div", { class: "split" }, grid, sel ? this._actEditor(sel) : h("p", { class: "mut" }, "Choisis une activité."));
+    return h("div", { class: "split" }, grid, sel ? this._actEditor(sel) : h("p", { class: "mut" }, "Choisis une activité."), this._wiz ? this._wizard() : null);
   }
   async _loadIcons() {
     if (this._icons || this._iconsBusy) return;
@@ -166,32 +166,88 @@ class HarmoniePanel extends HTMLElement {
       h("div", { class: "lcc" }, h("span", { class: "mut" }, "Couleur : " + label), h("div", { class: "sws" }, ...sw, other)));
   }
   _newActivity() {
-    this._wiz = { step: 1, name: "", icon: "", devices: [], channel: "", volume: "", inputs: {}, ha: {}, hd: {} };
+    this._wiz = { step: 1, name: "", icon: "", devices: [], channel: "", volume: "", inputs: {}, ha: {}, hd: {}, favs: [], dq: "" };
+    this._loadIcons();
     this._render();
   }
+  // Échap ferme la fenêtre ouverte, même quand le focus a quitté la fenêtre (ex. après un clic sur une liste).
+  _installEsc() {
+    if (this._escH) return;
+    this._escH = e => {
+      if (e.key !== "Escape") return;
+      if (this._adding) { this._adding = false; this._ar = null; this._haf = null; this._render(); }
+      else if (this._wiz) { this._wiz = null; this._render(); }
+    };
+    document.addEventListener("keydown", this._escH);
+  }
+  // Chaînes favorites : nom + numéro, présélection des chaînes de la TNT, ajout libre, ordre modifiable.
+  _favEditor(favs, onchg) {
+    const TNT = [["TF1", "1"], ["France 2", "2"], ["France 3", "3"], ["Canal+", "4"], ["France 5", "5"], ["M6", "6"], ["Arte", "7"], ["C8", "8"], ["W9", "9"], ["TMC", "10"],
+      ["TFX", "11"], ["NRJ", "12"], ["LCP", "13"], ["France 4", "14"], ["BFM TV", "15"], ["CNews", "16"], ["CStar", "17"], ["Gulli", "18"], ["L'Équipe", "21"], ["6ter", "22"],
+      ["RMC Story", "23"], ["RMC Découverte", "24"], ["Chérie", "25"], ["franceinfo", "27"]];
+    const MAXF = 50, has = ch => favs.some(f => f.channel === ch);
+    const add = (name, ch) => { name = (name || "").trim(); ch = (ch || "").trim(); if (!name || !/^[0-9A-Za-z.\-]{1,8}$/.test(ch) || favs.length >= MAXF) return false; favs.push({ id: uid(), name: name.slice(0, 40), channel: ch }); onchg(); return true; };
+    const list = h("ol", { class: "favs" }, ...favs.map((f, i) => {
+      const nm = h("input", { value: f.name, maxlength: 40, "aria-label": "Nom de la chaîne" }), ch = h("input", { value: f.channel, maxlength: 8, class: "fnum", "aria-label": "Numéro de " + f.name });
+      nm.addEventListener("change", () => { f.name = nm.value.trim() || f.name; onchg(true); });
+      ch.addEventListener("change", () => { if (/^[0-9A-Za-z.\-]{1,8}$/.test(ch.value.trim())) f.channel = ch.value.trim(); onchg(); });
+      const mv = d => { const j = i + d; if (j < 0 || j >= favs.length) return; [favs[i], favs[j]] = [favs[j], favs[i]]; onchg(); };
+      return h("li", {}, h("span", { class: "ord" }, String(i + 1)), nm, ch, h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"),
+        h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"), h("button", { class: "x", "aria-label": "Retirer", onclick: () => { favs.splice(i, 1); onchg(); } }, "✕"));
+    }));
+    const chips = h("div", { class: "chips" }, ...TNT.map(([n, c]) => h("button", { class: "chip" + (has(c) ? " on" : ""), title: n + " : " + c,
+      onclick: () => { if (has(c)) { const k = favs.findIndex(f => f.channel === c); favs.splice(k, 1); onchg(); } else add(n, c); } }, n + " " + c)));
+    const fn = h("input", { placeholder: "Nom (ex. Arte HD)", maxlength: 40, "aria-label": "Nom de la chaîne à ajouter" }), fc = h("input", { placeholder: "N°", maxlength: 8, class: "fnum", "aria-label": "Numéro de la chaîne à ajouter" });
+    const go = () => { if (add(fn.value, fc.value)) { fn.value = ""; fc.value = ""; } };
+    fc.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+    return h("div", { class: "favbox" },
+      h("small", { class: "mut" }, "Touche une chaîne pour l'ajouter ou la retirer (numérotation TNT standard : elle peut varier selon ton opérateur)."), chips,
+      h("div", { class: "inl" }, fn, fc, h("button", { class: "sec", onclick: go }, "Ajouter")),
+      favs.length ? list : h("p", { class: "mut" }, "Aucune chaîne favorite."));
+  }
+  // Fenêtre modale : même cadre que l'ajout d'appareil.
   _wizard() {
     const w = this._wiz, N = 6, dev = id => this._cfg.devices.find(d => d.id === id);
-    const titles = ["Nom de l'activité", "Icône", "Appareils utilisés", "Réglages des appareils", "Test", "Récapitulatif"];
+    const titles = ["Nom et icône", "Appareils utilisés", "Réglages des appareils", "Chaînes favorites", "Test", "Récapitulatif"];
+    const close = () => { this._wiz = null; this._render(); };
     let nextBtn;
-    const ok = () => (w.step === 1 ? !!w.name.trim() : w.step === 3 ? w.devices.length > 0 : true);
+    const ok = () => (w.step === 1 ? !!w.name.trim() : w.step === 2 ? w.devices.length > 0 : true);
     nextBtn = h("button", { class: "pri", disabled: !ok(), onclick: () => { if (w.step === N) this._finishWizard(); else { w.step++; this._render(); } } }, w.step === N ? "Terminer" : w.step === 5 ? "Passer" : "Suivant");
-    const back = h("button", { class: "danger", onclick: () => { if (w.step === 1) this._wiz = null; else w.step--; this._render(); } }, w.step === 1 ? "Annuler" : "Retour");
+    const back = h("button", { class: "danger", onclick: () => { if (w.step === 1) close(); else { w.step--; this._render(); } } }, w.step === 1 ? "Annuler" : "Retour");
     let body;
     if (w.step === 1) {
-      const i = h("input", { value: w.name, "aria-label": "Nom de l'activité", maxlength: 80 });
+      const i = h("input", { value: w.name, "aria-label": "Nom de l'activité", maxlength: 80, placeholder: "Ex. Regarder la télé" });
       i.addEventListener("input", () => { w.name = i.value; nextBtn.disabled = !ok(); });
-      body = h("section", { class: "card" }, h("label", {}, "Nom de l'activité", i));
+      i.addEventListener("keydown", e => { if (e.key === "Enter" && ok()) { w.step++; this._render(); } });
+      body = h("div", { class: "mb" }, h("label", {}, "Nom de l'activité", i), h("small", { class: "ct" }, "Icône affichée sur la télécommande (facultatif)"), this._iconGrid(w.icon, g => { w.icon = g; this._render(); }));
+      if (!w.name) setTimeout(() => i.focus(), 0);
     } else if (w.step === 2) {
-      body = h("section", { class: "card wide" }, h("p", { class: "mut" }, "Choisis l'icône affichée sur la télécommande (facultatif)."), this._iconGrid(w.icon, g => { w.icon = g; this._render(); }));
+      // Liste groupée par type de matériel ; l'ordre de sélection est l'ordre d'allumage.
+      const box = h("div", { class: "pl devpl" }), cnt = h("small", { class: "mut" });
+      const q = h("input", { value: w.dq, placeholder: "Chercher un appareil", "aria-label": "Chercher un appareil" });
+      const norm = t => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+      const fill = () => {
+        const rows = this._cfg.devices.filter(d => norm(d.name + " " + d.maker + " " + d.model).includes(norm(w.dq.trim())));
+        const groups = new Map();
+        rows.forEach(d => { const g = DEVTYPES[d.type] || (d.type === "ha" ? "Home Assistant" : "Autre"); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(d); });
+        const parts = [];
+        [...groups.keys()].sort((a, b) => a.localeCompare(b, "fr")).forEach(g => {
+          parts.push(h("h4", {}, g));
+          groups.get(g).forEach(d => {
+            const k = w.devices.indexOf(d.id);
+            parts.push(h("button", { class: "pi" + (k >= 0 ? " sel" : ""), onclick: () => { w.devices = k >= 0 ? w.devices.filter(x => x !== d.id) : [...w.devices, d.id]; fill(); nextBtn.disabled = !ok(); } },
+              h("span", {}, d.name), h("small", {}, k >= 0 ? "n° " + (k + 1) : "")));
+          });
+        });
+        box.replaceChildren(...(parts.length ? parts : [h("p", { class: "mut pad" }, this._cfg.devices.length ? "Aucun appareil ne correspond." : "Aucun appareil.")]));
+        cnt.textContent = w.devices.length + " appareil(s) sélectionné(s) : ils s'allument dans l'ordre choisi";
+      };
+      q.addEventListener("input", () => { w.dq = q.value; fill(); });
+      fill();
+      body = this._cfg.devices.length ? h("div", { class: "mb" }, q, box, cnt)
+        : h("div", { class: "mb" }, h("p", { class: "mut" }, "Aucun appareil. Ajoutes-en d'abord dans l'onglet Appareils."),
+          h("button", { class: "pri", onclick: () => { this._wiz = null; this._tab = "appareils"; this._adding = true; this._render(); } }, "Ajouter un appareil"));
     } else if (w.step === 3) {
-      body = h("section", { class: "card" }, h("p", {}, "Sélectionne uniquement les appareils nécessaires à cette activité."),
-        this._cfg.devices.length ? this._cfg.devices.map(d => {
-          const c = h("input", { type: "checkbox", checked: w.devices.includes(d.id) });
-          c.addEventListener("change", () => { w.devices = c.checked ? [...w.devices, d.id] : w.devices.filter(x => x !== d.id); nextBtn.disabled = !ok(); });
-          return h("label", { class: "chk" }, c, d.name);
-        }) : [h("p", { class: "mut" }, "Aucun appareil. Ajoutes-en d'abord dans l'onglet Appareils."),
-          h("button", { class: "pri", onclick: () => { this._wiz = null; this._tab = "appareils"; this._adding = true; this._render(); } }, "Ajouter un appareil")]);
-    } else if (w.step === 4) {
       const ir = w.devices.filter(id => dev(id).type !== "ha"), ha = w.devices.filter(id => dev(id).type === "ha");
       const sel = (label, key) => {
         const s = h("select", { "aria-label": label }, h("option", { value: "" }, "Aucun"), ...ir.map(id => h("option", { value: id, selected: w[key] === id }, dev(id).name)));
@@ -210,26 +266,39 @@ class HarmoniePanel extends HTMLElement {
         const s = h("select", { "aria-label": "Action pour " + d.name }, ...d.commands.map(c => h("option", { value: c.name, selected: (w.ha[id] || def) === c.name }, c.name)));
         s.addEventListener("change", () => { w.ha[id] = s.value; this._render(); });
         return h("div", {}, h("label", {}, d.name, s), this._lightCtl(d, w.ha[id] || def, w.hd[id] = w.hd[id] || {}, () => this._render())); }));
-      body = h("section", { class: "card wide" }, ...parts);
+      body = h("div", { class: "mb" }, ...parts);
+    } else if (w.step === 4) {
+      body = h("div", { class: "mb" }, w.channel ? null : h("p", { class: "mut" }, "Aucun appareil ne change les chaînes pour cette activité (étape précédente) : les favoris seront enregistrés mais sans effet tant qu'il n'y en a pas."),
+        this._favEditor(w.favs, () => this._render()));
     } else if (w.step === 5) {
-      body = h("section", { class: "card" }, h("p", {}, "Allume les appareils pour vérifier que tout répond, comme dans l'application officielle."),
+      body = h("div", { class: "mb" }, h("p", {}, "Allume les appareils pour vérifier que tout répond, comme dans l'application officielle."),
         h("button", { class: "pri", disabled: true, title: "Le hub n'est pas encore connecté" }, "Allumer les appareils"),
         h("p", { class: "mut" }, "Test impossible pour l'instant : le hub n'envoie pas encore les ordres infrarouge. Tu peux passer cette étape."));
     } else {
       const n = id => dev(id).name;
-      body = h("section", { class: "card wide" }, h("h3", {}, w.name), w.icon ? this._actIcon({ icon: w.icon }, 56) : null,
+      body = h("div", { class: "mb" }, h("h3", {}, w.name), w.icon ? this._actIcon({ icon: w.icon }, 56) : null,
         h("ol", {}, ...w.devices.map(id => h("li", {}, n(id) + (w.inputs[id] ? " · entrée " + w.inputs[id] : "") + (w.ha[id] ? " · " + w.ha[id] : "") + (w.hd[id] && w.hd[id].data && (w.ha[id] || "Allumer") === "Allumer" ? (w.hd[id].data.brightness ? " · " + w.hd[id].data.brightness + " %" : "") + (w.hd[id].data.rgb ? " · couleur" : "") : "") +
           (w.channel === id ? " · chaînes" : "") + (w.volume === id ? " · volume" : "")))),
+        w.favs.length ? h("p", {}, "Chaînes favorites : " + w.favs.map(f => f.name + " (" + f.channel + ")").join(", ")) : null,
         h("p", { class: "mut" }, "Les modifications seront envoyées à la télécommande à la prochaine synchronisation."));
     }
-    return h("div", {}, h("p", { class: "mut" }, "Nouvelle activité · étape " + w.step + " sur " + N + " · " + titles[w.step - 1]), body, h("div", { class: "wnav" }, back, nextBtn));
+    const dots = h("div", { class: "dots", "aria-label": "Étape " + w.step + " sur " + N }, ...titles.map((t, i) => h("span", { class: i + 1 === w.step ? "on" : i + 1 < w.step ? "done" : "", title: t })));
+    return this._modal("Nouvelle activité", close, h("div", { class: "mstep" }, h("b", {}, w.step + ". " + titles[w.step - 1]), dots), h("div", { class: "mbody" }, body),
+      h("div", { class: "wnav" }, back, h("span", { class: "grow" }), nextBtn));
+  }
+  _modal(title, onclose, ...parts) {
+    this._installEsc();
+    const ovl = h("div", { class: "ovl", onclick: e => { if (e.target === ovl) onclose(); } },
+      h("div", { class: "dlg dlg-s", role: "dialog", "aria-modal": "true", "aria-label": title },
+        h("div", { class: "dhd" }, h("h2", {}, title), h("button", { class: "x", "aria-label": "Fermer", onclick: onclose }, "✕")), ...parts));
+    return ovl;
   }
   _finishWizard() {
     const w = this._wiz, steps = [];
     const pw = d => { const p = d.power || {}; return (p.type === "discrete" && p.on && p.on[0]) || (p.toggle && p.toggle[0]) || "Power"; };
     w.devices.forEach(id => { { const st = { device: id, command: w.ha[id] || pw(this._cfg.devices.find(d => d.id === id)) }, hd = w.hd[id] && w.hd[id].data;
       if (hd && Object.keys(hd).length && st.command === "Allumer") st.data = hd; steps.push(st); } if ((w.inputs[id] || "").trim()) steps.push({ device: id, command: "Input " + w.inputs[id].trim() }); });
-    const a = { id: uid(), name: w.name.trim(), type: 5, icon: w.icon, steps, roles: { channel: w.channel, volume: w.volume } };
+    const a = { id: uid(), name: w.name.trim(), type: 5, icon: w.icon, steps, roles: { channel: w.channel, volume: w.volume }, favorites: w.favs };
     this._cfg.activities.push(a); this._sel = a.id; this._wiz = null; this._save();
   }
   _actEditor(a) {
@@ -251,6 +320,7 @@ class HarmoniePanel extends HTMLElement {
     pick.addEventListener("change", () => { if (pick.value) { const d = this._cfg.devices.find(x => x.id === pick.value), pw = d.power || {}; a.steps.push({ device: pick.value, command: (pw.type === "discrete" && pw.on && pw.on[0]) || (pw.toggle && pw.toggle[0]) || "Power" }); this._save(); } });
     return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("div", { class: "inl" }, this._actIcon(a, 56), chg), this._pickIcon ? this._iconGrid(a.icon, g => { a.icon = g; this._pickIcon = false; this._save(); }) : null,
       h("h3", {}, "Séquence d'allumage"), steps, pick,
+      h("h3", {}, "Chaînes favorites"), this._favEditor(a.favorites = a.favorites || [], () => this._save()),
       h("button", { class: "danger", onclick: () => { this._cfg.activities = this._cfg.activities.filter(x => x !== a); this._sel = null; this._save(); } }, "Supprimer l'activité"));
   }
 
@@ -380,9 +450,7 @@ class HarmoniePanel extends HTMLElement {
       h("div", { class: "dhd" }, h("h2", {}, "Ajouter un appareil"), h("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕")),
       h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)")), body);
     const ovl = h("div", { class: "ovl", onclick: e => { if (e.target === ovl) close(); } }, dlg);
-    // Échap ferme même quand le focus a quitté la fenêtre (ex. après un clic sur une liste).
-    if (!this._escH) { this._escH = e => { if (e.key === "Escape" && this._adding) { this._adding = false; this._ar = null; this._haf = null; this._render(); } };
-      document.addEventListener("keydown", this._escH); }
+    this._installEsc();
     return ovl;
   }
   // Fabricant → type de matériel → modèle.
@@ -652,7 +720,11 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--divider-color);border-radius:99px;background:none;padding:0 14px;min-height:40px;color:inherit;cursor:pointer}.chip.on{background:var(--primary-color);color:#fff;border-color:transparent}.hal{max-height:400px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px;padding:0 12px}.hal h4{margin:12px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color)}.hal .chk small{margin-left:auto}
 .lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=range]{padding:0}.lcc{flex:2;min-width:240px;display:flex;flex-direction:column;gap:8px}.sws{display:flex;gap:8px;flex-wrap:wrap}.sw{width:40px;height:40px;min-height:40px;border-radius:50%;border:2px solid var(--divider-color);padding:0;cursor:pointer;color:var(--secondary-text-color);background:var(--card-background-color)}.sw.on{outline:3px solid var(--primary-color);outline-offset:2px}.sw.oth{background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);padding:0;border-radius:50%}
 .add{max-width:none}.pick{display:flex;flex-direction:column;gap:12px}.pick3{display:grid;grid-template-columns:1.1fr .9fr 1.2fr;gap:16px}@media(max-width:800px){.pick3{grid-template-columns:1fr}}
-.ovl{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}.dlg{background:var(--card-background-color);color:var(--primary-text-color);border-radius:16px;width:min(1100px,100%);height:min(720px,100%);padding:20px;display:flex;flex-direction:column;gap:12px;box-shadow:0 12px 40px rgba(0,0,0,.4);overflow:hidden}.dhd{display:flex;justify-content:space-between;align-items:center}.dhd h2{margin:0;font-size:20px}.dlg .pick{flex:1;min-height:0}.dlg .pick3{flex:1;min-height:0}.dlg .pcol{min-height:0}.dlg .pcol .pl{flex:1;max-height:none;min-height:0}.dlg .hal{flex:1;overflow:auto;min-height:0}@media(max-width:800px){.dlg .pick3{overflow:auto;grid-template-rows:none}.dlg .pcol .pl{max-height:240px;flex:none}}
+.ovl{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}.dlg{background:var(--card-background-color);color:var(--primary-text-color);border-radius:16px;width:min(1100px,100%);height:min(720px,100%);padding:20px;display:flex;flex-direction:column;gap:12px;box-shadow:0 12px 40px rgba(0,0,0,.4);overflow:hidden}.dhd{display:flex;justify-content:space-between;align-items:center}.dhd h2{margin:0;font-size:20px}.dlg-s{width:min(720px,100%);height:min(680px,100%)}.mbody{flex:1;overflow:auto;min-height:0}.mb{display:flex;flex-direction:column;gap:12px}
+.mstep{display:flex;justify-content:space-between;align-items:center}.dots{display:flex;gap:6px}.dots span{width:9px;height:9px;border-radius:50%;background:var(--divider-color)}.dots .done{background:var(--secondary-text-color)}.dots .on{background:var(--primary-color);transform:scale(1.25)}
+.devpl{max-height:none;min-height:240px}.devpl h4{margin:0;padding:8px 12px;background:var(--secondary-background-color);font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color)}
+.favs{display:flex;flex-direction:column;gap:8px}.favs li{display:flex;gap:6px;align-items:center;flex-wrap:nowrap}.favs input{flex:1}.fnum{width:72px;flex:none!important;text-align:center}.ord{min-width:22px;text-align:center;color:var(--secondary-text-color)}.favbox{display:flex;flex-direction:column;gap:10px}.favbox .inl input:first-child{flex:1}
+.dlg .pick{flex:1;min-height:0}.dlg .pick3{flex:1;min-height:0}.dlg .pcol{min-height:0}.dlg .pcol .pl{flex:1;max-height:none;min-height:0}.dlg .hal{flex:1;overflow:auto;min-height:0}@media(max-width:800px){.dlg .pick3{overflow:auto;grid-template-rows:none}.dlg .pcol .pl{max-height:240px;flex:none}}
 .pcol{display:flex;flex-direction:column;gap:8px;min-width:0}.ct{font-weight:700;text-transform:uppercase;letter-spacing:.04em}.pad{padding:12px}.pi.sel{background:var(--secondary-background-color);color:var(--primary-color);font-weight:700}.grow{flex:1}
 .pick .pl{max-height:300px}.pi{display:flex;justify-content:space-between;align-items:center;gap:8px}.pi small{white-space:nowrap}
 .az{display:flex;flex-wrap:wrap;gap:2px}.lt{min-width:28px;min-height:30px;border:0;background:none;border-radius:6px;color:var(--secondary-text-color);cursor:pointer;font-size:12px;padding:0}.lt:hover{background:var(--secondary-background-color)}.lt.on{background:var(--primary-color);color:#fff}.pick .wnav{align-items:center;margin-top:6px}

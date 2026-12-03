@@ -66,6 +66,16 @@ class Tests(unittest.TestCase):
         cfg = harmonie._clean({"devices": [], "activities": [], "wallpapers": [{"image": "!!", "thumb": "QUJD"}, "x", None]})
         self.assertEqual(cfg["wallpapers"], [])
 
+    def test_favoris_d_activite_valides_et_bornes(self):
+        favs = [{"id": "a", "name": "TF1", "channel": "1"}, {"name": "", "channel": "2"}, {"name": "X", "channel": "12 34"},
+                {"name": "Arte", "channel": "7"}] + [{"name": "n", "channel": "9"}] * 80
+        cfg = harmonie._clean({"devices": [], "activities": [{"id": "x", "name": "TV", "favorites": favs}]})
+        f = cfg["activities"][0]["favorites"]
+        self.assertLessEqual(len(f), 50)
+        self.assertEqual([x["name"] for x in f[:2]], ["TF1", "Arte"])
+        cfg = harmonie._clean({"devices": [], "activities": [{"id": "x", "name": "TV", "favorites": "n'importe quoi"}]})
+        self.assertEqual(cfg["activities"][0]["favorites"], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
