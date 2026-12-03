@@ -383,25 +383,28 @@ class HarmoniePanel extends HTMLElement {
     const render = () => this._render();
     const run = async (msg, fn) => { A.busy = msg; A.err = ""; render(); try { await fn(); } catch (e) { A.err = "Archive injoignable : " + (e.message || e); } A.busy = ""; render(); };
     if (!A.makers && !A.busy && !A.err) run("Chargement de la base de codes…", async () => { A.makers = (await this._arch("index.json")).sort((x, y) => x.n.localeCompare(y.n)); });
-    const col = (title, input, items, on, sel) => h("div", { class: "pcol" }, h("small", { class: "ct" }, title), input,
-      h("div", { class: "pl" }, ...(items.length ? items.map(([l, v]) => h("button", { class: "pi" + (sel(v) ? " sel" : ""), onclick: () => on(v) }, l)) : [h("p", { class: "mut pad" }, "Aucun résultat.")])));
-    const filt = (key, ph, upd) => { const i = h("input", { value: A[key], placeholder: ph, "aria-label": ph }); i.addEventListener("input", () => { A[key] = i.value; upd(); }); return i; };
-    const makersBox = h("div"), modelsBox = h("div");
-    const fillMakers = () => { const q = A.q.toLowerCase(); makersBox.replaceChildren(col("Fabricant", filt("q", "Rechercher (ex. Sony)", fillMakers),
-      (A.makers || []).filter(m => m.n.toLowerCase().includes(q)).slice(0, 300).map(m => [m.n, m]),
-      m => run("Chargement des modèles…", async () => { A.maker = m; A.pick = null; A.mq = ""; A.models = await this._arch("devices/" + m.s + "/index.json"); }), m => A.maker && A.maker.s === m.s)); };
+    // Le champ de recherche est créé une seule fois par rendu : seule la liste est refaite à chaque lettre,
+    // sinon le champ perdrait le focus.
+    const listOf = (items, on, sel) => items.length ? items.map(([l, v]) => h("button", { class: "pi" + (sel(v) ? " sel" : ""), onclick: () => on(v) }, l)) : [h("p", { class: "mut pad" }, "Aucun résultat.")];
+    const mkCol = (title, ph, key, items, on, sel) => {
+      const input = h("input", { value: A[key], placeholder: ph, "aria-label": ph }), box = h("div", { class: "pl" });
+      const fill = () => box.replaceChildren(...listOf(items(A[key].toLowerCase()), on, sel));
+      input.addEventListener("input", () => { A[key] = input.value; fill(); }); fill();
+      return h("div", { class: "pcol" }, h("small", { class: "ct" }, title), input, box);
+    };
+    const makersCol = mkCol("Fabricant", "Rechercher (ex. Sony)", "q",
+      q => (A.makers || []).filter(m => m.n.toLowerCase().includes(q)).slice(0, 300).map(m => [m.n, m]),
+      m => run("Chargement des modèles…", async () => { A.maker = m; A.pick = null; A.mq = ""; A.models = await this._arch("devices/" + m.s + "/index.json"); }), m => A.maker && A.maker.s === m.s);
     const loadModel = m => run("Chargement de l'appareil…", async () => {
       const dv = await this._arch("devices/" + A.maker.s + "/" + m.f);
       const cs = dv.codeset ? await this._arch(dv.codeset) : { commands: [] };
       A.pick = { f: m.f, maker: A.maker.n, model: (dv.model || m.m || m.f).trim(), type: String(dv.deviceType || ""), power: dv.power || {},
         commands: (cs.commands || []).map(c => ({ name: c.name, keycode: c.keycode })),
         inputs: ((dv.inputs || {}).list || []).map(i => ({ name: i.name, commands: (i.commands || []).map(x => typeof x === "string" ? x : (x && x.delayMs != null ? x.delayMs : null)).filter(x => x != null) })) }; });
-    const fillModels = () => { const q = A.mq.toLowerCase();
-      modelsBox.replaceChildren(A.maker ? col("Modèle", filt("mq", "Rechercher (ex. KDL-32)", fillModels),
-        (A.models || []).map(m => [(m.m || m.f).trim() || m.f, m]).filter(([l]) => l.toLowerCase().includes(q)).slice(0, 300), loadModel, m => A.pick && A.pick.f === m.f)
-        : h("div", { class: "pcol" }, h("small", { class: "ct" }, "Modèle"), h("p", { class: "mut pad" }, "Choisis d'abord un fabricant.")));
-    };
-    fillMakers(); fillModels();
+    const modelsCol = A.maker ? mkCol("Modèle", "Rechercher (ex. KDL-32)", "mq",
+      q => (A.models || []).map(m => [(m.m || m.f).trim() || m.f, m]).filter(([l]) => l.toLowerCase().includes(q)).slice(0, 300),
+      loadModel, m => A.pick && A.pick.f === m.f)
+      : h("div", { class: "pcol" }, h("small", { class: "ct" }, "Modèle"), h("p", { class: "mut pad" }, "Choisis d'abord un fabricant."));
     const k = A.pick;
     const add = h("button", { class: "pri", disabled: !k, onclick: () => { this._cfg.devices.push({ id: uid(), name: (k.maker + " " + k.model).trim(), maker: k.maker, model: k.model, type: k.type, ha_entity: "", commands: k.commands, inputs: k.inputs, power: k.power });
       this._ar = null; this._adding = false; this._save(); } }, "Ajouter l'appareil");
@@ -410,7 +413,7 @@ class HarmoniePanel extends HTMLElement {
     return h("div", { class: "pick" },
       A.busy ? h("p", { class: "mut" }, A.busy) : null,
       A.err ? h("p", { class: "err", role: "alert" }, A.err, " ", h("button", { class: "sec", onclick: () => { A.err = ""; render(); } }, "Réessayer")) : null,
-      h("div", { class: "pick2" }, makersBox, modelsBox),
+      h("div", { class: "pick2" }, makersCol, modelsCol),
       h("div", { class: "wnav" }, resume, h("span", { class: "grow" }),
         h("button", { class: "danger", onclick: () => { this._ar = null; this._adding = false; render(); } }, "Annuler"), add));
   }
