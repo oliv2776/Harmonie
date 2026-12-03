@@ -10,6 +10,8 @@ Sortie  : un dossier contenant
             ressources/<Nom>.json          chaque ressource trouvée dans une réponse
                                            `vnd.logitech.response?write`
             ressources/index.json          URI -> {fichier, etag}
+            responses.json                 le LOT : {"responses":[{uri, etag, resource}]}, à contrôler avec
+                                           Tools/Lot/verifier.py puis à importer dans le panneau HA
             RAPPORT.txt                    ce qui a été trouvé
 
 Format relevé sur l'application officielle (voir apps/shared/HarmonyIdentify.swift) :
@@ -125,6 +127,7 @@ def main():
     ecritures = reconstituer_ecritures(lire_capture(capture))
     rapport = [f"{len(ecritures)} écriture(s) reconstituée(s)"]
     index = {}
+    lot = {}      # URI -> entrée ; la dernière écriture d'une URI l'emporte
     for n, e in enumerate(ecritures, 1):
         base = f"{n:03d}-{nom_sur(e['chemin'])}"
         with open(os.path.join(d_ecr, base + ".bin"), "wb") as f:
@@ -150,10 +153,13 @@ def main():
             with open(os.path.join(d_res, fichier), "w", encoding="utf-8") as f:
                 json.dump(r["resource"], f, ensure_ascii=False, indent=1)
             index[r["uri"]] = {"fichier": fichier, "etag": r.get("etag")}
+            lot[r["uri"]] = {"uri": r["uri"], "etag": r.get("etag"), "resource": r["resource"]}
             rapport.append(f"     ressource {nom} ← {r['uri']}")
 
     with open(os.path.join(d_res, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, indent=1)
+    with open(os.path.join(sortie, "responses.json"), "w", encoding="utf-8") as f:
+        json.dump({"responses": list(lot.values())}, f, ensure_ascii=False)
     if not index:
         rapport.append("Aucune ressource trouvée : la synchro ne passe peut-être pas par "
                        "`response?write` dans cette capture (voir RAPPORT).")

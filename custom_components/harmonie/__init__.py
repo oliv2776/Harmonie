@@ -1,10 +1,12 @@
 """Panneau Harmony : configuration de la télécommande (activités, appareils) dans Home Assistant.
 
-Version 0.1 : stockage et interface uniquement. La synchronisation radio vers le
-hub n'est pas encore branchée (voir Documentation/HA/ARCHITECTURE-CONFIG.md).
+Stockage, interface et génération des ressources à partir d'un lot capturé (`lot.py`).
+L'envoi de ces ressources au hub, puis par radio à la télécommande, n'est pas encore
+branché (voir Documentation/HA/ARCHITECTURE-CONFIG.md).
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -16,20 +18,30 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
+from . import lot as lotmod
 from .const import (DOMAIN, MAX_ACTIVITIES, MAX_DEVICES, MAX_TEXT, STORAGE_KEY,
                     STORAGE_VERSION, URL_BASE)
 
+LOT_KEY = "harmonie.lot"
 EMPTY = {"devices": [], "activities": [], "settings": {}, "wallpaper": None, "pending": False}
 
 ACTIVITY_TYPES = {1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 BOOL_SETTINGS = {"TwelveHourClock", "IsWiFiEnabled", "ScreenLockFlag", "EditLock",
                  "HapticFlag", "AccelFlag", "TimeZoneFlag"}
-NUM_SETTINGS = {"ScreenBrightness", "KeyBrightness", "ScreenTimeout", "HapticEffect"}
+NUM_SETTINGS = {"ScreenBrightness", "KeyBrightness", "ScreenTimeout", "HapticEffect",
+                "ActivityPressDuration"}
+SETTING_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,40}$")
+FILE_KEY = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 GUID = re.compile(r"^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$")
 B64 = re.compile(r"^[A-Za-z0-9+/=]*$")
 MAX_COMMANDS = 400
-MAX_KEYCODE = 160
+MAX_KEYCODE = 4000   # les codes appris peuvent être longs : ne jamais tronquer
 MAX_IMAGE_B64 = 90_000   # ~66 Ko : la télécommande sature bien avant, l'interface vise 20 Ko
+
+
+def _origin(d) -> int | None:
+    v = d.get("origin_id") if isinstance(d, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
 
 
 def _txt(v) -> str:
@@ -56,8 +68,9 @@ def _clean(cfg: dict) -> dict:
     """Ne garde que les champs connus, bornés : la configuration vient du navigateur."""
     devices = []
     for d in (cfg.get("devices") or [])[:MAX_DEVICES]:
-        if isinstance(d, dict) and _txt(d.get("id")) and _txt(d.get("name")):
+        if isinstance(d, dict) and _txt(d.get("id")) and (_txt(d.get("name")) or _origin(d)):
             dev = {k: _txt(d.get(k)) for k in ("id", "name", "maker", "type", "model", "ha_entity")}
+            dev["origin_id"] = _origin(d)
             ic = d.get("icon")
             dev["icon"] = ic if isinstance(ic, str) and re.fullmatch(r"[a-z]{2,12}", ic) else ""
             dev["commands"] = [{"name": _txt(c.get("name")), "keycode": c.get("keycode", "")[:MAX_KEYCODE] if isinstance(c.get("keycode"), str) else ""}
@@ -76,7 +89,7 @@ def _clean(cfg: dict) -> dict:
     ids = {d["id"] for d in devices}
     acts = []
     for a in (cfg.get("activities") or [])[:MAX_ACTIVITIES]:
-        if isinstance(a, dict) and _txt(a.get("id")) and _txt(a.get("name")):
+        if isinstance(a, dict) and _txt(a.get("id")) and (_txt(a.get("name")) or _origin(a)):
             steps = []
             for s in (a.get("steps") or [])[:20]:
                 if isinstance(s, dict) and _txt(s.get("device")) in ids:
@@ -88,7 +101,7 @@ def _clean(cfg: dict) -> dict:
             typ = a.get("type")
             roles = a.get("roles") if isinstance(a.get("roles"), dict) else {}
             roles = {k: (_txt(roles.get(k)) if _txt(roles.get(k)) in ids else "") for k in ("channel", "volume")}
-            acts.append({"id": _txt(a["id"]), "name": _txt(a["name"]),
+            acts.append({"id": _txt(a["id"]), "name": _txt(a.get("name")), "origin_id": _origin(a),
                          "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps, "roles": roles,
                          "icon": a["icon"] if isinstance(a.get("icon"), str) and GUID.match(a["icon"]) else ""})
     settings = {}
@@ -97,13 +110,20 @@ def _clean(cfg: dict) -> dict:
             settings[k] = v
         elif k in NUM_SETTINGS and isinstance(v, str) and v.isdigit() and len(v) <= 6:
             settings[k] = v
+        elif (k not in BOOL_SETTINGS and k not in NUM_SETTINGS and isinstance(k, str) and SETTING_NAME.match(k)
+              and isinstance(v, str) and len(v) <= 120 and v.isprintable()):
+            settings[k] = v      # réglage présent dans le lot, valeur libre (ignoré s'il n'existe pas)
     wp = cfg.get("wallpaper")
     wallpaper = None
-    if isinstance(wp, dict):
+    if isinstance(wp, dict) and isinstance(wp.get("key"), str) and FILE_KEY.match(wp["key"]) and not wp.get("image"):
+        wallpaper = {"key": wp["key"]}
+    elif isinstance(wp, dict):
         img, thumb = wp.get("image"), wp.get("thumb")
         if (isinstance(img, str) and isinstance(thumb, str) and B64.match(img) and B64.match(thumb)
                 and 0 < len(img) <= MAX_IMAGE_B64 and 0 < len(thumb) <= MAX_IMAGE_B64):
             wallpaper = {"image": img, "thumb": thumb, "bytes": len(img) * 3 // 4}
+            if isinstance(wp.get("key"), str) and FILE_KEY.match(wp["key"]):
+                wallpaper["key"] = wp["key"]
     return {"devices": devices, "activities": acts, "settings": settings,
             "wallpaper": wallpaper, "pending": True}
 
@@ -136,8 +156,57 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hass.data[DOMAIN]["store"].async_save(data)
         connection.send_result(msg["id"], data)
 
+    lot_store = Store(hass, STORAGE_VERSION, LOT_KEY)
+    state["lot_store"] = lot_store
+    state["lot"] = await lot_store.async_load()      # lot capturé (None tant qu'aucun import)
+    state["a_servir"] = None
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/import_lot",
+                                      vol.Required("lot"): dict})
+    @websocket_api.async_response
+    async def ws_import_lot(hass, connection, msg):
+        """Importe un lot capturé (Native `HARMONY_CAPTURE=1` + Tools/USB/extraire-ressources.py).
+
+        Remplace la configuration affichée par la vue du lot ; le lot lui-même est gardé
+        tel quel, c'est lui qui sert de base à toute régénération."""
+        try:
+            lot = lotmod.lire(msg["lot"])
+        except lotmod.LotInvalide as err:
+            connection.send_error(msg["id"], "invalid_lot", str(err))
+            return
+        inventaire = lotmod.inventaire(lot)
+        if not inventaire["appareils"] and not inventaire["activites"]:
+            connection.send_error(msg["id"], "empty_lot", "aucun appareil ni activité dans ce lot")
+            return
+        state["lot"] = lot
+        await lot_store.async_save(lot)
+        state["a_servir"] = None
+        data = _clean(lotmod.vers_config(lot))
+        data["pending"] = False
+        state["data"] = data
+        await store.async_save(data)
+        connection.send_result(msg["id"], {"inventaire": inventaire, "config": data})
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/export_lot"})
+    @websocket_api.async_response
+    async def ws_export_lot(hass, connection, msg):
+        """Applique la configuration au lot et prépare les ressources à servir."""
+        if not state.get("lot"):
+            connection.send_error(msg["id"], "no_lot", "importez d'abord un lot")
+            return
+        nouveau = lotmod.appliquer(state["lot"], state["data"])
+        state["a_servir"] = lotmod.a_servir(nouveau)
+        resume = [{"uri": r["uri"], "etag": r["etag"], "octets": len(json.dumps(r["resource"]))}
+                  for r in state["a_servir"]]
+        connection.send_result(msg["id"], {"ressources": resume, "inventaire": lotmod.inventaire(nouveau),
+                                           "envoye_au_hub": False})
+
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_save)
+    websocket_api.async_register_command(hass, ws_import_lot)
+    websocket_api.async_register_command(hass, ws_export_lot)
     return True
 
 

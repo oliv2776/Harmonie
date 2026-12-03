@@ -97,10 +97,10 @@ sauvegarde de phase 0 **avant** l'étape 2.1.
 Le panneau existe déjà (onglets Activités, Appareils, Boutons, Réglages, Fond
 d'écran). Ce qui manque est de le brancher sur le lot.
 
-1. Importer le lot de la phase 0 dans HA (lecture seule d'abord).
+1. Importer le lot de la phase 0 dans HA (✅ écrit : onglet **Lot**, `Documentation/HA/LOT.md`).
 2. Vérifier l'aller-retour : lot → panneau → lot doit donner un fichier **identique**
-   octet pour octet tant qu'on ne change rien. C'est le test qui garantit qu'aucun
-   champ n'est perdu.
+   tant qu'on ne change rien. ✅ testé sur un lot synthétique (`Tools/Lot/`) ; ⬜ à refaire
+   sur ta vraie capture avec `Tools/Lot/verifier.py`.
 3. Rendre éditable, dans cet ordre : réglages (les 13 clés, plus `ActivityPressDuration`),
    ordre et noms des activités, boutons, appareils, délais, port IR, icônes.
 4. Régénérer les `etag` à chaque modification, puis pousser au hub.

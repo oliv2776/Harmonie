@@ -1,0 +1,284 @@
+"""Lot de configuration de la télécommande : lecture, édition, régénération.
+
+Le « lot » est ce que la télécommande réclame à chaque synchronisation : les
+ressources `ActivityList`, `DeviceList`, `MapList`, `ProtocolList`, `Settings`,
+`Context`. On le garde dans la forme exacte de la réponse proxy de Logitech :
+
+    {"responses": [{"uri": "harmony://Account/<id>/DeviceList",
+                    "etag": "…", "resource": {…}}, …]}
+
+C'est aussi le format de la capture que lit Harmony Full (`Modele.importer`), et
+celui que `Tools/USB/extraire-ressources.py` produit.
+
+Principe : **on ne fabrique rien de zéro**. On part d'un lot capturé et on y
+applique les changements de l'utilisateur, par identifiant (`Id-`), comme le fait
+`Modele.construireConfiguration` dans Harmony Full. Tout champ que ce module ne
+connaît pas est conservé tel quel. Garantie testée : appliquer à un lot sa propre
+vue (`vers_config`) redonne exactement le même lot.
+
+Module sans dépendance (bibliothèque standard seulement).
+"""
+from __future__ import annotations
+
+import copy
+import json
+import time
+import uuid
+from typing import Any
+
+# Icône par défaut d'une activité (identique à Harmony Full).
+ICONE_PAR_DEFAUT = "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
+PREMIER_ID_APPAREIL = 84028673
+PREMIER_ID_ACTIVITE = 54050008
+
+RESSOURCES = ("ActivityList", "DeviceList", "MapList", "ProtocolList", "Settings", "Context")
+
+
+class LotInvalide(ValueError):
+    """Le contenu n'a pas la forme d'un lot."""
+
+
+# --------------------------------------------------------------------- lecture
+
+def lire(source: str | bytes | dict) -> dict:
+    """Accepte du JSON (texte ou octets) ou un dict déjà décodé ; valide la forme."""
+    obj = json.loads(source) if isinstance(source, (str, bytes, bytearray)) else source
+    if not isinstance(obj, dict) or not isinstance(obj.get("responses"), list):
+        raise LotInvalide("clé « responses » absente")
+    for r in obj["responses"]:
+        if not isinstance(r, dict) or not isinstance(r.get("uri"), str):
+            raise LotInvalide("entrée sans « uri »")
+    return obj
+
+
+def _ressource(lot: dict, nom: str) -> tuple[int, dict] | tuple[None, None]:
+    """Première ressource dont l'URI contient `nom` (le `Context` ne vient pas de /Account/)."""
+    for i, r in enumerate(lot["responses"]):
+        res = r.get("resource")
+        if nom in r["uri"] and isinstance(res, dict):
+            return i, res
+    return None, None
+
+
+def inventaire(lot: dict) -> dict[str, int]:
+    """Ce que contient le lot : utile pour vérifier une capture avant de s'y fier."""
+    trouve = {}
+    for nom in RESSOURCES:
+        i, res = _ressource(lot, nom)
+        trouve[nom] = 0 if i is None else 1
+    _, dl = _ressource(lot, "DeviceList")
+    _, al = _ressource(lot, "ActivityList")
+    _, st = _ressource(lot, "/Settings")
+    trouve["appareils"] = len((dl or {}).get("DevicesWithFeatures", []))
+    trouve["activites"] = len((al or {}).get("Activities", []))
+    trouve["reglages"] = len((st or {}).get("Settings", []))
+    return trouve
+
+
+# ------------------------------------------------------------ vue éditable (HA)
+
+def _nom_activite(a: dict) -> str:
+    return a.get("Name") or a.get("ActivityDisplayName") or ""
+
+
+def vers_config(lot: dict) -> dict:
+    """Vue éditable du lot, dans le modèle du panneau Home Assistant.
+
+    Chaque appareil/activité garde son `origin_id` (le `Id-` d'origine) : c'est ce
+    qui permet de retrouver le bon élément à l'écriture, quelle que soit sa position.
+    """
+    devices: list[dict] = []
+    _, dl = _ressource(lot, "DeviceList")
+    protocoles: dict[int, str] = {}
+    _, pl = _ressource(lot, "ProtocolList")
+    for p in (pl or {}).get("Protocols", []):
+        if isinstance(p.get("Id-"), int) and isinstance(p.get("Name"), str):
+            protocoles[p["Id-"]] = p["Name"]
+    for dwf in (dl or {}).get("DevicesWithFeatures", []):
+        d = dwf.get("Device", {})
+        devices.append({
+            "id": f"d{d.get('Id-')}",
+            "origin_id": d.get("Id-"),
+            "name": d.get("Name") or "",
+            "maker": d.get("Manufacturer") or "",
+            "model": d.get("ModelNumber") or "",
+            "commands": [{"name": c.get("Name", ""), "keycode": c.get("KeyCode", ""),
+                          "protocol": protocoles.get(c.get("ProtocolId"), "")}
+                         for c in dwf.get("Commands", []) if isinstance(c, dict)],
+        })
+    activities: list[dict] = []
+    _, al = _ressource(lot, "ActivityList")
+    for a in (al or {}).get("Activities", []):
+        activities.append({
+            "id": f"a{a.get('Id-')}",
+            "origin_id": a.get("Id-"),
+            "name": _nom_activite(a),
+            "type": a.get("Type"),
+            "icon": a.get("Icon") or "",
+        })
+    settings: dict[str, str] = {}
+    _, st = _ressource(lot, "/Settings")
+    for s in (st or {}).get("Settings", []):
+        if isinstance(s.get("Name"), str):
+            v = s.get("DefaultValue")
+            settings[s["Name"]] = "" if v is None else str(v)
+    return {"devices": devices, "activities": activities, "settings": settings,
+            "wallpaper": {"key": settings.get("BackgroundImage", "")} if settings.get("BackgroundImage") else None}
+
+
+# ------------------------------------------------------------------ application
+
+def _maintenant_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _set(d: dict, cle: str, valeur: Any) -> None:
+    """Écrit seulement si la valeur diffère de ce que `vers_config` en a montré
+    (absent ou nul = chaîne vide) : sans changement, on ne touche à rien."""
+    if (d.get(cle) or "") != (valeur or ""):
+        d[cle] = valeur
+
+
+def appliquer(lot: dict, cfg: dict) -> dict:
+    """Retourne un NOUVEAU lot avec les changements de `cfg` ; `lot` n'est pas modifié.
+
+    - appareil/activité présent dans le lot mais absent de `cfg` : retiré ;
+    - présent des deux côtés (même `origin_id`) : seuls les champs modifiés changent ;
+    - sans `origin_id` : ajouté, avec un identifiant neuf (une activité est clonée
+      d'une activité valide, seule forme que la télécommande accepte) ;
+    - réglage : seule la valeur par défaut change, et seulement si le réglage existe.
+    """
+    out = copy.deepcopy(lot)
+
+    # -- appareils
+    i, dl = _ressource(out, "DeviceList")
+    if dl is not None and isinstance(dl.get("DevicesWithFeatures"), list):
+        voulus = {d["origin_id"]: d for d in cfg.get("devices", []) if isinstance(d.get("origin_id"), int)}
+        restants = []
+        for dwf in dl["DevicesWithFeatures"]:
+            dev = dwf.get("Device", {})
+            nouveau = voulus.get(dev.get("Id-"))
+            if nouveau is None:
+                continue
+            _set(dev, "Name", nouveau.get("name", dev.get("Name")))
+            _set(dev, "Manufacturer", nouveau.get("maker", dev.get("Manufacturer")))
+            _set(dev, "ModelNumber", nouveau.get("model", dev.get("ModelNumber")))
+            dwf["Device"] = dev
+            _appliquer_commandes(dwf, nouveau.get("commands"))
+            restants.append(dwf)
+        # le prochain identifiant doit dépasser TOUS ceux du lot d'origine
+        tous = [x.get("Device", {}).get("Id-") for x in lot_liste(lot, "DeviceList", "DevicesWithFeatures")]
+        suivant = max([x for x in tous if isinstance(x, int)] or [PREMIER_ID_APPAREIL - 1]) + 1
+        for d in cfg.get("devices", []):
+            if isinstance(d.get("origin_id"), int):
+                continue
+            restants.append({
+                "Commands": [{"Name": c["name"], "KeyCode": c.get("keycode", ""), "IsLearned": False}
+                             for c in d.get("commands", []) if c.get("name")],
+                "Device": {"Name": d.get("name") or f"{d.get('maker', '')} {d.get('model', '')}".strip(),
+                           "Manufacturer": d.get("maker", ""), "ModelNumber": d.get("model", ""),
+                           "Id-": suivant},
+                "DeviceFeatures": [],
+            })
+            suivant += 1
+        dl["DevicesWithFeatures"] = restants
+
+    # -- activités
+    i, al = _ressource(out, "ActivityList")
+    if al is not None and isinstance(al.get("Activities"), list):
+        voulues = {a["origin_id"]: a for a in cfg.get("activities", []) if isinstance(a.get("origin_id"), int)}
+        restantes = []
+        for a in al["Activities"]:
+            nouvelle = voulues.get(a.get("Id-"))
+            if nouvelle is None:
+                continue
+            if nouvelle.get("name", _nom_activite(a)) != _nom_activite(a):
+                a["Name"] = nouvelle["name"]
+            if nouvelle.get("type") is not None and nouvelle["type"] != a.get("Type"):
+                a["Type"] = nouvelle["type"]
+            icone = nouvelle.get("icon") or ""
+            if icone and icone != (a.get("Icon") or ""):
+                a["Icon"] = icone
+            restantes.append(a)
+        modele = restantes[0] if restantes else None
+        tous = [x.get("Id-") for x in lot_liste(lot, "ActivityList", "Activities")]
+        suivant = max([x for x in tous if isinstance(x, int)] or [PREMIER_ID_ACTIVITE - 1]) + 1
+        for a in cfg.get("activities", []):
+            if isinstance(a.get("origin_id"), int) or modele is None:
+                continue
+            clone = copy.deepcopy(modele)
+            clone["Id-"] = suivant
+            suivant += 1
+            clone["Name"] = a.get("name", "")
+            clone["ActivityDisplayName"] = None
+            if a.get("type") is not None:
+                clone["Type"] = a["type"]
+            clone["Icon"] = a.get("icon") or ICONE_PAR_DEFAUT
+            clone["ImageKey"] = None
+            clone["BaseImageUri"] = None
+            clone["ActivityOrder"] = max([x.get("ActivityOrder", 0) for x in restantes] or [0]) + 1
+            ms = _maintenant_ms()
+            clone["DateCreated"] = clone["DateModified"] = f"/Date({ms}+0000)/"
+            clone["IsDefault"] = False
+            restantes.append(clone)
+        al["Activities"] = restantes
+
+    # -- réglages
+    i, st = _ressource(out, "/Settings")
+    if st is not None and isinstance(st.get("Settings"), list):
+        voulus = {k: v for k, v in (cfg.get("settings") or {}).items() if isinstance(k, str)}
+        for s in st["Settings"]:
+            nom = s.get("Name")
+            if nom in voulus and str(voulus[nom]) != ("" if s.get("DefaultValue") is None else str(s["DefaultValue"])):
+                s["DefaultValue"] = str(voulus[nom])
+        cle = (cfg.get("wallpaper") or {}).get("key") if isinstance(cfg.get("wallpaper"), dict) else None
+        actuel = next((s.get("DefaultValue") for s in st["Settings"] if s.get("Name") == "BackgroundImage"), None)
+        if cle and cle != actuel:
+            for s in st["Settings"]:
+                if s.get("Name") == "BackgroundImage":
+                    s["Values"] = [cle]
+                    s["DefaultValue"] = cle
+                elif s.get("Name") == "UserImages":
+                    valeurs = list(s.get("Values") or [])
+                    if cle not in valeurs:
+                        s["Values"] = valeurs + [cle]
+    return out
+
+
+def lot_liste(lot: dict, ressource: str, cle: str) -> list:
+    _, res = _ressource(lot, ressource)
+    return list((res or {}).get(cle, []))
+
+
+def _appliquer_commandes(dwf: dict, voulues: list | None) -> None:
+    """Commandes d'un appareil existant : retire, ajoute, met à jour le code ; le reste
+    (ProtocolId, IsLearned, …) des commandes conservées n'est pas touché."""
+    if voulues is None:
+        return
+    par_nom = {c["name"]: c for c in voulues if isinstance(c, dict) and c.get("name")}
+    gardees = []
+    for c in dwf.get("Commands", []):
+        v = par_nom.pop(c.get("Name"), None)
+        if v is None:
+            continue
+        if v.get("keycode") and v["keycode"] != c.get("KeyCode") \
+                and not str(c.get("KeyCode") or "").startswith(v["keycode"]):   # garde-fou : code tronqué
+            c["KeyCode"] = v["keycode"]
+        gardees.append(c)
+    for nom, v in par_nom.items():     # nouvelles commandes
+        gardees.append({"Name": nom, "KeyCode": v.get("keycode", ""), "IsLearned": False})
+    dwf["Commands"] = gardees
+
+
+# --------------------------------------------------------------------- service
+
+def nouvel_etag() -> str:
+    """Un etag neuf à chaque synchronisation, comme Harmony Full : la télécommande
+    mémorise celui de la version qu'elle a appliquée."""
+    return str(uuid.uuid4())
+
+
+def a_servir(lot: dict) -> list[dict]:
+    """Les ressources prêtes à être servies, avec un etag neuf chacune."""
+    return [{"uri": r["uri"], "etag": nouvel_etag(), "resource": r["resource"]}
+            for r in lot["responses"] if isinstance(r.get("resource"), dict)]

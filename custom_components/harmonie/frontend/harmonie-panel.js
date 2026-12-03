@@ -27,7 +27,8 @@ const BOOLS = { TwelveHourClock: "Horloge 12 heures", IsWiFiEnabled: "Wi-Fi", Sc
   EditLock: "Verrouillage de l'édition", HapticFlag: "Retour haptique", AccelFlag: "Capteur de mouvement",
   TimeZoneFlag: "Fuseau horaire automatique" };
 const NUMS = { ScreenBrightness: "Luminosité de l'écran", KeyBrightness: "Luminosité des touches",
-  ScreenTimeout: "Délai d'extinction de l'écran", HapticEffect: "Effet haptique" };
+  ScreenTimeout: "Délai d'extinction de l'écran", HapticEffect: "Effet haptique",
+  ActivityPressDuration: "Durée d'appui pour lancer une activité" };
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 function h(tag, attrs = {}, ...kids) {
@@ -100,7 +101,7 @@ class HarmoniePanel extends HTMLElement {
     const root = this.shadowRoot; root.replaceChildren();
     root.append(h("style", {}, CSS));
     if (!this._cfg) { root.append(h("p", { class: "mut" }, this._err || "Chargement…")); return; }
-    const TABS = [["activites", "Activités"], ["appareils", "Appareils"], ["boutons", "Boutons"], ["reglages", "Réglages"], ["fond", "Fond d'écran"]];
+    const TABS = [["activites", "Activités"], ["appareils", "Appareils"], ["boutons", "Boutons"], ["reglages", "Réglages"], ["fond", "Fond d'écran"], ["lot", "Lot"]];
     const tabs = h("nav", { class: "tabs" }, ...TABS.map(([k, l]) =>
       h("button", { class: this._tab === k ? "on" : "", onclick: () => { this._tab = k; this._render(); } }, l)));
     const head = h("header", {}, h("h1", {}, "Harmony", this._local ? h("small", {}, "  · aperçu, données locales à ce navigateur") : null),
@@ -112,7 +113,7 @@ class HarmoniePanel extends HTMLElement {
     root.append(head, tabs);
     if (this._err) root.append(h("p", { class: "err", role: "alert" }, this._err));
     root.append({ activites: () => this._activities(), appareils: () => this._devices(), boutons: () => this._buttons(),
-      reglages: () => this._settings(), fond: () => this._wallpaper() }[this._tab]());
+      reglages: () => this._settings(), fond: () => this._wallpaper(), lot: () => this._lot() }[this._tab]());
   }
 
   // ----- Activités : nom, type (donc icône), séquence d'étapes appareil + commande
@@ -426,7 +427,47 @@ class HarmoniePanel extends HTMLElement {
       i.addEventListener("change", () => { if (i.value !== "") S[k] = String(Math.max(0, Math.floor(+i.value))); else delete S[k]; this._save(); });
       items.push(h("div", { class: "set" }, h("b", {}, l), h("small", {}, k), h("div", { class: "inl" }, i, S[k] != null ? reset(k) : null)));
     }
+    for (const k of Object.keys(S).filter(k => !(k in BOOLS) && !(k in NUMS) && k !== "BackgroundImage" && k !== "UserImages").sort()) {
+      const t = h("input", { type: "text", maxlength: 120, value: S[k], "aria-label": k });
+      t.addEventListener("change", () => { S[k] = t.value; this._save(); });
+      items.push(h("div", { class: "set" }, h("b", {}, k), h("small", {}, "réglage lu dans le lot"), t));
+    }
     return h("div", {}, h("p", { class: "mut" }, "La télécommande ne renvoie jamais ses réglages : seuls ceux que tu modifies ici seront imposés. Les plages de valeurs (luminosité, délai) ne sont pas encore vérifiées sur le matériel."), h("div", { class: "grid" }, ...items));
+  }
+
+  // ----- Lot : la configuration capturée sert de base ; on y applique les changements
+  _lot() {
+    const L = this._lotState = this._lotState || {};
+    const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Choisir un lot (responses.json)" });
+    file.addEventListener("change", async () => {
+      const f = file.files[0]; if (!f) return;
+      L.msg = ""; L.err = "";
+      try {
+        if (f.size > 3_500_000) throw new Error("fichier trop gros (3,5 Mo maximum)");
+        const lot = JSON.parse(await f.text());
+        const r = await this._hass.callWS({ type: "harmonie/import_lot", lot });
+        this._cfg = migrate(r.config); this._snap = JSON.stringify(this._cfg);
+        const i = r.inventaire; L.inv = i;
+        L.msg = `Lot importé : ${i.appareils} appareil(s), ${i.activites} activité(s), ${i.reglages} réglage(s).`;
+      } catch (e) { L.err = "Import impossible : " + (e.message || e.code || e); }
+      this._render();
+    });
+    const gen = h("button", { class: "pri", disabled: this._local || !L.inv, onclick: async () => {
+      L.err = ""; L.msg = "";
+      try { L.out = await this._hass.callWS({ type: "harmonie/export_lot" }); L.msg = "Ressources générées."; }
+      catch (e) { L.err = "Génération impossible : " + (e.message || e.code || e); }
+      this._render(); } }, "Générer les ressources");
+    const kb = n => (n / 1024).toFixed(1) + " Ko";
+    return h("section", { class: "card wide" },
+      h("p", { class: "mut" }, "Le lot est la configuration capturée (fichier responses.json produit par Tools/USB/extraire-ressources.py). Il sert de base : appareils, activités et réglages y sont modifiés par identifiant, tout le reste est conservé tel quel."),
+      this._local ? h("p", { class: "warn" }, "Disponible seulement dans Home Assistant.") : null,
+      h("label", {}, "Importer un lot", file),
+      L.msg ? h("p", { role: "status" }, L.msg) : null,
+      L.err ? h("p", { class: "err", role: "alert" }, L.err) : null,
+      h("div", { class: "inl" }, gen),
+      L.out ? h("div", {}, h("h3", {}, "Ressources prêtes"),
+        ...L.out.ressources.map(r => h("p", { class: "mut" }, r.uri.replace(/^harmony:\/\//, "") + " · " + kb(r.octets))),
+        h("p", { class: "warn" }, "Pas encore envoyées au hub : l'envoi et le service radio ne sont pas implémentés.")) : null);
   }
 
   // ----- Fond d'écran : 240×320 + vignette 60×80, quantifié pour rester léger
