@@ -1,0 +1,5 @@
+{
+  "_note": "Exemple : à remplacer par le catalogue généré depuis les bases IR publiques (voir Documentation/HA/ARCHITECTURE-CONFIG.md).",
+  "Exemple Marque A": {"Téléviseur": ["Modèle 1", "Modèle 2"], "Barre de son": ["Modèle 3"]},
+  "Exemple Marque B": {"Console": ["Modèle 4"], "Lecteur": ["Modèle 5"]}
+}
