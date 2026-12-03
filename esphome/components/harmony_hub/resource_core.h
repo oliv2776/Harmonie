@@ -266,6 +266,14 @@ static bool resTraiter(const uint8_t *j, size_t nj, const char *idBrut, uint32_t
     return true;
   }
 
+  // Ressource non chargee mais deja detenue par la telecommande (elle envoie son etag) :
+  // « inchangee » plutot que 404, qui arreterait la synchronisation. Cas de CapabilityList,
+  // venue du cloud Logitech et absente des lots de l'app.
+  if ((!e || !e->pret) && *etag) {
+    snprintf(resDerniereAction, sizeof(resDerniereAction), "get304");
+    resReponseCode(idBrut, "304", etag, hetag, ack, type, compteur);
+    return true;
+  }
   if (!e || !e->pret) {
     snprintf(resDerniereAction, sizeof(resDerniereAction), "get404");
     resReponseCode(idBrut, "404", nullptr, nullptr, ack, type, compteur);

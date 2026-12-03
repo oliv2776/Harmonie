@@ -904,6 +904,7 @@ static void resCommande(const char *cmd, char *args) {
   } else if (strcmp(cmd, "RES_END") == 0) {
     RES_VERROU();
     const bool ok = args && resFin(args);
+    if (ok) ++hotVersionConfig;   // connect.statedigest annonce une nouvelle version
     RES_DEVERROU();
     resRepondre("end", args, ok);
   } else if (strcmp(cmd, "RES_LIST") == 0) {

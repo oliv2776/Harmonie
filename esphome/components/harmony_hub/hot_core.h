@@ -44,6 +44,12 @@ static size_t hotLong = 0;
 static bool hotEnCours = false;
 static uint8_t hotIdxAttendu = 0;   // index (4 bits) du prochain fragment de suite
 static uint16_t hotDoublons = 0;
+// Version de configuration annoncee par connect.statedigest : augmentee a chaque ressource chargee.
+static uint32_t hotVersionConfig = 100;
+#ifndef HARMONIE_DISCOVERY_URI
+// Forme enregistree par la telecommande (fixUriIfNeeded ajoute /Discovery/Discovery.svc).
+#define HARMONIE_DISCOVERY_URI HARMONIE_DISCOVERY_SERVER "/Discovery/Discovery.svc"
+#endif
 static uint8_t hotSeqDistant = 0;
 static uint8_t hotJson[2048];
 static void hotEmettreIR(const uint8_t *b, size_t n);
@@ -95,6 +101,19 @@ static size_t hotFinJson(const uint8_t *s, size_t n) {
 /// Construit et met en file la reponse {"id":<id>,"code":200,...}.
 /// `donnees` : objet JSON du champ "data" (par defaut vide). Au plus ~290 octets : au-dela,
 /// la reponse depasserait 16 fragments et l'index de fragment (4 bits) reboucle.
+static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z, size_t nz);
+/// Etat du hub pour connect.statedigest (voir luadraws/hops/resync.lua, checkStateVersion).
+static const char *hotDigest() {
+  static char digest[300];
+  snprintf(digest, sizeof(digest),
+           "{\"errorCode\":\"200\",\"stateVersion\":%lu,\"configVersion\":%lu,\"contentVersion\":%lu,"
+           "\"isSetupComplete\":true,\"mode\":3,\"accountId\":\"%s\",\"discoveryServer\":\"%s\","
+           "\"hubSwVersion\":\"4.15.600\",\"syncStatus\":0}",
+           static_cast<unsigned long>(hotVersionConfig), static_cast<unsigned long>(hotVersionConfig),
+           static_cast<unsigned long>(hotVersionConfig), HOT_PROVISION_DEFAUT.accountId, HARMONIE_DISCOVERY_URI);
+  return digest;
+}
+
 static void hotRepondre(const char *idBrut, uint32_t type, uint32_t compteur,
                         const char *donnees = "{}") {
   static char json[360];   // statique : evite de charger la pile de la tache radio
@@ -106,7 +125,13 @@ static void hotRepondre(const char *idBrut, uint32_t type, uint32_t compteur,
   }
   static uint8_t z[380];
   const size_t nz = hotZlibStocke(z, reinterpret_cast<const uint8_t *>(json), static_cast<uint16_t>(nj));
+  hotEmettreCharge(type, compteur, z, nz);
+}
+
+/// Emet un objet-reponse dont la charge est deja prete (zlib ou octets bruts).
+static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z, size_t nz) {
   static uint8_t flux[420];
+  if (nz > 380) return;
   size_t k = 0;
   k += hotVarint(flux + k, hotSeqDistant);         // acquitte l'objet recu
   k += hotVarint(flux + k, nz);
@@ -154,6 +179,35 @@ static void hotTraiterObjet() {
   if (ver > 512 && !hotLireVarint(hotBuf, hotLong, i, compteur)) return;
   if (i + lg > hotLong) {
     Serial.println(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"objet tronque\"}"));
+    return;
+  }
+  // Objets de type 0 : 1 ou 2 octets bruts (pas de zlib ; CRC verifie sur ces octets), emis
+  // en mode hub (« surface ») et repetes jusqu'a obtenir une reponse. Sans reponse, la
+  // telecommande ne passe pas a l'objet suivant (ex. connect.statedigest apres setup.sync).
+  // Ce sont les requetes hbus « optimisees » de la telecommande (hal, hot_hbus_optimized.c) :
+  // 1er octet = 0..3 control.button?press/hold/release/fire, 4 connect.statedigest?get,
+  // 5 harmony.engine?getEventQueueCount. Reponse : type 0x80, meme compteur, charge brute
+  // 0x80 suivie du JSON de "data" (json_loadb cote hal) ; 0x81 = erreur.
+  if (type == 0 && lg <= 16) {
+    Serial.print(F("{\"event\":\"HUB_BRUT\",\"compteur\":"));
+    Serial.print(compteur);
+    Serial.print(F(",\"hex\":\""));
+    for (size_t q = 0; q < lg; ++q) {
+      if (hotBuf[i + q] < 16) Serial.print('0');
+      Serial.print(hotBuf[i + q], HEX);
+    }
+    Serial.println(F("\"}"));
+    static uint8_t rep[384];
+    const char *j = "{}";
+    if (hotBuf[i] == 4) j = hotDigest();
+    else if (hotBuf[i] == 5) j = "{\"code\":\"0\"}";
+    const size_t nj = strnlen(j, sizeof(rep) - 2);
+    rep[0] = 0x80;
+    memcpy(rep + 1, j, nj);
+    Serial.print(F("{\"event\":\"HUB_BRUT_REP\",\"json\":"));
+    Serial.print(j);
+    Serial.println(F("}"));
+    hotEmettreCharge(type, compteur, rep, nj + 1);
     return;
   }
   // decompresseur statique : tinfl_decompress_mem_to_mem le placerait sur la
@@ -216,7 +270,10 @@ static void hotTraiterObjet() {
     Serial.print(resDerniereAction);
     Serial.print(F("\",\"trames\":"));
     Serial.print(static_cast<unsigned long>(hotOut.trames()));
-    Serial.println('}');
+    Serial.print(F(",\"requete\":\""));
+    for (size_t q = 0; q < nj && q < 220; ++q)   // pour savoir quelle ressource est demandee
+      Serial.print(hotJson[q] == '"' ? '\'' : static_cast<char>(hotJson[q]));
+    Serial.println(F("\"}"));
     return;
   }
   // Écran « Synchroniser » de la télécommande (luadraws/appscommon/syncwifi.lua, firmware 4.15.330) :
@@ -229,6 +286,7 @@ static void hotTraiterObjet() {
     static const char CLE_WIFI[] = "\"wifi.status\"";
     static const char CLE_FW[] = "setup.firmware?check";
     static const char CLE_SYNC[] = "\"setup.sync\"";
+    static const char CLE_DIGEST[] = "connect.statedigest?get";
     if (memmem(hotJson, nj, CLE_WIFI, sizeof(CLE_WIFI) - 1)) {
       donnees = "{\"wlan\":{\"ssid\":\"harmonie\",\"status\":\"connected\",\"gateway\":\"192.168.1.1\"},"
                 "\"servers\":{\"harmonie\":{\"address\":\"192.168.1.2\",\"http\":true,\"https\":true}}}";
@@ -237,6 +295,13 @@ static void hotTraiterObjet() {
                 "\"hub\":{\"data\":{\"status\":0}}}";
     } else if (memmem(hotJson, nj, CLE_SYNC, sizeof(CLE_SYNC) - 1)) {
       donnees = "{\"errorCode\":\"200\"}";
+    } else if (memmem(hotJson, nj, CLE_DIGEST, sizeof(CLE_DIGEST) - 1)) {
+      // Etat du hub (luadraws/juniper/resync.lua, checkStateVersion puis performResync) :
+      // stateVersion obligatoire avec errorCode 200 ; isSetupComplete vrai, sinon pas de synchro ;
+      // syncProvision exige le meme accountId et discoveryServer que la telecommande et mode == 3 ;
+      // syncFirmware exige le meme numero majeur de logiciel (4.x).
+      // La version change a chaque chargement de ressources : la telecommande retelecharge.
+      donnees = hotDigest();
     }
   }
   hotRepondre(idBrut, type, compteur, donnees);
