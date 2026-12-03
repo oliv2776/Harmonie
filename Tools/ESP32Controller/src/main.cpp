@@ -722,6 +722,7 @@ static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t r
 }
 static void harmony_on_cmd(const uint8_t *json, size_t n) { (void) json; (void) n; }
 
+#define HARMONIE_CORE_CONTEXT
 #include "unifying_core.h"
 #include "hot_core.h"
 

@@ -13,6 +13,9 @@
 //    ack = seq du dernier objet recu de l'autre cote ; une reponse porte
 //    type|0x80 et le compteur de la requete (hal: hot_send_data_wait_reply).
 #pragma once
+// ESPHome inclut d'office tous les .h d'un composant dans esphome.h (main.cpp) : ce fichier ne
+// compile que dans le contexte de harmony_hub.cpp (ou du contrôleur), qui définissent ce symbole.
+#ifdef HARMONIE_CORE_CONTEXT
 // tinfl/tdefl : « miniz.h » selon le SDK (ESP-IDF récent), « rom/miniz.h » sinon (Arduino/IDF 4.x).
 #if defined(__has_include)
 #  if __has_include("miniz.h")
@@ -326,3 +329,4 @@ static void hotReprendreLiaison() {
   snprintf(arg, sizeof(arg), "0x%010llX,%u", static_cast<unsigned long long>(a), c);
   startHubLink(arg);
 }
+#endif  // HARMONIE_CORE_CONTEXT

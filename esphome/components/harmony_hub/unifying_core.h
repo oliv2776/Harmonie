@@ -12,6 +12,9 @@
 // Sources : RoganDawes/LOGITacker (pairing_parser, processor_pair_device) et
 // Tsaukpaetra/esp32-universal-input-device (ludevice::pair).
 #pragma once
+// ESPHome inclut d'office tous les .h d'un composant dans esphome.h (main.cpp) : ce fichier ne
+// compile que dans le contexte de harmony_hub.cpp (ou du contrôleur), qui définissent ce symbole.
+#ifdef HARMONIE_CORE_CONTEXT
 
 bool hubPairMode = false;
 static void hotMemoriserLiaison(uint64_t adresse, uint8_t canal);
@@ -353,3 +356,4 @@ static void aqVider() {
   radio.flush_tx();
   Serial.println(F("{\"event\":\"ACKQ_VIDE\"}"));
 }
+#endif  // HARMONIE_CORE_CONTEXT
