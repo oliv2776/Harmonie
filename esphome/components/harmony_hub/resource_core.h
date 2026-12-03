@@ -309,6 +309,24 @@ static bool resTraiter(const uint8_t *j, size_t nj, const char *idBrut, uint32_t
     resReponseCode(idBrut, "304", e->etag, e->hetag, ack, type, compteur);
     return true;
   }
+  // ActivityList, DeviceList, MapList et CapabilityList : la telecommande ignore « resource »
+  // dans cette reponse et prend le contenu de hot.1.data.resource, demande juste apres
+  // (sync.lua, getResourceFromHub : data.resource = nil si la ressource est dans resourceList).
+  // On n'envoie donc que l'en-tete : DeviceList (~200 trames) ne voyage plus qu'une fois, la
+  // telecommande n'accordant que 5 s a chaque reponse.
+  if (!strcmp(nom, "ActivityList") || !strcmp(nom, "DeviceList") || !strcmp(nom, "MapList") ||
+      !strcmp(nom, "CapabilityList")) {
+    char court[sizeof(resTampon.debut)];
+    const int nc = snprintf(court, sizeof(court),
+                            "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":{\"code\":\"200\",\"etag\":\"%s\","
+                            "\"hetag\":\"%s\",\"maxAge\":%lu,\"resource\":{}}}",
+                            idBrut, e->etag, e->hetag, static_cast<unsigned long>(e->maxAge));
+    if (nc > 0 && static_cast<size_t>(nc) < sizeof(court) &&
+        resAssembler(court, nullptr, "", ack, type, compteur)) {
+      snprintf(resDerniereAction, sizeof(resDerniereAction), "getEntete");
+      return true;
+    }
+  }
   char debut[sizeof(resTampon.debut)];
   const int n = snprintf(debut, sizeof(debut),
                          "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":{\"code\":\"200\",\"etag\":\"%s\","
