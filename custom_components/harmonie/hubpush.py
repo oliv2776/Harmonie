@@ -17,6 +17,18 @@ MAX_RESSOURCES = 12
 
 
 
+
+def _sans_null(v):
+    """Retire les membres à null, comme le fait la télécommande quand elle décode puis réécrit
+    une ressource reçue en USB (une table Lua ne garde pas les valeurs nil). Par radio, elle
+    enregistre les octets du hub tels quels : DeviceList et MapList, avec leurs centaines de
+    null, faisaient échouer le redémarrage de son moteur (« unable to restart harmony engine »)."""
+    if isinstance(v, dict):
+        return {k: _sans_null(x) for k, x in v.items() if x is not None}
+    if isinstance(v, list):
+        return [_sans_null(x) for x in v]
+    return v
+
 def _int32(v: int) -> int:
     """Les actions ESPHome n'acceptent que des entiers signés 32 bits ; le hub
     reconvertit en non signé (static_cast<uint32_t>)."""
@@ -35,7 +47,7 @@ def nom_ressource(uri: str) -> str:
 
 def preparer(ressource: dict, max_age: int = 60) -> dict:
     """uri/etag/resource -> description poussable (compression + empreintes)."""
-    brut = json.dumps(ressource["resource"], separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    brut = json.dumps(_sans_null(ressource["resource"]), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     c = zlib.compressobj(9, zlib.DEFLATED, -15)
     d = c.compress(brut) + c.flush(zlib.Z_SYNC_FLUSH)
     if len(d) > MAX_DEFLATE:
