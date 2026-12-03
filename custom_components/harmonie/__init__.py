@@ -24,7 +24,8 @@ from .const import (DOMAIN, MAX_ACTIVITIES, MAX_DEVICES, MAX_TEXT, STORAGE_KEY,
                     STORAGE_VERSION, URL_BASE)
 
 LOT_KEY = "harmonie.lot"
-EMPTY = {"devices": [], "activities": [], "settings": {}, "wallpaper": None, "pending": False}
+MAX_WALLPAPERS = 6
+EMPTY = {"devices": [], "activities": [], "settings": {}, "wallpaper": None, "wallpapers": [], "pending": False}
 
 ACTIVITY_TYPES = {1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 BOOL_SETTINGS = {"TwelveHourClock", "IsWiFiEnabled", "ScreenLockFlag", "EditLock",
@@ -125,8 +126,17 @@ def _clean(cfg: dict) -> dict:
             wallpaper = {"image": img, "thumb": thumb, "bytes": len(img) * 3 // 4}
             if isinstance(wp.get("key"), str) and FILE_KEY.match(wp["key"]):
                 wallpaper["key"] = wp["key"]
+    galerie = []
+    for w in (cfg.get("wallpapers") or [])[:MAX_WALLPAPERS]:
+        if (isinstance(w, dict) and isinstance(w.get("image"), str) and isinstance(w.get("thumb"), str)
+                and B64.match(w["image"]) and B64.match(w["thumb"])
+                and 0 < len(w["image"]) <= MAX_IMAGE_B64 and 0 < len(w["thumb"]) <= MAX_IMAGE_B64):
+            g = {"image": w["image"], "thumb": w["thumb"], "bytes": len(w["image"]) * 3 // 4}
+            if isinstance(w.get("name"), str):
+                g["name"] = w["name"][:60]
+            galerie.append(g)
     return {"devices": devices, "activities": acts, "settings": settings,
-            "wallpaper": wallpaper, "pending": True}
+            "wallpaper": wallpaper, "wallpapers": galerie, "pending": True}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

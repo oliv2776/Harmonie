@@ -58,6 +58,14 @@ class Tests(unittest.TestCase):
         cfg = harmonie._clean({"devices": [], "activities": [], "wallpaper": {"key": "../x"}})
         self.assertIsNone(cfg["wallpaper"])
 
+    def test_galerie_de_fonds_limitee_a_six(self):
+        w = {"image": "QUJD", "thumb": "QUJD", "name": "x" * 90}
+        cfg = harmonie._clean({"devices": [], "activities": [], "wallpapers": [dict(w) for _ in range(9)] + [{"image": "!!", "thumb": "QUJD"}]})
+        self.assertEqual(len(cfg["wallpapers"]), 6)
+        self.assertEqual(len(cfg["wallpapers"][0]["name"]), 60)
+        cfg = harmonie._clean({"devices": [], "activities": [], "wallpapers": [{"image": "!!", "thumb": "QUJD"}, "x", None]})
+        self.assertEqual(cfg["wallpapers"], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

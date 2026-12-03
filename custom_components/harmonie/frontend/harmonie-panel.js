@@ -51,6 +51,8 @@ function icon(name, size = 26) {
 }
 function migrate(c) {
   c.settings = c.settings || {}; c.wallpaper = c.wallpaper || null;
+  c.wallpapers = (c.wallpapers || []).filter(w => w && w.image).slice(0, MAX_WP);
+  if (c.wallpaper && c.wallpaper.image && !c.wallpapers.some(w => w.image === c.wallpaper.image)) c.wallpapers.unshift(c.wallpaper), c.wallpapers.length = Math.min(c.wallpapers.length, MAX_WP);
   c.devices.forEach(d => { d.commands = (d.commands || []).map(x => typeof x === "string" ? { name: x, keycode: "" } : x); d.inputs = d.inputs || []; d.power = d.power || {}; });
   c.activities.forEach(a => {
     if (!a.steps) a.steps = (a.devices || []).map(id => ({ device: id, command: "Power" }));
@@ -271,12 +273,10 @@ class HarmoniePanel extends HTMLElement {
               this._cfg.activities.forEach(a => a.steps = a.steps.filter(s => s.device !== d.id)); this._save(); } }, "Supprimer"))));
     });
     const head = h("div", { class: "dhead" }, h("h2", {}, "Mes appareils ", h("small", {}, "(" + this._cfg.devices.length + ")")),
-      this._adding ? null : h("div", { class: "inl" },
-        h("button", { class: "pri", onclick: () => { this._adding = true; this._render(); } }, "Ajouter un appareil"),
-        h("button", { class: "pri", onclick: () => { this._adding = "ha"; this._render(); } }, "Ajouter une entité Home Assistant")));
+      this._adding ? null : h("button", { class: "pri", onclick: () => { this._adding = true; this._addTab = this._addTab || "ir"; this._render(); } }, "+ Ajouter un appareil"));
     return h("div", { class: "split" }, h("div", { class: "dcol" }, head,
       cards.length ? h("div", { class: "dgrid" }, ...cards) : h("p", { class: "mut" }, "Aucun appareil. Ajoute une télé, un lecteur ou une lumière.")),
-      this._adding === "ha" ? this._addHaDevice() : this._adding ? this._addDevice() : this._cfg.devices.find(x => x.id === this._editDev) ? this._devEditor(this._cfg.devices.find(x => x.id === this._editDev)) : null);
+      this._adding ? this._addDialog() : this._cfg.devices.find(x => x.id === this._editDev) ? this._devEditor(this._cfg.devices.find(x => x.id === this._editDev)) : null);
   }
   _devEditor(d) {
     const isHa = d.type === "ha", save = () => this._save(), p = d.power = d.power || {};
@@ -354,9 +354,9 @@ class HarmoniePanel extends HTMLElement {
     const q = h("input", { value: F.q, placeholder: "Chercher (ex. salon, lampe)", "aria-label": "Chercher une entité" });
     q.addEventListener("input", () => { F.q = q.value; fill(); });
     fill();
-    if (!all.length) return h("section", { class: "card wide" }, h("h3", {}, "Entités Home Assistant"), h("p", { class: "mut" }, "Aucune entité disponible (Home Assistant non joint)."),
+    if (!all.length) return h("div", { class: "pick" }, h("p", { class: "mut" }, "Aucune entité disponible (Home Assistant non joint)."),
       h("button", { class: "danger", onclick: () => { this._adding = false; this._render(); } }, "Annuler"));
-    return h("section", { class: "card wide" }, h("h3", {}, "Entités Home Assistant"), q,
+    return h("div", { class: "pick" }, q,
       h("small", {}, "Pièce"), h("div", { class: "chips" }, chip("Toutes", !F.area, () => set("area", "")), ...areas.map(([id, n]) => chip(n, F.area === (id || "__none"), () => set("area", id || "__none")))),
       h("small", {}, "Type"), h("div", { class: "chips" }, chip("Tous", !F.dom, () => set("dom", "")), ...doms.map(d => chip(HA_DOM[d], F.dom === d, () => set("dom", d)))),
       box, h("div", { class: "wnav" }, h("button", { class: "danger", onclick: () => { this._adding = false; this._haf = null; this._render(); } }, "Annuler"), btn));
@@ -371,40 +371,48 @@ class HarmoniePanel extends HTMLElement {
       commands: C.map(c => ({ name: c, keycode: "ha:" + dom + "." + svc[c] })), inputs: [],
       power: { type: off ? "discrete" : "", on: on ? [on] : [], off: off ? [off] : [], toggle: C.includes("Basculer") ? ["Basculer"] : [] } };
   }
+  _addDialog() {
+    const tab = (k, l) => h("button", { class: "chip" + (this._addTab === k ? " on" : ""), onclick: () => { this._addTab = k; this._render(); } }, l);
+    const body = this._addTab === "ha" ? this._addHaDevice() : this._addDevice();
+    return h("section", { class: "card wide add" }, h("h3", {}, "Ajouter un appareil"),
+      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)")), body);
+  }
+  // Fabricant → modèle, comme Harmony Full ; le type se lit sur l'appareil choisi.
   _addDevice() {
     const A = this._ar = this._ar || { q: "", mq: "", makers: null, maker: null, models: null, pick: null, busy: "", err: "" };
     const render = () => this._render();
     const run = async (msg, fn) => { A.busy = msg; A.err = ""; render(); try { await fn(); } catch (e) { A.err = "Archive injoignable : " + (e.message || e); } A.busy = ""; render(); };
-    if (!A.makers && !A.busy && !A.err) run("Chargement de l'archive…", async () => { A.makers = await this._arch("index.json"); });
-    const list = (items, onpick) => h("div", { class: "pl" }, ...items.map(([label, v]) => h("button", { class: "pi", onclick: () => onpick(v) }, label)));
-    const search = (label, key, upd) => { const i = h("input", { value: A[key], placeholder: label, "aria-label": label }); i.addEventListener("input", () => { A[key] = i.value; upd(); }); return i; };
-    const box = h("div", { class: "pbox" });
-    const card = h("section", { class: "card" }, h("h3", {}, "Ajouter depuis l'archive Logitech"));
-    if (A.busy) card.append(h("p", { class: "mut" }, A.busy));
-    if (A.err) card.append(h("p", { class: "err", role: "alert" }, A.err), h("button", { class: "pri", onclick: () => { A.err = ""; render(); } }, "Réessayer"));
-    if (A.pick) {
-      const k = A.pick;
-      card.append(h("b", {}, k.maker + " " + k.model), h("small", {}, (DEVTYPES[k.type] || "Type " + k.type) + " · " + k.commands.length + " commande(s) · " + k.inputs.length + " entrée(s)"),
-        h("button", { class: "pri", onclick: () => { this._cfg.devices.push({ id: uid(), name: (k.maker + " " + k.model).trim(), maker: k.maker, model: k.model, type: k.type, ha_entity: "", commands: k.commands, inputs: k.inputs, power: k.power });
-          this._ar = null; this._adding = false; this._save(); } }, "Ajouter cet appareil"),
-        h("button", { class: "danger", onclick: () => { A.pick = null; render(); } }, "Choisir un autre modèle"));
-    } else if (A.maker) {
-      const refresh = () => { const q = A.mq.toLowerCase(); box.replaceChildren(list((A.models || []).map(m => [(m.m || m.f).trim() || m.f, m]).filter(([l]) => l.toLowerCase().includes(q)).slice(0, 60),
-        m => run("Chargement de l'appareil…", async () => { const dv = await this._arch("devices/" + A.maker.s + "/" + m.f);
-          const cs = dv.codeset ? await this._arch(dv.codeset) : { commands: [] };
-          A.pick = { maker: A.maker.n, model: (dv.model || m.m || m.f).trim(), type: String(dv.deviceType || ""), power: dv.power || {},
-            commands: (cs.commands || []).map(c => ({ name: c.name, keycode: c.keycode })),
-            inputs: ((dv.inputs || {}).list || []).map(i => ({ name: i.name, commands: (i.commands || []).map(x => typeof x === "string" ? x : (x && x.delayMs != null ? x.delayMs : null)).filter(x => x != null) })) }; }))); };
-      card.append(h("b", {}, A.maker.n), h("button", { class: "danger", onclick: () => { A.maker = null; A.models = null; A.mq = ""; render(); } }, "Changer de fabricant"),
-        search("Modèle (ex. KDL-32)", "mq", refresh), box);
-      if (!A.busy) refresh();
-    } else if (A.makers) {
-      const refresh = () => { const q = A.q.toLowerCase(); box.replaceChildren(q ? list(A.makers.filter(m => m.n.toLowerCase().includes(q)).slice(0, 40).map(m => [m.n, m]),
-        m => run("Chargement des modèles…", async () => { A.maker = m; A.models = await this._arch("devices/" + m.s + "/index.json"); })) : h("p", { class: "mut" }, "Tape un nom de fabricant.")); };
-      card.append(search("Fabricant (ex. Sony)", "q", refresh), box); refresh();
-    }
-    card.append(h("button", { class: "danger", onclick: () => { this._ar = null; this._adding = false; render(); } }, "Annuler"));
-    return card;
+    if (!A.makers && !A.busy && !A.err) run("Chargement de la base de codes…", async () => { A.makers = (await this._arch("index.json")).sort((x, y) => x.n.localeCompare(y.n)); });
+    const col = (title, input, items, on, sel) => h("div", { class: "pcol" }, h("small", { class: "ct" }, title), input,
+      h("div", { class: "pl" }, ...(items.length ? items.map(([l, v]) => h("button", { class: "pi" + (sel(v) ? " sel" : ""), onclick: () => on(v) }, l)) : [h("p", { class: "mut pad" }, "Aucun résultat.")])));
+    const filt = (key, ph, upd) => { const i = h("input", { value: A[key], placeholder: ph, "aria-label": ph }); i.addEventListener("input", () => { A[key] = i.value; upd(); }); return i; };
+    const makersBox = h("div"), modelsBox = h("div");
+    const fillMakers = () => { const q = A.q.toLowerCase(); makersBox.replaceChildren(col("Fabricant", filt("q", "Rechercher (ex. Sony)", fillMakers),
+      (A.makers || []).filter(m => m.n.toLowerCase().includes(q)).slice(0, 300).map(m => [m.n, m]),
+      m => run("Chargement des modèles…", async () => { A.maker = m; A.pick = null; A.mq = ""; A.models = await this._arch("devices/" + m.s + "/index.json"); }), m => A.maker && A.maker.s === m.s)); };
+    const loadModel = m => run("Chargement de l'appareil…", async () => {
+      const dv = await this._arch("devices/" + A.maker.s + "/" + m.f);
+      const cs = dv.codeset ? await this._arch(dv.codeset) : { commands: [] };
+      A.pick = { f: m.f, maker: A.maker.n, model: (dv.model || m.m || m.f).trim(), type: String(dv.deviceType || ""), power: dv.power || {},
+        commands: (cs.commands || []).map(c => ({ name: c.name, keycode: c.keycode })),
+        inputs: ((dv.inputs || {}).list || []).map(i => ({ name: i.name, commands: (i.commands || []).map(x => typeof x === "string" ? x : (x && x.delayMs != null ? x.delayMs : null)).filter(x => x != null) })) }; });
+    const fillModels = () => { const q = A.mq.toLowerCase();
+      modelsBox.replaceChildren(A.maker ? col("Modèle", filt("mq", "Rechercher (ex. KDL-32)", fillModels),
+        (A.models || []).map(m => [(m.m || m.f).trim() || m.f, m]).filter(([l]) => l.toLowerCase().includes(q)).slice(0, 300), loadModel, m => A.pick && A.pick.f === m.f)
+        : h("div", { class: "pcol" }, h("small", { class: "ct" }, "Modèle"), h("p", { class: "mut pad" }, "Choisis d'abord un fabricant.")));
+    };
+    fillMakers(); fillModels();
+    const k = A.pick;
+    const add = h("button", { class: "pri", disabled: !k, onclick: () => { this._cfg.devices.push({ id: uid(), name: (k.maker + " " + k.model).trim(), maker: k.maker, model: k.model, type: k.type, ha_entity: "", commands: k.commands, inputs: k.inputs, power: k.power });
+      this._ar = null; this._adding = false; this._save(); } }, "Ajouter l'appareil");
+    const resume = k ? h("div", {}, h("b", {}, (k.maker + " " + k.model).trim()), h("br"), h("small", {}, (DEVTYPES[k.type] || "Type " + k.type) + " · " + k.commands.length + " commande(s) · " + k.inputs.length + " entrée(s)"))
+      : h("small", {}, A.maker ? A.maker.n + " : choisis un modèle" : "Choisis un fabricant");
+    return h("div", { class: "pick" },
+      A.busy ? h("p", { class: "mut" }, A.busy) : null,
+      A.err ? h("p", { class: "err", role: "alert" }, A.err, " ", h("button", { class: "sec", onclick: () => { A.err = ""; render(); } }, "Réessayer")) : null,
+      h("div", { class: "pick2" }, makersBox, modelsBox),
+      h("div", { class: "wnav" }, resume, h("span", { class: "grow" }),
+        h("button", { class: "danger", onclick: () => { this._ar = null; this._adding = false; render(); } }, "Annuler"), add));
   }
   // ----- Boutons programmables : lecture seule pour l'instant
   _buttons() {
@@ -470,35 +478,67 @@ class HarmoniePanel extends HTMLElement {
         h("p", { class: "warn" }, "Pas encore envoyées au hub : l'envoi et le service radio ne sont pas implémentés.")) : null);
   }
 
-  // ----- Fond d'écran : 240×320 + vignette 60×80, quantifié pour rester léger
+  // ----- Fonds d'écran : jusqu'à 6 en réserve, un seul actif. 240×320 + vignette 60×80, ≤ 20 Ko
   _wallpaper() {
-    const w = this._cfg.wallpaper;
+    const list = this._cfg.wallpapers, act = this._cfg.wallpaper, save = () => this._save();
+    const use = w => { this._cfg.wallpaper = w; save(); };
+    const slot = (w, i) => {
+      const on = act && w && act.image === w.image;
+      return h("div", { class: "wslot" + (on ? " on" : "") + (w ? "" : " empty") },
+        w ? h("button", { class: "wimg", "aria-label": "Utiliser ce fond", onclick: () => use(on ? null : w) }, h("img", { src: "data:image/png;base64," + w.image, alt: "Fond " + (i + 1) }))
+          : h("div", { class: "wimg" }, h("span", {}, "+")),
+        h("div", { class: "wcap" }, w ? h("small", {}, on ? "Actif · " + Math.round(w.bytes / 1000) + " Ko" : Math.round(w.bytes / 1000) + " Ko") : h("small", {}, "Libre"),
+          w ? h("button", { class: "x", "aria-label": "Supprimer ce fond", onclick: () => { this._cfg.wallpapers.splice(i, 1); if (on) this._cfg.wallpaper = null; save(); } }, "✕") : null));
+    };
     const file = h("input", { type: "file", accept: "image/*", "aria-label": "Choisir une image" });
     file.addEventListener("change", () => file.files[0] && this._pickImage(file.files[0]));
-    return h("section", { class: "card" }, h("h3", {}, "Fond d'écran"),
-      w ? h("img", { src: "data:image/png;base64," + w.image, width: 120, height: 160, alt: "Aperçu du fond d'écran", class: "wp" }) : h("p", { class: "mut" }, "Aucun fond personnalisé."),
-      w ? h("small", {}, "Image " + w.bytes + " octets" + (w.bytes > 20000 ? " : trop lourde (> 20 Ko), à éviter" : " : taille correcte")) : null,
-      this._wmsg ? h("small", {}, this._wmsg) : null, file,
-      w ? h("button", { class: "danger", onclick: () => { this._cfg.wallpaper = null; this._save(); } }, "Retirer le fond") : null,
-      h("p", { class: "mut" }, "L'image est recadrée en 240 × 320 et réduite en couleurs (la télécommande sature au-delà de 20 Ko)."));
+    const full = list.length >= MAX_WP;
+    return h("section", { class: "card wide" }, h("h3", {}, "Fonds d'écran (" + list.length + " / " + MAX_WP + ")"),
+      h("div", { class: "wgrid" }, ...Array.from({ length: MAX_WP }, (_, i) => slot(list[i], i))),
+      h("p", { class: "mut" }, act ? "Touche une vignette pour l'activer ou la désactiver. Un seul fond est envoyé à la télécommande." : "Aucun fond actif : la télécommande garde le sien. Touche une vignette pour l'activer."),
+      this._wmsg ? h("small", { role: "status" }, this._wmsg) : null,
+      h("h3", {}, "Ajouter"), full ? h("p", { class: "mut" }, "Les " + MAX_WP + " emplacements sont pris : supprime un fond pour en ajouter.") : h("div", {},
+        h("small", {}, "Une photo (recadrée en 240 × 320) :"), file,
+        h("small", {}, "Ou un dégradé :"), h("div", { class: "chips" }, ...PRESETS.map(([n, c]) => h("button", { class: "chip pre", style: "background:linear-gradient(160deg," + c.join(",") + ");color:#fff", onclick: () => this._addPreset(n, c) }, n)))),
+      h("p", { class: "mut" }, "Le nombre exact d'emplacements de l'application Logitech n'est pas confirmé : ici 6 en réserve, dont 1 actif envoyé au hub."));
+  }
+  // Plus grand nombre de niveaux par couleur qui tient sous 20 Ko (moins de bandes visibles).
+  _fit(img, W, H, maxBytes) {
+    const draw = (lv) => {
+      const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+      const r = Math.max(W / img.width, H / img.height), dw = img.width * r, dh = img.height * r;
+      x.imageSmoothingQuality = "high"; x.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      const d = x.getImageData(0, 0, W, H), p = d.data, q = 255 / (lv - 1);
+      for (let i = 0; i < p.length; i += 4) { p[i] = Math.round(Math.round(p[i] / q) * q); p[i + 1] = Math.round(Math.round(p[i + 1] / q) * q); p[i + 2] = Math.round(Math.round(p[i + 2] / q) * q); }
+      x.putImageData(d, 0, 0); return c.toDataURL("image/png").split(",")[1];
+    };
+    let best = null;
+    for (const lv of [24, 16, 12, 10, 8, 6, 5, 4]) { best = draw(lv); if (Math.floor(best.length * 3 / 4) <= maxBytes) break; }
+    return best;
+  }
+  _storeWp(img, nom) {
+    const image = this._fit(img, 240, 320, 20000), thumb = this._fit(img, 60, 80, 6000), bytes = Math.floor(image.length * 3 / 4);
+    const w = { image, thumb, bytes, name: nom };
+    this._cfg.wallpapers.push(w); this._cfg.wallpaper = w;
+    this._wmsg = bytes > 20000 ? "Image trop détaillée (" + Math.round(bytes / 1000) + " Ko) : préfère une photo plus simple." : ""; this._save();
+  }
+  _addPreset(nom, couleurs) {
+    const c = document.createElement("canvas"); c.width = 240; c.height = 320; const x = c.getContext("2d");
+    const g = x.createLinearGradient(0, 0, 120, 320); couleurs.forEach((k, i) => g.addColorStop(i / (couleurs.length - 1), k));
+    x.fillStyle = g; x.fillRect(0, 0, 240, 320);
+    const img = new Image(); img.onload = () => this._storeWp(img, nom); img.src = c.toDataURL("image/png");
   }
   async _pickImage(f) {
     try {
       const url = URL.createObjectURL(f), img = new Image();
       await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = url; });
-      const draw = (W, H, post) => {
-        const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
-        const r = Math.max(W / img.width, H / img.height), dw = img.width * r, dh = img.height * r;
-        x.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-        if (post) { const d = x.getImageData(0, 0, W, H), p = d.data, q = 51; for (let i = 0; i < p.length; i += 4) { p[i] = Math.round(p[i] / q) * q; p[i + 1] = Math.round(p[i + 1] / q) * q; p[i + 2] = Math.round(p[i + 2] / q) * q; } x.putImageData(d, 0, 0); }
-        return c.toDataURL("image/png").split(",")[1];
-      };
-      URL.revokeObjectURL(url);
-      const image = draw(240, 320, true), thumb = draw(60, 80, true);
-      this._cfg.wallpaper = { image, thumb, bytes: Math.floor(image.length * 3 / 4) }; this._wmsg = ""; this._save();
+      URL.revokeObjectURL(url); this._storeWp(img, f.name);
     } catch (e) { this._wmsg = "Image illisible."; this._render(); }
   }
 }
+const MAX_WP = 6;
+const PRESETS = [["Crépuscule", ["#1F2A44", "#5B3F8C", "#E0735A"]], ["Océan", ["#0B3C5D", "#1D7A8C", "#8FD3C8"]], ["Forêt", ["#0F2A1D", "#2E6B4A", "#A8C686"]],
+  ["Braise", ["#2B0F14", "#8C2F39", "#F2A65A"]], ["Nuit", ["#06080F", "#141B33", "#2A3A6B"]], ["Aube", ["#2D3561", "#C05C7E", "#F3826F"]]];
 const CSS = `
 :host{display:block;padding:24px 32px;font-family:Inter,system-ui,sans-serif;color:var(--primary-text-color);background:var(--primary-background-color);min-height:100%;box-sizing:border-box}
 header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}h1{margin:0;font-size:26px}
@@ -524,6 +564,13 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:360px;overflow:auto}.ib{background:var(--secondary-background-color);border:2px solid transparent;border-radius:10px;padding:4px;cursor:pointer;min-height:52px}.ib.on{border-color:var(--primary-color)}.oi{border-radius:10px;background:#fff;padding:3px;box-sizing:border-box}.ico:has(img){background:none}.ib img{background:#fff;border-radius:8px}.dcol{flex:1;min-width:300px}.dhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.dhead h2{margin:0;font-size:18px}.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}.dcard{display:flex;flex-direction:column;gap:12px;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:16px;padding:16px}.dtop{display:flex;gap:12px;align-items:center}.dn{flex:1;font-weight:700;font-size:16px;border:0;border-bottom:1px solid transparent;border-radius:0;background:transparent;height:36px;padding:0 2px}.dn:hover,.dn:focus{border-bottom-color:var(--divider-color);outline:0}.bds{display:flex;gap:6px;flex-wrap:wrap}.bd{font-size:12px;background:var(--secondary-background-color);color:var(--secondary-text-color);border-radius:99px;padding:3px 10px}.bd.live{background:#E6F4EA;color:#1E6B34}.dfoot{display:flex;justify-content:space-between;align-items:center;gap:8px}.dname{flex:1;font-weight:700;font-size:16px}.sec:disabled{opacity:.45;cursor:not-allowed}.sec{background:none;border:1px solid var(--divider-color);border-radius:10px;height:40px;padding:0 14px;color:inherit;cursor:pointer}.kc{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--divider-color);border-radius:99px;background:none;padding:0 14px;min-height:40px;color:inherit;cursor:pointer}.chip.on{background:var(--primary-color);color:#fff;border-color:transparent}.hal{max-height:400px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px;padding:0 12px}.hal h4{margin:12px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color)}.hal .chk small{margin-left:auto}
 .lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=range]{padding:0}.lcc{flex:2;min-width:240px;display:flex;flex-direction:column;gap:8px}.sws{display:flex;gap:8px;flex-wrap:wrap}.sw{width:40px;height:40px;min-height:40px;border-radius:50%;border:2px solid var(--divider-color);padding:0;cursor:pointer;color:var(--secondary-text-color);background:var(--card-background-color)}.sw.on{outline:3px solid var(--primary-color);outline-offset:2px}.sw.oth{background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);padding:0;border-radius:50%}
+.add{max-width:none}.pick{display:flex;flex-direction:column;gap:12px}.pick2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:700px){.pick2{grid-template-columns:1fr}}
+.pcol{display:flex;flex-direction:column;gap:8px;min-width:0}.ct{font-weight:700;text-transform:uppercase;letter-spacing:.04em}.pad{padding:12px}.pi.sel{background:var(--secondary-background-color);color:var(--primary-color);font-weight:700}.grow{flex:1}
+.pick .pl{max-height:300px}.pick .wnav{align-items:center;margin-top:6px}
+.wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:14px}.wslot{display:flex;flex-direction:column;gap:6px}
+.wimg{aspect-ratio:3/4;border-radius:14px;border:2px solid var(--divider-color);background:var(--secondary-background-color);padding:0;overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--secondary-text-color);font-size:28px}
+.wimg img{width:100%;height:100%;object-fit:cover;display:block}.wslot.on .wimg{border-color:var(--primary-color);box-shadow:0 0 0 3px color-mix(in srgb,var(--primary-color) 30%,transparent)}.wslot.empty .wimg{border-style:dashed;cursor:default}
+.wcap{display:flex;justify-content:space-between;align-items:center;min-height:28px}.pre{border:0;text-shadow:0 1px 2px #0006}
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;
