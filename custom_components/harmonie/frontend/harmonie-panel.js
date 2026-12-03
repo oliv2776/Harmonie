@@ -54,7 +54,7 @@ class HarmoniePanel extends HTMLElement {
     const root = this.shadowRoot; root.replaceChildren();
     root.append(h("style", {}, CSS));
     if (!this._cfg) { root.append(h("p", { class: "mut" }, this._err || "Chargement…")); return; }
-    const tabs = h("nav", { class: "tabs" }, ...[["activites", "Activités"], ["appareils", "Appareils"], ["ajout", "Ajouter un appareil"]].map(
+    const tabs = h("nav", { class: "tabs" }, ...[["activites", "Activités"], ["appareils", "Appareils"]].map(
       ([k, l]) => h("button", { class: this._tab === k ? "on" : "", onclick: () => { this._tab = k; this._render(); } }, l)));
     const head = h("header", {}, h("h1", {}, "Harmony"),
       h("div", { class: "right" },
@@ -62,7 +62,7 @@ class HarmoniePanel extends HTMLElement {
         h("button", { class: "pri", disabled: true, title: "Synchronisation radio : pas encore disponible" }, "Synchroniser")));
     root.append(head, tabs);
     if (this._err) root.append(h("p", { class: "err", role: "alert" }, this._err));
-    root.append(this._tab === "activites" ? this._activities() : this._tab === "appareils" ? this._devices() : this._addDevice());
+    root.append(this._tab === "activites" ? this._activities() : this._devices());
   }
   _activities() {
     const c = this._cfg, sel = c.activities.find(a => a.id === this._sel);
@@ -98,7 +98,7 @@ class HarmoniePanel extends HTMLElement {
       h("button", { class: "danger", onclick: () => {
         this._cfg.devices = this._cfg.devices.filter(x => x !== d);
         this._cfg.activities.forEach(a => a.devices = a.devices.filter(i => i !== d.id)); this._save(); } }, "Supprimer")));
-    return h("section", { class: "card" }, rows.length ? rows : h("p", { class: "mut" }, "Aucun appareil."));
+    return h("div", { class: "split" }, h("section", { class: "card" }, rows.length ? rows : h("p", { class: "mut" }, "Aucun appareil."), this._adding ? null : h("button", { class: "pri", onclick: () => { this._adding = true; this._render(); } }, "Ajouter un appareil")), this._adding ? this._addDevice() : null);
   }
   _addDevice() {
     const a = this._add, cat = this._cat;
@@ -115,7 +115,7 @@ class HarmoniePanel extends HTMLElement {
       h("div", { class: "three" }, opts(makers, a.maker, "1 · Fabricant", "maker"), opts(types, a.type, "2 · Type", "type"), opts(models, a.model, "3 · Modèle", "model")),
       h("button", { class: "pri", disabled: !ok, onclick: () => {
         this._cfg.devices.push({ id: uid(), name: a.type + " " + a.maker, maker: a.maker, type: a.type, model: a.model, ha_entity: "" });
-        this._add = { maker: "", type: "", model: "" }; this._tab = "appareils"; this._save(); } }, "Ajouter"));
+        this._add = { maker: "", type: "", model: "" }; this._adding = false; this._save(); } }, "Ajouter"), h("button", { class: "danger", onclick: () => { this._adding = false; this._add = { maker: "", type: "", model: "" }; this._render(); } }, "Annuler"));
   }
 }
 const CSS = `
