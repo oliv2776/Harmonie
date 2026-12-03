@@ -117,8 +117,21 @@ class HarmoniePanel extends HTMLElement {
     return h("div", { class: "igrid" }, ...this._icons.map(i => h("button", { class: "ib" + (current && current.toLowerCase() === i.guid.toLowerCase() ? " on" : ""), "aria-label": "Icône " + i.fichier, onclick: () => onpick(i.guid) },
       h("img", { src: ICONS_BASE + i.fichier, width: 44, height: 44, alt: "", loading: "lazy" }))));
   }
+  _lightCtl(d, cmd, holder, onchg) {
+    if (!d || d.type !== "ha" || !(d.ha_entity || "").startsWith("light.") || cmd !== "Allumer") return null;
+    const D = () => holder.data || (holder.data = {}), cur = holder.data || {};
+    const hex = c => "#" + c.map(x => x.toString(16).padStart(2, "0")).join("");
+    const val = h("b", {}, (cur.brightness || 100) + " %");
+    const bri = h("input", { type: "range", min: 1, max: 100, value: cur.brightness || 100, "aria-label": "Luminosité de " + d.name });
+    bri.addEventListener("input", () => { val.textContent = bri.value + " %"; });
+    bri.addEventListener("change", () => { D().brightness = +bri.value; onchg(); });
+    const col = h("input", { type: "color", value: cur.rgb ? hex(cur.rgb) : "#ffffff", "aria-label": "Couleur de " + d.name });
+    col.addEventListener("change", () => { D().rgb = [1, 3, 5].map(i => parseInt(col.value.slice(i, i + 2), 16)); onchg(); });
+    const clr = cur.rgb ? h("button", { class: "danger", onclick: () => { delete D().rgb; onchg(); } }, "Sans couleur") : h("small", {}, "Couleur inchangée");
+    return h("div", { class: "lc" }, h("label", {}, h("span", {}, "Luminosité ", val), bri), h("label", {}, "Couleur", h("div", { class: "inl" }, col, clr)));
+  }
   _newActivity() {
-    this._wiz = { step: 1, name: "", icon: "", devices: [], channel: "", volume: "", inputs: {}, ha: {} };
+    this._wiz = { step: 1, name: "", icon: "", devices: [], channel: "", volume: "", inputs: {}, ha: {}, hd: {} };
     this._render();
   }
   _wizard() {
@@ -160,7 +173,8 @@ class HarmoniePanel extends HTMLElement {
       if (ha.length) parts.push(h("h3", {}, "Home Assistant : action au lancement de l'activité"), ...ha.map(id => {
         const d = dev(id), p = d.power || {}, def = (p.type === "discrete" && p.on && p.on[0]) || (p.toggle && p.toggle[0]) || "Power";
         const s = h("select", { "aria-label": "Action pour " + d.name }, ...d.commands.map(c => h("option", { value: c.name, selected: (w.ha[id] || def) === c.name }, c.name)));
-        s.addEventListener("change", () => { w.ha[id] = s.value; }); return h("label", {}, d.name, s); }));
+        s.addEventListener("change", () => { w.ha[id] = s.value; this._render(); });
+        return h("div", {}, h("label", {}, d.name, s), this._lightCtl(d, w.ha[id] || def, w.hd[id] = w.hd[id] || {}, () => this._render())); }));
       body = h("section", { class: "card wide" }, ...parts);
     } else if (w.step === 5) {
       body = h("section", { class: "card" }, h("p", {}, "Allume les appareils pour vérifier que tout répond, comme dans l'application officielle."),
@@ -169,7 +183,7 @@ class HarmoniePanel extends HTMLElement {
     } else {
       const n = id => dev(id).name;
       body = h("section", { class: "card wide" }, h("h3", {}, w.name), w.icon ? this._actIcon({ icon: w.icon }, 56) : null,
-        h("ol", {}, ...w.devices.map(id => h("li", {}, n(id) + (w.inputs[id] ? " · entrée " + w.inputs[id] : "") + (w.ha[id] ? " · " + w.ha[id] : "") +
+        h("ol", {}, ...w.devices.map(id => h("li", {}, n(id) + (w.inputs[id] ? " · entrée " + w.inputs[id] : "") + (w.ha[id] ? " · " + w.ha[id] : "") + (w.hd[id] && w.hd[id].data && (w.ha[id] || "Allumer") === "Allumer" ? (w.hd[id].data.brightness ? " · " + w.hd[id].data.brightness + " %" : "") + (w.hd[id].data.rgb ? " · couleur" : "") : "") +
           (w.channel === id ? " · chaînes" : "") + (w.volume === id ? " · volume" : "")))),
         h("p", { class: "mut" }, "Les modifications seront envoyées à la télécommande à la prochaine synchronisation."));
     }
@@ -178,7 +192,8 @@ class HarmoniePanel extends HTMLElement {
   _finishWizard() {
     const w = this._wiz, steps = [];
     const pw = d => { const p = d.power || {}; return (p.type === "discrete" && p.on && p.on[0]) || (p.toggle && p.toggle[0]) || "Power"; };
-    w.devices.forEach(id => { steps.push({ device: id, command: w.ha[id] || pw(this._cfg.devices.find(d => d.id === id)) }); if ((w.inputs[id] || "").trim()) steps.push({ device: id, command: "Input " + w.inputs[id].trim() }); });
+    w.devices.forEach(id => { { const st = { device: id, command: w.ha[id] || pw(this._cfg.devices.find(d => d.id === id)) }, hd = w.hd[id] && w.hd[id].data;
+      if (hd && Object.keys(hd).length && st.command === "Allumer") st.data = hd; steps.push(st); } if ((w.inputs[id] || "").trim()) steps.push({ device: id, command: "Input " + w.inputs[id].trim() }); });
     const a = { id: uid(), name: w.name.trim(), type: 5, icon: w.icon, steps, roles: { channel: w.channel, volume: w.volume } };
     this._cfg.activities.push(a); this._sel = a.id; this._wiz = null; this._save();
   }
@@ -194,7 +209,7 @@ class HarmoniePanel extends HTMLElement {
       const mv = (dx) => { const j = i + dx; if (j < 0 || j >= a.steps.length) return; [a.steps[i], a.steps[j]] = [a.steps[j], a.steps[i]]; this._save(); };
       return h("li", {}, h("span", { class: "stp" }, d ? d.name : "(appareil supprimé)"), cmd, dl,
         h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
-        h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.steps.splice(i, 1); this._save(); } }, "✕"));
+        h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.steps.splice(i, 1); this._save(); } }, "✕"), this._lightCtl(d, s.command, s, () => this._save()));
     }));
     const pick = h("select", { "aria-label": "Ajouter une étape" }, h("option", { value: "" }, "Ajouter une étape (appareil)…"),
       ...this._cfg.devices.map(d => h("option", { value: d.id }, d.name)));
@@ -387,6 +402,7 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .pl{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px}.pi{text-align:left;background:none;border:0;border-bottom:1px solid var(--divider-color);padding:10px 12px;min-height:44px;color:inherit;cursor:pointer}.pi:hover{background:var(--secondary-background-color)}
 .igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:360px;overflow:auto}.ib{background:var(--secondary-background-color);border:2px solid transparent;border-radius:10px;padding:4px;cursor:pointer;min-height:52px}.ib.on{border-color:var(--primary-color)}.oi{border-radius:10px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--divider-color);border-radius:99px;background:none;padding:0 14px;min-height:40px;color:inherit;cursor:pointer}.chip.on{background:var(--primary-color);color:#fff;border-color:transparent}.hal{max-height:400px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px;padding:0 12px}.hal h4{margin:12px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color)}.hal .chk small{margin-left:auto}
+.lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=color]{height:42px;width:64px;padding:2px}.lc input[type=range]{padding:0}
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;

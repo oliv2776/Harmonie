@@ -36,6 +36,19 @@ def _txt(v) -> str:
     return v.strip()[:MAX_TEXT] if isinstance(v, str) else ""
 
 
+def _light_data(d):
+    """Réglage de lumière d'une étape : luminosité 1-100 %, couleur RVB."""
+    out = {}
+    if isinstance(d, dict):
+        b = d.get("brightness")
+        if isinstance(b, int) and not isinstance(b, bool) and 1 <= b <= 100:
+            out["brightness"] = b
+        c = d.get("rgb")
+        if isinstance(c, list) and len(c) == 3 and all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 255 for x in c):
+            out["rgb"] = c
+    return out
+
+
 def _clean(cfg: dict) -> dict:
     """Ne garde que les champs connus, bornés : la configuration vient du navigateur."""
     devices = []
@@ -62,7 +75,11 @@ def _clean(cfg: dict) -> dict:
             steps = []
             for s in (a.get("steps") or [])[:20]:
                 if isinstance(s, dict) and _txt(s.get("device")) in ids:
-                    steps.append({"device": _txt(s["device"]), "command": _txt(s.get("command")) or "Power"})
+                    step = {"device": _txt(s["device"]), "command": _txt(s.get("command")) or "Power"}
+                    data = _light_data(s.get("data"))
+                    if data:
+                        step["data"] = data
+                    steps.append(step)
             typ = a.get("type")
             roles = a.get("roles") if isinstance(a.get("roles"), dict) else {}
             roles = {k: (_txt(roles.get(k)) if _txt(roles.get(k)) in ids else "") for k in ("channel", "volume")}
