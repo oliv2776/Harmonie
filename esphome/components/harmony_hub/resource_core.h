@@ -244,6 +244,31 @@ static bool resTraiter(const uint8_t *j, size_t nj, const char *idBrut, uint32_t
                        uint32_t compteur, uint32_t ack) {
   const bool get = resContient(j, nj, "proxy.resource?get");
   const bool put = resContient(j, nj, "proxy.resource?put");
+  if (!get && !put && resContient(j, nj, "data.resource")) {
+    // hot.1.data.resource {"file":"/data/resources/ActivityList.json"} : demande, apres un
+    // proxy.resource?get 200, pour ActivityList, DeviceList, MapList et CapabilityList
+    // (luaworks harmonywebservices/proxy/sync.lua, getResourceFromHub). Le hub d'origine lit
+    // le fichier et l'envoie en BINAIRE : la reponse JSON est suivie des octets du fichier
+    // (hal, libhal_file_read ; cote telecommande, tout ce qui suit le JSON est la charge).
+    char fichier[96] = "";
+    resChaineJson(j, nj, "file", fichier, sizeof(fichier));
+    const char *base = strrchr(fichier, '/');
+    base = base ? base + 1 : fichier;
+    char nomF[32] = "";
+    snprintf(nomF, sizeof(nomF), "%s", base);
+    char *point = strstr(nomF, ".json");
+    if (point) *point = '\0';
+    ResEntry *e = resTrouver(nomF);
+    char debut[64];
+    snprintf(debut, sizeof(debut), "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":{}}", idBrut);
+    if (!e || !e->pret || !resAssembler(debut, e, "", ack, type, compteur)) {
+      snprintf(resDerniereAction, sizeof(resDerniereAction), "fichier404");
+      resReponseCode(idBrut, "404", nullptr, nullptr, ack, type, compteur);
+      return true;
+    }
+    snprintf(resDerniereAction, sizeof(resDerniereAction), "fichier");
+    return true;
+  }
   if (!get && !put) return false;
 
   char uri[160] = "", nom[32] = "", etag[48] = "", hetag[48] = "";
