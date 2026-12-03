@@ -87,10 +87,29 @@ class HotOutbox {
  public:
   static constexpr uint8_t MAX_SEG = 8;
 
-  void reset() { nseg_ = 0; flux_ = 0; hdrN_ = 0; frame_ = 0; nframes_ = 0; actif_ = false; }
+  void reset() { nseg_ = 0; flux_ = 0; hdrN_ = 0; frame_ = 0; nframes_ = 0; actif_ = false; attente_ = false; }
   bool actif() const { return actif_; }
   size_t trames() const { return nframes_; }
   size_t restantes() const { return actif_ ? nframes_ - frame_ : 0; }
+  bool enAttente() const { return actif_ && attente_; }
+  uint32_t renvois() const { return renvois_; }
+
+  /// Accuse de la telecommande (paquet 0x40 recu d'elle) : la fenetre suivante peut partir.
+  void accuse(uint32_t ms = 0) { if (attente_) tLibre_ = ms + pauseMs; attente_ = false; }
+
+  /// Pause imposee apres chaque accuse de fenetre (diagnostic : allonger la duree d'envoi).
+  static inline uint32_t pauseMs = 0;
+
+  /// Sans accuse apres une fin de fenetre : on la renvoie depuis son debut. La telecommande
+  /// reprend la position annoncee par le paquet 0x40 (hal, hot_set_pos_idx) ; apres une
+  /// trame perdue (etat RecvDrop) elle ignore tout jusqu'au prochain 0x40.
+  void tic(uint32_t ms) {
+    if (!actif_ || !attente_ || ms - tAttente_ < DELAI_ACK_MS) return;
+    frame_ = fenFrame_;
+    pos_ = fenPos_;
+    attente_ = false;
+    ++renvois_;
+  }
 
   /// Ajoute un morceau du flux zlib (la memoire doit rester valide jusqu'a la fin de l'emission).
   bool ajouter(const uint8_t *p, size_t n) {
@@ -102,6 +121,12 @@ class HotOutbox {
   }
 
   /// Calcule l'en-tete (CRC du flux zlib compris) et arme l'emission.
+  ///
+  /// Decoupage du hub d'origine (hal, hot_send_message_and_data) : fenetres de FENETRE paquets.
+  /// Le 1er paquet de l'objet est 0x20 + en-tete complet ; chaque fenetre suivante commence par
+  /// 0x40 + varint(ack) + varint(position dans le flux zlib), qui rearme le minuteur de reception
+  /// de la telecommande et remet son index de fragment a 0 (hal, hot_set_pos_idx) ; puis
+  /// 0x60 | index (0..FENETRE-2). Le reste de chaque paquet porte la suite du flux.
   void demarrer(uint32_t ack, uint32_t type, uint32_t compteur) {
     uint32_t c = 0xFFFFFFFF;
     for (uint8_t i = 0; i < nseg_; ++i) c = hwCrcMaj(c, seg_[i].p, seg_[i].n);
@@ -112,37 +137,79 @@ class HotOutbox {
     hdrN_ += hotVarint(hdr_ + hdrN_, ~c);
     hdrN_ += hotVarint(hdr_ + hdrN_, type | 0x80);       // reponse
     hdrN_ += hotVarint(hdr_ + hdrN_, compteur);          // compteur de la requete
-    nframes_ = (hdrN_ + flux_ + 26) / 27;
+    ack_ = ack;
+    // nombre de paquets : simulation du decoupage
+    size_t pos = 0, f = 0;
+    do {
+      uint8_t tmp[8];
+      size_t entete = (f == 0) ? hdrN_ : (fenetre(f) ? hotVarint(tmp, ack) + hotVarint(tmp, pos) : 0);
+      size_t place = 27 - entete;
+      pos += (flux_ - pos < place) ? flux_ - pos : place;
+      ++f;
+    } while (pos < flux_);
+    nframes_ = f;
     frame_ = 0;
+    pos_ = 0;
+    fenFrame_ = 0;
+    fenPos_ = 0;
+    attente_ = false;
+    renvois_ = 0;
     actif_ = true;
   }
 
   /// Produit la trame suivante (32 octets) ; faux quand tout est parti.
-  bool suivante(uint8_t adresse, uint8_t t[32]) {
+  bool suivante(uint8_t adresse, uint8_t t[32], uint32_t ms = 0) {
     if (!actif_ || frame_ >= nframes_) { actif_ = false; return false; }
+    if (attente_) return false;
+    if (pauseMs && static_cast<int32_t>(ms - tLibre_) < 0) return false;
+    if (FENETRE && frame_ % FENETRE == 0) { fenFrame_ = frame_; fenPos_ = pos_; }
     memset(t, 0, 32);
     t[1] = 0x12; t[2] = adresse;
-    uint8_t h = (frame_ == 0) ? 0x20 : static_cast<uint8_t>(0x60 | ((frame_ - 1) & 0x0F));
-    if (frame_ == nframes_ - 1) h |= 0x10;
+    uint8_t *d = t + 4;
+    size_t n = 0;
+    uint8_t h;
+    if (frame_ == 0) {
+      h = 0x20;
+      memcpy(d, hdr_, hdrN_); n = hdrN_;
+    } else if (fenetre(frame_)) {
+      h = 0x40;
+      n += hotVarint(d + n, ack_);
+      n += hotVarint(d + n, static_cast<uint32_t>(pos_));
+    } else {
+      h = static_cast<uint8_t>(0x60 | ((FENETRE ? (frame_ % FENETRE) - 1 : frame_ - 1) & 0x0F));
+    }
+    size_t place = 27 - n;
+    size_t k = (flux_ - pos_ < place) ? flux_ - pos_ : place;
+    lireFlux(pos_, d + n, k);
+    pos_ += k;
+    // 0x10 : dernier paquet de l'objet OU de la fenetre (hub d'origine, 0x42c54c) ; la
+    // telecommande y repond par un accuse (evenement PacketAck de son automate).
+    const bool finFenetre = FENETRE && frame_ % FENETRE == FENETRE - 1;
+    if (frame_ == nframes_ - 1 || finFenetre) h |= 0x10;
     t[3] = h;
-    lire(frame_ * 27, t + 4, 27);
     uint8_t s = 0;
     for (uint8_t i = 0; i < 31; ++i) s = static_cast<uint8_t>(s - t[i]);
     t[31] = s;
     if (++frame_ >= nframes_) actif_ = false;
+    else if (finFenetre) { attente_ = true; tAttente_ = ms; }
     return true;
   }
 
  private:
-  /// Lit jusqu'a `n` octets a partir de `off` dans (en-tete || flux) ; le reste est laisse a zero.
-  void lire(size_t off, uint8_t *dst, size_t n) const {
-    size_t pos = 0;                                       // debut du morceau courant
+  // 0 = pas de paquets 0x40 (objet d'un seul tenant, index 4 bits qui reboucle).
+  // 8 = decoupage du hub d'origine : fenetres de 8 paquets, la derniere marquee 0x10,
+  // puis attente de l'accuse de la telecommande avant la fenetre suivante.
+#ifndef HOT_FENETRE
+#define HOT_FENETRE 8
+#endif
+  static constexpr uint32_t DELAI_ACK_MS = 300;
+  static constexpr size_t FENETRE = HOT_FENETRE;
+  static bool fenetre(size_t f) { return FENETRE != 0 && (f % (FENETRE ? FENETRE : 1)) == 0; }
+
+  /// Copie `n` octets du flux zlib a partir de `off`.
+  void lireFlux(size_t off, uint8_t *dst, size_t n) const {
     for (size_t k = 0; k < n; ++k) {
-      const size_t o = off + k;
-      if (o < hdrN_) { dst[k] = hdr_[o]; continue; }
-      size_t f = o - hdrN_;
-      if (f >= flux_) return;
-      pos = 0;
+      size_t f = off + k, pos = 0;
       for (uint8_t i = 0; i < nseg_; ++i) {
         if (f < pos + seg_[i].n) { dst[k] = seg_[i].p[f - pos]; break; }
         pos += seg_[i].n;
@@ -155,6 +222,10 @@ class HotOutbox {
   size_t flux_ = 0;
   uint8_t hdr_[32];
   size_t hdrN_ = 0;
-  size_t frame_ = 0, nframes_ = 0;
+  size_t frame_ = 0, nframes_ = 0, pos_ = 0;
+  size_t fenFrame_ = 0, fenPos_ = 0;
+  bool attente_ = false;
+  uint32_t tAttente_ = 0, renvois_ = 0, tLibre_ = 0;
+  uint32_t ack_ = 0;
   bool actif_ = false;
 };

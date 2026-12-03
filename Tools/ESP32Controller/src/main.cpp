@@ -934,6 +934,11 @@ static void processLine(char *line) {
   if (separator) *separator++ = '\0';
   if (strncmp(line, "RES_", 4) == 0) {
     resCommande(line, separator);
+  } else if (strcmp(line, "HOT_PAUSE") == 0 && separator) {
+    HotOutbox::pauseMs = static_cast<uint32_t>(atol(separator));
+    Serial.print(F("{\"event\":\"HOT_PAUSE\",\"ms\":"));
+    Serial.print(HotOutbox::pauseMs);
+    Serial.println('}');
   } else if (strcmp(line, "PING") == 0) {
     Serial.println(F("{\"event\":\"PONG\",\"firmware\":\"harmonie-controller-0.1\"}"));
   } else if (strcmp(line, "IR_LISTEN") == 0) {

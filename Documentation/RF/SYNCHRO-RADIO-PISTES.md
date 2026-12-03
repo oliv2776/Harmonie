@@ -1,0 +1,77 @@
+# Synchro radio : pistes testées (blocage à 48 %)
+
+Journal des hypothèses déjà vérifiées, pour ne pas les refaire. Mis à jour le 2026-12-04.
+
+## Symptôme
+
+La synchro sans fil (hub ESP32 + nRF24) reste bloquée à 48 %, ou finit en
+`config_failure` (« unable to restart harmony engine »), dès que la télécommande
+télécharge un gros fichier par `hot.1.data.resource` (en pratique la DeviceList).
+
+## Constat principal (2026-12-04)
+
+**Le blocage dépend de la DURÉE de l'envoi radio d'un objet HOT, pas de sa taille.**
+
+| Essai | Trames | Durée d'envoi | Résultat |
+|---|---|---|---|
+| ActivityList gonflée, 4251 o compressés | 161 | 1,54 s | OK |
+| ActivityList gonflée, 4736 o compressés | 178–181 | 1,71 s | échec |
+| ActivityList 36 Ko bruts / 858 o compressés | 35 | ~0,4 s | OK |
+| DeviceList réelle, 4859 o compressés | 186 | 1,72 s | échec |
+| ActivityList réelle (724 o), pauses de 0,8 s entre fenêtres | 30 | 2,7 s | **échec** |
+
+Le dernier essai est décisif : un petit fichier qui passe d'habitude échoue dès
+qu'on étire son envoi au-delà de ~1,6 s.
+
+## Pistes ÉCARTÉES
+
+- Taille brute (décompressée) du fichier : 36 Ko passent.
+- `null` dans le JSON, encodage UTF-8, ASCII.
+- malloc côté télécommande : `hot_recv_init` alloue la longueur annoncée, sans plafond.
+- `hbus_decompress` (hal 0x13b04) : agrandit par `realloc` de 1 Ko, pas de limite.
+- Délai de réception HOT de la télécommande (`hot_recv_timeout`, 4999 ms) : trop long pour expliquer le seuil.
+- Délai d'attente de la réponse hbus côté hal : 5000 ms par défaut (`data.resource` n'est
+  pas dans la table des délais par commande, hal 0x3710c) ; pas de délai côté Lua (`hbus.lua`).
+- Bug de découpage côté ESP : testé sur l'ordinateur (`t_fen2.cpp`, faux récepteur fidèle au hal).
+- « Ressources non compressées » (avis d'une autre IA) : faux, la charge est en deflate
+  (`r->def`) ; seul le court préfixe JSON est en bloc stocké.
+- Journal ESPHome en DEBUG qui ralentit la boucle : corrigé (INFO), ce n'était pas la seule cause.
+
+## Ce qui a été compris du protocole (hal de la télécommande et du hub d'origine)
+
+- Trames de 32 octets `00 12 <adr> <h> <27 octets> <somme>` ; les trames du hub partent
+  dans les ACK nRF24 des sondages de la télécommande (~9,6 ms par trame : c'est elle qui fixe le rythme).
+- `h` : `0x20|seq` début d'objet (varints ack, len, 513, CRC-32/BZIP2, type|0x80, compteur),
+  `0x40|seq` en-tête de fenêtre (varint ack, varint pos = position dans la charge zlib),
+  `0x60|idx` suite, bit `0x10` = « accuse-moi ».
+- Hub d'origine (`hot_send_message_and_data`, 0x42c3c8) : fenêtres de 8 paquets, bit 0x10 sur
+  le 8e (0x42c54c) ET sur le dernier de l'objet, attente de l'accusé avant la fenêtre suivante,
+  seq de fenêtre 1..15.
+- Télécommande : tout paquet avec 0x10 déclenche `PacketAck` → elle renvoie un accusé
+  `00 D2 01 5X`. Sur un 0x40 elle adopte la position annoncée (`hot_set_pos_idx` ne fait que
+  journaliser « unexpected pos »). Un seq 0 est toujours accepté par `hot_verify_msg_seq`.
+- Objet complet seulement si octets reçus == longueur (`hot_recv_object_done`), puis CRC.
+
+## Essais de découpage
+
+- Sans fenêtres (objet d'un seul tenant, index 4 bits qui reboucle) : au-delà de ~1,6 s,
+  la télécommande accuse la fin mais n'accepte pas la réponse (relance ~5 s après), puis `config_failure`.
+- Fenêtres de 8 SANS bit 0x10 en fin de fenêtre : télécommande figée après l'objet.
+- Fenêtres de 8 AVEC bit 0x10 + attente d'accusé + renvoi après 300 ms (`HOT_FENETRE 8`,
+  état actuel) : accusé à chaque fenêtre, aucun renvoi ; les objets courts passent,
+  au-delà de ~1,6 s la télécommande se fige (plus aucune requête, redémarrage nécessaire).
+
+## Pièges
+
+- Le statedigest doit répondre `errorCode "304"` (`HOT_DIGEST_CODE`), sinon conflit de compte
+  immédiat. Après un conflit : redémarrer la télécommande (Off maintenu ~15 s).
+- Le hub doit être en `RF_HUB_PAIR` pour un appairage.
+- Ne pas lancer `git reset --hard` dans ce dépôt pendant un essai (perte des modifs du 2026-12-04).
+
+## Pistes restantes
+
+- Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection
+  `LinkLoss`, sondage) ; comparer l'octet 1 des trames du hub d'origine (`0x12`) et de la
+  télécommande (`0xD2`) : drapeaux possibles qui accélèrent le sondage.
+- Reproduire exactement le numéro de seq de fenêtre du hub d'origine (1..15) et le champ ack.
+- Outil de diagnostic : commande série `HOT_PAUSE,<ms>` (pause après chaque accusé de fenêtre).

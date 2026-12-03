@@ -102,11 +102,16 @@ static size_t hotFinJson(const uint8_t *s, size_t n) {
 /// `donnees` : objet JSON du champ "data" (par defaut vide). Au plus ~290 octets : au-dela,
 /// la reponse depasserait 16 fragments et l'index de fragment (4 bits) reboucle.
 static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z, size_t nz);
+// "304" : la telecommande saute syncProvision/syncFirmware (resync.lua) ; utile quand son
+// statedigest local garde un ancien compte (« conflit de comptes »). Synchro manuelle seulement.
+#ifndef HOT_DIGEST_CODE
+#define HOT_DIGEST_CODE "304"
+#endif
 /// Etat du hub pour connect.statedigest (voir luadraws/hops/resync.lua, checkStateVersion).
 static const char *hotDigest() {
   static char digest[300];
   snprintf(digest, sizeof(digest),
-           "{\"errorCode\":\"200\",\"stateVersion\":%lu,\"configVersion\":%lu,\"contentVersion\":%lu,"
+           "{\"errorCode\":\"" HOT_DIGEST_CODE "\",\"stateVersion\":%lu,\"configVersion\":%lu,\"contentVersion\":%lu,"
            "\"isSetupComplete\":true,\"mode\":3,\"accountId\":\"%s\",\"discoveryServer\":\"%s\","
            "\"hubSwVersion\":\"4.15.600\",\"syncStatus\":0}",
            static_cast<unsigned long>(hotVersionConfig), static_cast<unsigned long>(hotVersionConfig),
@@ -166,7 +171,9 @@ static void aqPomper() {
   uint8_t t[32];
   const uint8_t adr = static_cast<uint8_t>(hpAdresse & 0xFF);
   RES_VERROU();
-  while (hotOut.actif() && aqNb < NIVEAU && hotOut.suivante(adr, t)) aqAjouterOctets(t, 32);
+  const uint32_t ms = millis();
+  hotOut.tic(ms);
+  while (hotOut.actif() && aqNb < NIVEAU && hotOut.suivante(adr, t, ms)) aqAjouterOctets(t, 32);
   RES_DEVERROU();
 }
 
@@ -388,6 +395,23 @@ static void hotRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
     hotEnCours = true;
     hotSeqDistant = h & 0x0F;
     hotIdxAttendu = 0;
+  } else if ((h & 0xE0) == 0x40) {
+    // Accuse de la telecommande (reponse a un paquet marque 0x10) : debloque la fenetre suivante
+    const bool attendait = hotOut.enAttente();
+    hotOut.accuse(millis());
+    if (attendait) return;     // accuses de fenetre : pas de journal (un toutes les 8 trames)
+    Serial.print(F("{\"event\":\"HOT_PKTACK\",\"renvois\":"));
+    Serial.print(static_cast<unsigned long>(hotOut.renvois()));
+    Serial.print(F(",\"t\":"));
+    Serial.print(millis());
+    Serial.print(F(",\"restantes\":"));
+    Serial.print(static_cast<unsigned long>(hotOut.restantes()));
+    Serial.print(F(",\"trames\":"));
+    Serial.print(static_cast<unsigned long>(hotOut.trames()));
+    Serial.print(F(",\"hex\":\""));
+    for (uint8_t i = 0; i < 16; ++i) { if (p[i] < 16) Serial.print('0'); Serial.print(p[i], HEX); }
+    Serial.println(F("\"}"));
+    return;
   } else if ((h & 0xE0) != 0x60 || !hotEnCours) {
     return;
   } else {
