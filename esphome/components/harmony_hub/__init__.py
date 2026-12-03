@@ -68,6 +68,8 @@ async def to_code(config):
     cg.add(var.set_ce_pin(config[CONF_CE_PIN]))
     cg.add(var.set_csn_pin(config[CONF_CSN_PIN]))
     cg.add(var.set_forward_ir(config[CONF_FORWARD_IR]))
+    # RF24 (embarqué) a besoin de la bibliothèque Arduino SPI, absente par défaut en mode ESP-IDF.
+    cg.add_library("SPI", None)
 
     if CONF_TRANSMITTER in config:
         tx = await cg.get_variable(config[CONF_TRANSMITTER])

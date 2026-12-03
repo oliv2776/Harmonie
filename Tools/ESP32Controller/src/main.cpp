@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <SPI.h>
+#include <Preferences.h>  // vu par le LDF de PlatformIO (utilisé par les en-têtes du composant)
 #include <RF24.h>
 #include <IRrecv.h>
 #include <IRsend.h>
