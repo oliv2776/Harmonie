@@ -232,19 +232,18 @@ class HarmoniePanel extends HTMLElement {
     const kind = d => d.type === "ha" ? "lamp" : ({ 1: "tv", 2: "film", 3: "music", 4: "film" })[d.type] || "pad";
     const st = (this._hass && this._hass.states) || {}, STATE = { on: "allumé", off: "éteint", unavailable: "indisponible" };
     const cards = this._cfg.devices.map(d => {
-      const nm = h("input", { class: "dn", value: d.name, "aria-label": "Nom de l'appareil", maxlength: 80 });
-      nm.addEventListener("change", () => { d.name = nm.value; this._save(); });
       const used = this._cfg.activities.filter(a => a.steps.some(s => s.device === d.id)).length;
       const live = d.type === "ha" && st[d.ha_entity] ? st[d.ha_entity].state : "";
       const bd = [d.type === "ha" ? d.ha_entity : [d.maker, DEVTYPES[d.type]].filter(Boolean).join(" · "), d.commands.length + " commande(s)",
         used ? "dans " + used + " activité(s)" : "inutilisé", live ? (STATE[live] || live) : ""].filter(Boolean);
       return h("div", { class: "dcard" },
-        h("div", { class: "dtop" }, h("span", { class: "ico" }, icon(kind(d), 24)), nm),
+        h("div", { class: "dtop" }, h("span", { class: "ico" }, icon(kind(d), 24)), h("div", { class: "dname" }, d.name)),
         h("div", { class: "bds" }, ...bd.map((t, k) => h("span", { class: "bd" + (live === "on" && k === bd.length - 1 ? " live" : "") }, t))),
         h("div", { class: "dfoot" }, h("small", {}, d.type === "ha" ? "Piloté via Home Assistant" : (d.model || "")),
-          h("button", { class: "danger", onclick: () => {
-            this._cfg.devices = this._cfg.devices.filter(x => x !== d);
-            this._cfg.activities.forEach(a => a.steps = a.steps.filter(s => s.device !== d.id)); this._save(); } }, "Supprimer")));
+          h("div", { class: "inl" }, h("button", { class: "sec", onclick: () => { this._editDev = d.id; this._adding = false; this._render(); } }, "Modifier"),
+            h("button", { class: "danger", onclick: () => {
+              this._cfg.devices = this._cfg.devices.filter(x => x !== d); if (this._editDev === d.id) this._editDev = null;
+              this._cfg.activities.forEach(a => a.steps = a.steps.filter(s => s.device !== d.id)); this._save(); } }, "Supprimer"))));
     });
     const head = h("div", { class: "dhead" }, h("h2", {}, "Mes appareils ", h("small", {}, "(" + this._cfg.devices.length + ")")),
       this._adding ? null : h("div", { class: "inl" },
@@ -252,7 +251,44 @@ class HarmoniePanel extends HTMLElement {
         h("button", { class: "pri", onclick: () => { this._adding = "ha"; this._render(); } }, "Ajouter une entité Home Assistant")));
     return h("div", { class: "split" }, h("div", { class: "dcol" }, head,
       cards.length ? h("div", { class: "dgrid" }, ...cards) : h("p", { class: "mut" }, "Aucun appareil. Ajoute une télé, un lecteur ou une lumière.")),
-      this._adding === "ha" ? this._addHaDevice() : this._adding ? this._addDevice() : null);
+      this._adding === "ha" ? this._addHaDevice() : this._adding ? this._addDevice() : this._cfg.devices.find(x => x.id === this._editDev) ? this._devEditor(this._cfg.devices.find(x => x.id === this._editDev)) : null);
+  }
+  _devEditor(d) {
+    const isHa = d.type === "ha", save = () => this._save(), p = d.power = d.power || {};
+    const nm = h("input", { value: d.name, maxlength: 80, "aria-label": "Nom de l'appareil" });
+    nm.addEventListener("change", () => { d.name = nm.value.trim() || d.name; save(); });
+    const parts = [h("h3", {}, "Modifier l'appareil"), h("label", {}, "Nom", nm)];
+    if (isHa) {
+      const dom = (d.ha_entity || "").split(".")[0], es = this._haEntities().filter(e => e.dom === dom);
+      if (es.length) {
+        const s = h("select", { "aria-label": "Entité Home Assistant" }, ...es.map(e => h("option", { value: e.id, selected: e.id === d.ha_entity }, e.name + " · " + e.id)));
+        s.addEventListener("change", () => { d.ha_entity = d.model = s.value; save(); });
+        parts.push(h("label", {}, "Entité Home Assistant (même type)", s));
+      } else parts.push(h("small", {}, "Entité : " + d.ha_entity));
+    } else parts.push(h("small", {}, [d.maker, d.model].filter(Boolean).join(" · ")));
+    parts.push(h("h3", {}, "Commandes"));
+    const rename = (c, v) => {
+      const old = c.name; c.name = v.trim() || old;
+      this._cfg.activities.forEach(a => a.steps.forEach(s => { if (s.device === d.id && s.command === old) s.command = c.name; }));
+      ["on", "off", "toggle"].forEach(k => { p[k] = (p[k] || []).map(x => x === old ? c.name : x); }); save();
+    };
+    parts.push(h("ol", {}, ...d.commands.map((c, i) => {
+      const n = h("input", { value: c.name, maxlength: 80, "aria-label": "Nom de la commande" });
+      n.addEventListener("change", () => rename(c, n.value));
+      return h("li", {}, n, h("small", { class: "kc" }, c.keycode || "sans code"),
+        h("button", { class: "x", "aria-label": "Supprimer la commande", onclick: () => { d.commands.splice(i, 1); save(); } }, "✕"));
+    })));
+    const an = h("input", { placeholder: "Nouvelle commande", "aria-label": "Nom de la nouvelle commande", maxlength: 80 });
+    const ak = h("input", { placeholder: "Code (facultatif)", "aria-label": "Code de la nouvelle commande", maxlength: 160 });
+    parts.push(h("div", { class: "inl" }, an, ak, h("button", { class: "sec", onclick: () => { if (an.value.trim()) { d.commands.push({ name: an.value.trim(), keycode: ak.value.trim() }); save(); } } }, "Ajouter")));
+    const setP = (k, v) => { p[k] = v ? [v] : []; p.type = (p.on && p.on.length && p.off && p.off.length) ? "discrete" : (p.toggle && p.toggle.length) ? "toggle" : ""; save(); };
+    const ps = (label, k) => { const s = h("select", { "aria-label": label }, h("option", { value: "" }, "Aucune"), ...d.commands.map(c => h("option", { value: c.name, selected: (p[k] || [])[0] === c.name }, c.name)));
+      s.addEventListener("change", () => setP(k, s.value)); return h("label", {}, label, s); };
+    parts.push(h("h3", {}, "Alimentation"), ps("Commande d'allumage", "on"), ps("Commande d'extinction", "off"), ps("Commande bascule (une seule touche)", "toggle"));
+    if ((d.inputs || []).length) parts.push(h("h3", {}, "Entrées"), h("ol", {}, ...d.inputs.map((e, i) => h("li", {}, h("span", { class: "stp" }, e.name),
+      h("button", { class: "x", "aria-label": "Supprimer l'entrée", onclick: () => { d.inputs.splice(i, 1); save(); } }, "✕")))));
+    parts.push(h("button", { class: "pri", onclick: () => { this._editDev = null; this._render(); } }, "Terminer"));
+    return h("section", { class: "card wide" }, ...parts);
   }
   async _arch(path) {
     const r = await fetch(ARCHIVE + path.split("/").map(encodeURIComponent).join("/"));
@@ -418,7 +454,7 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--divider-color)}.row div{display:flex;flex-direction:column;gap:4px;flex:1}
 .set{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px}.inl{display:flex;align-items:center;gap:4px}.inl input{flex:1}
 .pl{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px}.pi{text-align:left;background:none;border:0;border-bottom:1px solid var(--divider-color);padding:10px 12px;min-height:44px;color:inherit;cursor:pointer}.pi:hover{background:var(--secondary-background-color)}
-.igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:360px;overflow:auto}.ib{background:var(--secondary-background-color);border:2px solid transparent;border-radius:10px;padding:4px;cursor:pointer;min-height:52px}.ib.on{border-color:var(--primary-color)}.oi{border-radius:10px;background:#fff;padding:3px;box-sizing:border-box}.ico:has(img){background:none}.ib img{background:#fff;border-radius:8px}.dcol{flex:1;min-width:300px}.dhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.dhead h2{margin:0;font-size:18px}.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}.dcard{display:flex;flex-direction:column;gap:12px;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:16px;padding:16px}.dtop{display:flex;gap:12px;align-items:center}.dn{flex:1;font-weight:700;font-size:16px;border:0;border-bottom:1px solid transparent;border-radius:0;background:transparent;height:36px;padding:0 2px}.dn:hover,.dn:focus{border-bottom-color:var(--divider-color);outline:0}.bds{display:flex;gap:6px;flex-wrap:wrap}.bd{font-size:12px;background:var(--secondary-background-color);color:var(--secondary-text-color);border-radius:99px;padding:3px 10px}.bd.live{background:#E6F4EA;color:#1E6B34}.dfoot{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:360px;overflow:auto}.ib{background:var(--secondary-background-color);border:2px solid transparent;border-radius:10px;padding:4px;cursor:pointer;min-height:52px}.ib.on{border-color:var(--primary-color)}.oi{border-radius:10px;background:#fff;padding:3px;box-sizing:border-box}.ico:has(img){background:none}.ib img{background:#fff;border-radius:8px}.dcol{flex:1;min-width:300px}.dhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.dhead h2{margin:0;font-size:18px}.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}.dcard{display:flex;flex-direction:column;gap:12px;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:16px;padding:16px}.dtop{display:flex;gap:12px;align-items:center}.dn{flex:1;font-weight:700;font-size:16px;border:0;border-bottom:1px solid transparent;border-radius:0;background:transparent;height:36px;padding:0 2px}.dn:hover,.dn:focus{border-bottom-color:var(--divider-color);outline:0}.bds{display:flex;gap:6px;flex-wrap:wrap}.bd{font-size:12px;background:var(--secondary-background-color);color:var(--secondary-text-color);border-radius:99px;padding:3px 10px}.bd.live{background:#E6F4EA;color:#1E6B34}.dfoot{display:flex;justify-content:space-between;align-items:center;gap:8px}.dname{flex:1;font-weight:700;font-size:16px}.sec{background:none;border:1px solid var(--divider-color);border-radius:10px;height:40px;padding:0 14px;color:inherit;cursor:pointer}.kc{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--divider-color);border-radius:99px;background:none;padding:0 14px;min-height:40px;color:inherit;cursor:pointer}.chip.on{background:var(--primary-color);color:#fff;border-color:transparent}.hal{max-height:400px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px;padding:0 12px}.hal h4{margin:12px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color)}.hal .chk small{margin-left:auto}
 .lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=range]{padding:0}.lcc{flex:2;min-width:240px;display:flex;flex-direction:column;gap:8px}.sws{display:flex;gap:8px;flex-wrap:wrap}.sw{width:40px;height:40px;min-height:40px;border-radius:50%;border:2px solid var(--divider-color);padding:0;cursor:pointer;color:var(--secondary-text-color);background:var(--card-background-color)}.sw.on{outline:3px solid var(--primary-color);outline-offset:2px}.sw.oth{background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);padding:0;border-radius:50%}
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
