@@ -223,7 +223,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             connection.send_error(msg["id"], "no_lot", "importez d'abord un lot")
             return
         nouveau = lotmod.appliquer(state["lot"], state["data"])
-        state["a_servir"] = lotmod.a_servir(nouveau)
+        # base = lot importé : une ressource inchangée garde l'etag que la télécommande détient
+        state["a_servir"] = lotmod.a_servir(nouveau, state["lot"])
         resume = [{"uri": r["uri"], "etag": r["etag"], "octets": len(json.dumps(r["resource"]))}
                   for r in state["a_servir"]]
         connection.send_result(msg["id"], {"ressources": resume, "inventaire": lotmod.inventaire(nouveau),

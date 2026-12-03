@@ -413,14 +413,30 @@ def etag_contenu(ressource: Any) -> str:
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
 
 
-def a_servir(lot: dict) -> list[dict]:
+def a_servir(lot: dict, base: dict | None = None) -> list[dict]:
     """Les ressources à charger dans le hub, chacune avec un etag tiré de son contenu.
+
+    `base` : le lot importé (exporté par Harmony Full, dont les etags sont ceux que la
+    télécommande a reçus par USB). Une ressource inchangée par rapport à `base` garde son
+    etag : la télécommande répond « inchangée » et ne la retélécharge pas. Indispensable pour
+    DeviceList et MapList, dont un changement par radio n'aboutit pas encore. On compare des
+    empreintes calculées ici, pas l'etag de Harmony Full (Swift n'écrit pas le JSON comme Python).
 
     En synchro radio, la télécommande exige aussi CapabilityList et AutomationConfig
     (autrefois servies par le cloud Logitech) : sans elles, la synchro s'arrête à 48 %.
     Des versions vides suffisent ; on les ajoute si le lot ne les contient pas."""
-    res = [{"uri": r["uri"], "etag": etag_contenu(r["resource"]), "resource": r["resource"]}
-           for r in lot["responses"] if isinstance(r.get("resource"), dict)]
+    connus = {}
+    for r in (base or {}).get("responses", []):
+        if isinstance(r.get("resource"), dict) and r.get("etag"):
+            connus[r["uri"]] = (etag_contenu(r["resource"]), r["etag"])
+    res = []
+    for r in lot["responses"]:
+        if not isinstance(r.get("resource"), dict):
+            continue
+        empreinte = etag_contenu(r["resource"])
+        ancien = connus.get(r["uri"])
+        etag = ancien[1] if ancien and ancien[0] == empreinte and len(ancien[1]) < 48 else empreinte
+        res.append({"uri": r["uri"], "etag": etag, "resource": r["resource"]})
     uris = [r["uri"] for r in res]
     compte = next((m.group(1) for u in uris for m in [re.search(r"Account/(\d+)/", u)] if m), None)
     if compte and not any(u.endswith("/CapabilityList") for u in uris):

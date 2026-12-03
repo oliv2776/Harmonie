@@ -494,7 +494,13 @@ final class Telecommande: ObservableObject {
                             }
                             return
                         }
-                        let nouvelEtag = UUID().uuidString.lowercased()
+                        // Etag tiré du contenu (Repondeur.etagContenu), le même que dans le lot
+                        // exporté pour le hub : après une synchro USB, la télécommande détient
+                        // les etags que le hub annoncera, et ne retélécharge par radio que ce
+                        // qui a changé depuis.
+                        let cleRessource = demande.uri.replacingOccurrences(of: "harmony://", with: "")
+                        let nouvelEtag = ressources[cleRessource].flatMap { Repondeur.etagContenu($0) }
+                            ?? UUID().uuidString.lowercased()
                         guard let corps = Repondeur.reponse(pour: demande, ressources: ressources,
                                                             etag: nouvelEtag) else {
                             noter("  · \(demande.uri) : ressource absente")
