@@ -39,7 +39,7 @@ jobs:
         working-directory: esphome
         run: |
           cp secrets.example.yaml secrets.yaml
-          sed -i 's#^api_key:.*#api_key: "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"#' secrets.yaml
+          sed -i 's#^api_key:.*#api_key: "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="#' secrets.yaml
           python3 - <<'PY'
           import re
           s = open("harmony-hub.yaml", encoding="utf-8").read()
