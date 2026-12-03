@@ -270,11 +270,14 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             }
 
         case "execute":
-            hid.performOperation(deviceId: Self.string(args["deviceId"]),
-                                 requestHex: Self.string(args["request"]),
+            let capDevice = Self.string(args["deviceId"])
+            let capRequete = Self.string(args["request"])
+            hid.performOperation(deviceId: capDevice,
+                                 requestHex: capRequete,
                                  responsePackets: Self.int(args["numberOfResponsePackets"]),
                                  endPacketHex: Self.string(args["endPacket"]),
                                  timeoutMs: Self.int(args["timeout"])) { result in
+                Capture.enregistrer(deviceId: capDevice, requete: capRequete, reponse: result ?? "")
                 completionHandler(result ?? "")
             }
 
