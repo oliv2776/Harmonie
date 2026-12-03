@@ -17,8 +17,9 @@ esp32:
 logger:
 api:
   # Cle de chiffrement generee par le hub au premier demarrage ; Home Assistant la recupere
-  # a l'ajout de l'appareil (pas de cle a creer ni a recopier).
-  encryption: {}
+  # a l'ajout de l'appareil et l'inscrit ici (forme « encryption: » seule, pas « {} » :
+  # le Device Builder ne sait pas y ajouter la cle, et un reflash changerait la cle).
+  encryption:
   # Poussee des ressources par Home Assistant (service harmonie.synchroniser) :
   # visibles dans HA sous esphome.<nom>_ressource_debut / _morceau / _fin / _effacer.
   actions:
