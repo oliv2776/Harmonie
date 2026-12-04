@@ -43,6 +43,7 @@ GUID = re.compile(r"^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$")
 B64 = re.compile(r"^[A-Za-z0-9+/=]*$")
 MAX_COMMANDS = 400
 MAX_KEYCODE = 4000   # les codes appris peuvent être longs : ne jamais tronquer
+MAX_ICONE_B64 = 16_000   # image perso d'activité : 70 × 70, quelques Ko
 MAX_IMAGE_B64 = 90_000   # ~66 Ko : la télécommande sature bien avant, l'interface vise 20 Ko
 
 
@@ -120,6 +121,10 @@ def _clean(cfg: dict) -> dict:
                          "icon": a["icon"] if isinstance(a.get("icon"), str) and GUID.match(a["icon"]) else "",
                          # appareils HA laissés allumés quand on passe à une autre activité
                          "keep_on": a.get("keep_on") is True})
+            img = a.get("image")
+            if (isinstance(img, dict) and all(isinstance(img.get(k), str) and B64.match(img[k])
+                                              and 0 < len(img[k]) <= MAX_ICONE_B64 for k in ("png", "small"))):
+                acts[-1]["image"] = {"png": img["png"], "small": img["small"]}   # image perso (70 et 40 px)
     settings = {}
     for k, v in (cfg.get("settings") or {}).items():
         if k in REGLAGES_IGNORES:

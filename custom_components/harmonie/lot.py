@@ -156,6 +156,33 @@ def icone_telecommande(guid: str) -> str:
     return "_" + guid.upper()
 
 
+BASE_IMAGES = "https://rcbu-prod-ssl-amr.myharmony.com/"
+
+
+def _cle_image(png_b64: str) -> str:
+    """ImageKey d'une image perso envoyée depuis HA. Court exprès : le hub nomme la ressource
+    d'après le dernier segment de l'URI (23 caractères max, « a1b2c3d4_small.png » compris)."""
+    return "Activity/a" + hashlib.sha256(png_b64.encode()).hexdigest()[:8] + ".png"
+
+
+def _image_valide(img) -> bool:
+    return (isinstance(img, dict) and isinstance(img.get("png"), str) and isinstance(img.get("small"), str)
+            and img["png"] != "" and img["small"] != "")
+
+
+def _poser_image(out: dict, act_lot: dict, img: dict) -> None:
+    """Image perso d'une activité : ImageKey + BaseImageUri dans ActivityList, et les deux PNG
+    (70 × 70 et _small 40 × 40) ajoutés aux ressources servies par le hub."""
+    cle = _cle_image(img["png"])
+    act_lot["ImageKey"] = cle
+    act_lot["BaseImageUri"] = BASE_IMAGES
+    for b64, k in ((img["png"], cle), (img["small"], cle.replace(".png", "_small.png"))):
+        uri = BASE_IMAGES + k
+        if not any(r.get("uri") == uri for r in out["responses"]):
+            out["responses"].append({"uri": uri, "body-type": "image/png", "resource": b64,
+                                     "etag": etag_contenu(b64)})
+
+
 def images_perso(cfg: dict, lot: dict | None) -> list[int]:
     """Activités (origin_id) qui affichent sur la télécommande une image perso (ImageKey),
     tant que leur icône n'a pas été changée dans le panneau. L'image elle-même n'est pas dans
@@ -167,7 +194,8 @@ def images_perso(cfg: dict, lot: dict | None) -> list[int]:
     out = []
     for a in cfg.get("activities", []):
         b = base.get(a.get("origin_id"))
-        if b and b.get("ImageKey") and (not a.get("icon") or a["icon"].upper() == guid_icone(b.get("Icon")).upper()):
+        if (b and b.get("ImageKey") and not _image_valide(a.get("image"))
+                and (not a.get("icon") or a["icon"].upper() == guid_icone(b.get("Icon")).upper())):
             out.append(a["origin_id"])
     return out
 
@@ -319,6 +347,8 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
                 # une image perso (ImageKey, faite avec l'app sur le Mac) passe avant l'icône :
                 # sans l'effacer, la télécommande garde l'ancienne image
                 a["ImageKey"] = None
+            if _image_valide(nouvelle.get("image")):
+                _poser_image(out, a, nouvelle["image"])
             if isinstance(nouvelle.get("favorites"), list):
                 _ecrire_favoris(out, a, nouvelle["favorites"])
             if ids is not None and nouvelle.get("id"):
@@ -344,6 +374,8 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
             clone["Icon"] = icone_telecommande(guid_icone(a.get("icon"))) if guid_icone(a.get("icon")) else ICONE_PAR_DEFAUT
             clone["ImageKey"] = None
             clone["BaseImageUri"] = None
+            if _image_valide(a.get("image")):
+                _poser_image(out, clone, a["image"])
             clone["ActivityOrder"] = max([x.get("ActivityOrder", 0) for x in restantes] or [0]) + 1
             ms = _maintenant_ms()
             clone["DateCreated"] = clone["DateModified"] = f"/Date({ms}+0000)/"
@@ -782,6 +814,9 @@ def a_servir(lot: dict, base: dict | None = None) -> list[dict]:
             connus[r["uri"]] = (etag_contenu(r["resource"]), r["etag"])
     res = []
     for r in lot["responses"]:
+        if r.get("body-type") == "image/png" and isinstance(r.get("resource"), str) and r.get("etag"):
+            res.append({"uri": r["uri"], "etag": r["etag"], "body-type": "image/png", "resource": r["resource"]})
+            continue
         if not isinstance(r.get("resource"), dict):
             continue
         empreinte = etag_contenu(r["resource"])
