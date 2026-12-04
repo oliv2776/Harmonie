@@ -122,6 +122,11 @@ transfert radio était encore cassé). Sans eux, une tâche de synchro de la té
 sans le signaler et sync.lua l'attend indéfiniment (boucle sans délai) → 48 % figé.
 Correctif : les ressources partent telles quelles, `null` compris.
 
+### Validation finale (01:30)
+
+Synchro radio complète de la vraie config (ActivityList + DeviceList modifiées, null gardés) :
+config_success ; activités et touches confirmées par l'utilisateur.
+
 ## Pistes restantes
 
 - Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection
