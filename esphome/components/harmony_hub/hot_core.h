@@ -107,15 +107,59 @@ static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z,
 #ifndef HOT_DIGEST_CODE
 #define HOT_DIGEST_CODE "304"
 #endif
+// Activite en cours, annoncee dans connect.statedigest (luadraws/appscommon/harmony.lua) :
+// 0 aucune, 1 demarrage, 2 en cours, 3 extinction. En mode hub, la telecommande transmet
+// harmony.activityengine?runactivity au hub puis interroge le statedigest toutes les ~5 s ;
+// sans activityId/activityStatus, elle ne voit jamais l'activite demarrer.
+static char hotActId[16] = "-1";
+static uint8_t hotActStatut = 0;
+static uint32_t hotActDepuis = 0;
+static constexpr uint32_t HOT_ACT_TRANSITION_MS = 1500;   // pas encore d'IR : duree symbolique
+
+/// runactivity recu : `debut` vrai pour rule "start", faux pour "end" (ou activityId -1).
+static void hotActiviteDemandee(const char *id, bool debut) {
+  if (debut) {
+    snprintf(hotActId, sizeof(hotActId), "%s", id);
+    hotActStatut = 1;
+  } else {
+    hotActStatut = 3;
+  }
+  hotActDepuis = millis();
+  Serial.print(F("{\"event\":\"HUB_ACTIVITE\",\"activityId\":\""));
+  Serial.print(hotActId);
+  Serial.print(F("\",\"statut\":"));
+  Serial.print(hotActStatut);
+  Serial.println('}');
+}
+
+/// Fait avancer l'etat : demarrage -> en cours, extinction -> aucune.
+static void hotActiviteAvancer() {
+  if ((hotActStatut == 1 || hotActStatut == 3) && millis() - hotActDepuis >= HOT_ACT_TRANSITION_MS) {
+    if (hotActStatut == 1) {
+      hotActStatut = 2;
+    } else {
+      hotActStatut = 0;
+      snprintf(hotActId, sizeof(hotActId), "-1");
+    }
+    Serial.print(F("{\"event\":\"HUB_ACTIVITE\",\"activityId\":\""));
+    Serial.print(hotActId);
+    Serial.print(F("\",\"statut\":"));
+    Serial.print(hotActStatut);
+    Serial.println('}');
+  }
+}
+
 /// Etat du hub pour connect.statedigest (voir luadraws/hops/resync.lua, checkStateVersion).
 static const char *hotDigest() {
-  static char digest[300];
+  hotActiviteAvancer();
+  static char digest[360];
   snprintf(digest, sizeof(digest),
            "{\"errorCode\":\"" HOT_DIGEST_CODE "\",\"stateVersion\":%lu,\"configVersion\":%lu,\"contentVersion\":%lu,"
            "\"isSetupComplete\":true,\"mode\":3,\"accountId\":\"%s\",\"discoveryServer\":\"%s\","
-           "\"hubSwVersion\":\"4.15.600\",\"syncStatus\":0}",
+           "\"hubSwVersion\":\"4.15.600\",\"syncStatus\":0,\"activityId\":\"%s\",\"activityStatus\":%u}",
            static_cast<unsigned long>(hotVersionConfig), static_cast<unsigned long>(hotVersionConfig),
-           static_cast<unsigned long>(hotVersionConfig), HOT_PROVISION_DEFAUT.accountId, HARMONIE_DISCOVERY_URI);
+           static_cast<unsigned long>(hotVersionConfig), HOT_PROVISION_DEFAUT.accountId, HARMONIE_DISCOVERY_URI,
+           hotActId, static_cast<unsigned>(hotActStatut));
   return digest;
 }
 
@@ -294,7 +338,22 @@ static void hotTraiterObjet() {
     static const char CLE_FW[] = "setup.firmware?check";
     static const char CLE_SYNC[] = "\"setup.sync\"";
     static const char CLE_DIGEST[] = "connect.statedigest?get";
-    if (memmem(hotJson, nj, CLE_WIFI, sizeof(CLE_WIFI) - 1)) {
+    static const char CLE_ACT[] = "activityengine?runactivity";
+    if (memmem(hotJson, nj, CLE_ACT, sizeof(CLE_ACT) - 1)) {
+      // {"activityId":"54050008", "args":{"rule":"start"|"end"}}
+      char id[16] = "-1";
+      static const char CLE_ID[] = "\"activityId\":\"";
+      const char *p = static_cast<const char *>(memmem(hotJson, nj, CLE_ID, sizeof(CLE_ID) - 1));
+      if (p) {
+        p += sizeof(CLE_ID) - 1;
+        size_t k = 0;
+        while (p + k < reinterpret_cast<const char *>(hotJson) + nj && p[k] != '"' && k < sizeof(id) - 1) { id[k] = p[k]; ++k; }
+        id[k] = '\0';
+      }
+      const bool fin = memmem(hotJson, nj, "\"rule\":\"end\"", 12) || strcmp(id, "-1") == 0;
+      hotActiviteDemandee(id, !fin);
+      donnees = "{\"errorCode\":\"200\"}";
+    } else if (memmem(hotJson, nj, CLE_WIFI, sizeof(CLE_WIFI) - 1)) {
       donnees = "{\"wlan\":{\"ssid\":\"harmonie\",\"status\":\"connected\",\"gateway\":\"192.168.1.1\"},"
                 "\"servers\":{\"harmonie\":{\"address\":\"192.168.1.2\",\"http\":true,\"https\":true}}}";
     } else if (memmem(hotJson, nj, CLE_FW, sizeof(CLE_FW) - 1)) {
