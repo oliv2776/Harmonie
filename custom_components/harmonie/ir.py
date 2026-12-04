@@ -8,7 +8,10 @@ séquences ; l'émission passe par l'action ESPHome `<node>_ir_brut`.
 KeyCode : « G:<protocole>:(<début>)(<répété>)(<fin>):<n> ». Chaque groupe est une suite de
 jetons séparés par « _ » : « 0x… » = trame IRSegments avec cette valeur (bits de poids fort
 d'abord, vérifié sur une télé Sony), « Repeat » = CodeSegments « <protocole> KeyCodeRepeat ».
-Le groupe du milieu est envoyé n fois (Sony : 3 trames).
+Le groupe du milieu est envoyé n fois (Sony : 3 trames), sauf s'il ne contient que des
+« Repeat » : ce sont les trames d'une touche MAINTENUE (NEC). Les envoyer pour un simple appui
+fait croire à un appui long : sur l'Apple TV, OK ouvrait l'édition de l'écran d'accueil au lieu
+de l'app (vu le 2026-12-04).
 """
 from __future__ import annotations
 
@@ -75,6 +78,9 @@ def encoder(keycode: str, protos: dict) -> tuple[int, list[int]] | None:
     while len(groupes) < 3:
         groupes.append("")
     n = max(1, int(m["n"]))
+    milieu = [x for x in groupes[1].split("_") if x]
+    if milieu and all(x == "Repeat" for x in milieu):
+        n = 0                                  # appui bref : pas de trames « touche maintenue »
 
     def jetons(g: str) -> list[tuple[bool, int]]:
         out: list[tuple[bool, int]] = []
