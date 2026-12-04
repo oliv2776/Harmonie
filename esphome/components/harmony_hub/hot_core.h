@@ -194,21 +194,23 @@ static void hotActiviteAvancer() {
 /// on l'omet s'il contient autre chose que des caracteres sans risque pour le shell.
 /// Heure systeme mise a jour par le composant time (platform homeassistant) du YAML ; tant
 /// qu'elle n'est pas connue, reponse vide (la telecommande garde son heure).
+/// Derniere activite de synchro (setup.sync ou ressource demandee), en millis ; 0 = aucune.
+static uint32_t hotSyncDepuis = 0;
+
 static const char *hotHeure() {
   static char out[200];
   const time_t t = time(nullptr);
   if (t < 1700000000) return "{}";
   struct tm u;
   gmtime_r(&t, &u);
-  // Le fuseau fait aussi appliquer l'heure par la telecommande (echo > /etc/TZ puis date -u) :
-  // depuis qu'il est envoye, la synchro reste figee a 84 % (getTime au redemarrage du moteur).
-  // Coupe par defaut le temps de trouver pourquoi ; sans tz la telecommande ignore la reponse.
-#ifndef HARMONIE_HEURE_FUSEAU
-#define HARMONIE_HEURE_FUSEAU 0
-#endif
+  // Avec un tz, la telecommande applique fuseau et heure (echo > /etc/TZ puis date -u). Pendant
+  // une synchro (getTime au redemarrage de son moteur), ca la fige a 84 % : verifie, la synchro
+  // va au bout sans tz. Hors synchro (ecran Fuseau horaire, demarrage), le tz est envoye ;
+  // pendant et juste apres une synchro, on omet tz et la telecommande ignore la reponse.
   char tzBuf[72];
   const char *tz = nullptr;
-  if (HARMONIE_HEURE_FUSEAU) tz = harmony_tz_posix(tzBuf, sizeof(tzBuf)) ? tzBuf : getenv("TZ");
+  const bool enSynchro = hotSyncDepuis && millis() - hotSyncDepuis < 60000;
+  if (!enSynchro) tz = harmony_tz_posix(tzBuf, sizeof(tzBuf)) ? tzBuf : getenv("TZ");
   bool tzOk = tz && *tz && strlen(tz) < 64;
   for (const char *c = tz; tzOk && *c; ++c)
     tzOk = isalnum(static_cast<unsigned char>(*c)) || strchr(",.:/+-", *c);
@@ -572,6 +574,7 @@ static void hotTraiterObjet() {
   // Ressources (proxy.resource?get / ?put) : reponse longue, envoyee au fil des echanges radio.
   RES_VERROU();
   const bool estRessource = nj && resTraiter(hotJson, nj, idBrut, type, compteur, hotSeqDistant);
+  if (estRessource) hotSyncDepuis = millis() | 1;
   RES_DEVERROU();
   if (estRessource) {
     aqVider();                                  // une nouvelle requete remplace toute sortie en cours
@@ -625,6 +628,7 @@ static void hotTraiterObjet() {
       donnees = "{\"errorCode\":\"200\",\"status\":0,\"remote\":{\"data\":{\"status\":0}},"
                 "\"hub\":{\"data\":{\"status\":0}}}";
     } else if (memmem(hotJson, nj, CLE_SYNC, sizeof(CLE_SYNC) - 1)) {
+      hotSyncDepuis = millis() | 1;
       donnees = "{\"errorCode\":\"200\"}";
     } else if (memmem(hotJson, nj, CLE_DIGEST, sizeof(CLE_DIGEST) - 1)) {
       // Etat du hub (luadraws/juniper/resync.lua, checkStateVersion puis performResync) :
