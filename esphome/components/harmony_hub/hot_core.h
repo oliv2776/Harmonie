@@ -500,7 +500,9 @@ static void hotTraiterObjet() {
     static uint8_t rep[384];
     const char *j = "{}";
     if (hotBuf[i] == 4) j = hotDigest();
-    else if (hotBuf[i] == 5) j = "{\"code\":\"0\"}";
+    // luadraws (hops/init.lua, rappel « suspend ») ne se met en veille que si result.count == 0 :
+    // sans "count", nil ~= 0 et l'ecran reste allume sur le socle (« Queued up Events »).
+    else if (hotBuf[i] == 5) j = "{\"count\":0}";
     else if (hotBuf[i] <= 3) harmony_on_brut(hotBuf + i, lg);
     const size_t nj = strnlen(j, sizeof(rep) - 2);
     rep[0] = 0x80;
