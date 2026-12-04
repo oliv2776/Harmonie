@@ -83,6 +83,11 @@ def _nom_activite(a: dict) -> str:
     return a.get("Name") or a.get("ActivityDisplayName") or ""
 
 
+def _ordre(a: dict) -> int:
+    o = a.get("ActivityOrder")
+    return o if isinstance(o, int) else 1 << 30
+
+
 def vers_config(lot: dict) -> dict:
     """Vue éditable du lot, dans le modèle du panneau Home Assistant.
 
@@ -110,7 +115,8 @@ def vers_config(lot: dict) -> dict:
         })
     activities: list[dict] = []
     _, al = _ressource(lot, "ActivityList")
-    for a in (al or {}).get("Activities", []):
+    # dans l'ordre affiché par la télécommande (ActivityOrder), que le panneau permet de changer
+    for a in sorted((al or {}).get("Activities", []), key=_ordre):
         activities.append({
             "id": f"a{a.get('Id-')}",
             "origin_id": a.get("Id-"),
@@ -158,6 +164,7 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
 
     # -- appareils
     nouveaux_ha: list[tuple[int, dict]] = []
+    id_appareil: dict[str, int] = {}      # id du panneau → Id- sur la télécommande
     i, dl = _ressource(out, "DeviceList")
     if dl is not None and isinstance(dl.get("DevicesWithFeatures"), list):
         voulus = {d["origin_id"]: d for d in cfg.get("devices", []) if isinstance(d.get("origin_id"), int)}
@@ -183,8 +190,11 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
         # transmet à Home Assistant (activites.py), et il reçoit sa carte de touches (MapList).
         modele = next((x for x in dl["DevicesWithFeatures"] if x.get("Commands")), None)
         for d in cfg.get("devices", []):
+            if isinstance(d.get("origin_id"), int):
+                id_appareil[d.get("id")] = d["origin_id"]
             if isinstance(d.get("origin_id"), int) or modele is None:
                 continue
+            id_appareil[d.get("id")] = suivant
             if ids is not None and d.get("id"):
                 ids["d" + str(suivant)] = d["id"]
             if d.get("type") == "ha":
@@ -216,13 +226,10 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
             suivant += 1
         dl["DevicesWithFeatures"] = restants
 
-    # -- cartes de touches (MapList) : celles des appareils disparus sont retirées (la MapList
-    # approche 64 Ko, au-delà desquels la télécommande échoue), les appareils HA en reçoivent une
-    if dl is not None and isinstance(dl.get("DevicesWithFeatures"), list):
-        _cartes_appareils(out, {x.get("Device", {}).get("Id-") for x in dl["DevicesWithFeatures"]}, nouveaux_ha)
 
     # -- activités
     i, al = _ressource(out, "ActivityList")
+    nouvelles: list[tuple[dict, dict]] = []      # (activité créée, activité du panneau)
     if al is not None and isinstance(al.get("Activities"), list):
         voulues = {a["origin_id"]: a for a in cfg.get("activities", []) if isinstance(a.get("origin_id"), int)}
         restantes = []
@@ -243,6 +250,8 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
                 ids[str(a.get("Id-"))] = nouvelle["id"]
             restantes.append(a)
         modele = restantes[0] if restantes else None
+        ids_roles = [r.get("Id-") for x in lot_liste(lot, "ActivityList", "Activities") for r in x.get("Roles") or []]
+        prochain_role = [max([r for r in ids_roles if isinstance(r, int)] or [0]) + 1]
         tous = [x.get("Id-") for x in lot_liste(lot, "ActivityList", "Activities")]
         suivant = max([x for x in tous if isinstance(x, int)] or [PREMIER_ID_ACTIVITE - 1]) + 1
         for a in cfg.get("activities", []):
@@ -264,8 +273,30 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
             ms = _maintenant_ms()
             clone["DateCreated"] = clone["DateModified"] = f"/Date({ms}+0000)/"
             clone["IsDefault"] = False
+            _roles_depuis_etapes(clone, a, id_appareil, prochain_role)
+            nouvelles.append((clone, a))
             restantes.append(clone)
         al["Activities"] = restantes
+        # ordre : celui du panneau. Les valeurs d'ActivityOrder déjà présentes sont réutilisées
+        # (triées) pour qu'un panneau dans l'ordre du lot ne change rien ; les nouvelles suivent.
+        par_cfg = {a["origin_id"]: i for i, a in enumerate(cfg.get("activities", [])) if isinstance(a.get("origin_id"), int)}
+        rang_nouv = {id(c): i for i, a in enumerate(cfg.get("activities", [])) for c, x in nouvelles if x is a}
+        rang = lambda x: par_cfg.get(x.get("Id-"), rang_nouv.get(id(x), 1 << 30))
+        valeurs = sorted(x["ActivityOrder"] for x in restantes if isinstance(x.get("ActivityOrder"), int) and id(x) not in rang_nouv)
+        valeurs += list(range((valeurs[-1] + 1) if valeurs else 0, ((valeurs[-1] + 1) if valeurs else 0) + len(nouvelles)))
+        for x, v in zip(sorted(restantes, key=rang), valeurs):
+            x["ActivityOrder"] = v
+    # -- cartes de touches (MapList), bornée par LIMITE_RESSOURCE : on
+    # retire celles des appareils/activités disparus, puis les activités créées dans HA passent
+    # avant les cartes des appareils HA (place restante)
+    presents = ({x.get("Device", {}).get("Id-") for x in dl["DevicesWithFeatures"]}
+                if dl is not None and isinstance(dl.get("DevicesWithFeatures"), list) else None)
+    if presents is not None:
+        _cartes_appareils(out, presents, [])
+    if al is not None and isinstance(al.get("Activities"), list):
+        _cartes_activites(out, cfg, {x.get("Id-") for x in al["Activities"]}, nouvelles, id_appareil)
+    if presents is not None and nouveaux_ha:
+        _cartes_appareils(out, presents, nouveaux_ha)
 
     # -- réglages
     i, st = _ressource(out, "/Settings")
@@ -287,6 +318,156 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
                     if cle not in valeurs:
                         s["Values"] = valeurs + [cle]
     return out
+
+
+# ------------------------------------------------------ activités créées dans HA
+#
+# Une activité créée dans le panneau est copiée d'une activité existante (seule forme que la
+# télécommande accepte) ; deux choses ne doivent pas être héritées du modèle :
+#  - ses rôles (Roles) : la télécommande y lit les appareils de l'activité (noms affichés au
+#    démarrage, liste « Appareils ») ; ils viennent des étapes du panneau ;
+#  - sa carte de touches « Activity<id> » : les touches d'écran de l'activité. Un appui envoie
+#    control.button?press {indexInMenu} SANS deviceId : Home Assistant retrouve la commande par
+#    `boutons_activite`, qui doit donc donner exactement le même ordre que la carte.
+
+# Couleurs proposées pour une lumière Home Assistant (touches d'écran de l'activité).
+COULEURS = {
+    "Blanc chaud": {"kelvin": 2700}, "Blanc neutre": {"kelvin": 4000}, "Blanc froid": {"kelvin": 6500},
+    "Rouge": {"rgb": [255, 0, 0]}, "Orange": {"rgb": [255, 128, 0]}, "Jaune": {"rgb": [255, 220, 0]},
+    "Vert": {"rgb": [0, 200, 0]}, "Cyan": {"rgb": [0, 200, 255]}, "Bleu": {"rgb": [0, 64, 255]},
+    "Violet": {"rgb": [150, 0, 255]}, "Rose": {"rgb": [255, 64, 160]},
+}
+# Touches physiques de l'activité pour une lumière : volume → luminosité.
+TOUCHES_LUMIERE = {"VolumeUp": "Luminosité +", "VolumeDown": "Luminosité -", "VolumeMute": "Basculer"}
+
+
+def _appareils_etapes(cfg: dict, act: dict) -> list[dict]:
+    """Appareils des étapes de l'activité du panneau, sans doublon, dans l'ordre."""
+    par_id = {d.get("id"): d for d in cfg.get("devices", [])}
+    vus, out = set(), []
+    for s in act.get("steps") or []:
+        d = par_id.get(s.get("device"))
+        if d is not None and d.get("id") not in vus:
+            vus.add(d.get("id"))
+            out.append(d)
+    return out
+
+
+def _est_lumiere(d: dict) -> bool:
+    return d.get("type") == "ha" and str(d.get("ha_entity") or "").startswith("light.")
+
+
+def boutons_activite(cfg: dict, act: dict) -> list[tuple[dict, str]]:
+    """Touches d'écran d'une activité créée dans HA : (appareil, commande), dans l'ordre de la
+    carte « Activity<id> » (indexInMenu = position). Commandes des appareils HA des étapes,
+    puis, pour une lumière, les couleurs de COULEURS."""
+    out: list[tuple[dict, str]] = []
+    for d in _appareils_etapes(cfg, act):
+        if d.get("type") != "ha":
+            continue
+        out += [(d, c["name"]) for c in d.get("commands", []) if c.get("name")]
+        if _est_lumiere(d):
+            out += [(d, n) for n in COULEURS]
+    return out
+
+
+def touches_activite(cfg: dict, act: dict) -> dict[str, tuple[dict, str]]:
+    """Touches physiques d'une activité créée dans HA : nom de touche → (appareil, commande)."""
+    out: dict[str, tuple[dict, str]] = {}
+    noms = None
+    for d in _appareils_etapes(cfg, act):
+        if _est_lumiere(d):
+            noms = {c.get("name") for c in d.get("commands", [])}
+            for touche, cmd in TOUCHES_LUMIERE.items():
+                if cmd in noms and touche not in out:
+                    out[touche] = (d, cmd)
+    return out
+
+
+def _roles_depuis_etapes(act: dict, a: dict, id_appareil: dict, prochain: list[int]) -> None:
+    """Remplace les rôles hérités du modèle par un rôle par appareil des étapes. Sans étape
+    connue, les rôles du modèle restent : une activité sans rôle est masquée par la télécommande."""
+    ids = [id_appareil[s.get("device")] for s in a.get("steps") or [] if s.get("device") in id_appareil]
+    ids = list(dict.fromkeys(ids))
+    gabarit = next(iter(act.get("Roles") or []), None)
+    if not ids or gabarit is None:
+        return
+    roles_panneau = a.get("roles") or {}
+    roles = []
+    for n, dev in enumerate(ids):
+        r = copy.deepcopy(gabarit)
+        r["DeviceId-"] = dev
+        r["Id-"] = prochain[0]
+        prochain[0] += 1
+        r["__type"] = ("VolumeActivityRole" if id_appareil.get(roles_panneau.get("volume")) == dev
+                       else "ChannelChangingActivityRole" if id_appareil.get(roles_panneau.get("channel")) == dev
+                       else "DisplayActivityRole" if n == 0 else "PlayMediaActivityRole")
+        r["PowerOnOrder"] = r["PowerOffOrder"] = n + 1
+        r["SelectedInput"] = None
+        r["NextDevicePowerOnDelay"] = None
+        roles.append(r)
+    act["Roles"] = roles
+
+
+def _cartes_activites(lot: dict, cfg: dict, presentes: set, nouvelles: list[tuple[dict, dict]],
+                      id_appareil: dict) -> None:
+    """Retire les ActivityButtonMap d'activités absentes ; crée celle de chaque activité créée
+    dans HA (touches d'écran = boutons_activite, touches physiques = touches_activite)."""
+    _, ml = _ressource(lot, "MapList")
+    if ml is None or not isinstance(ml.get("ButtonMaps"), list):
+        return
+    cartes = [m for m in ml["ButtonMaps"]
+              if not ("ActivityButtonMap" in str(m.get("__type")) and m.get("ActivityId-") not in presentes)]
+    modele = next((m for m in cartes if "ActivityButtonMap" in str(m.get("__type"))), None)
+    if modele is None:
+        modele = next((m for m in cartes if "DeviceButtonMap" in str(m.get("__type"))), None)
+    tous = [b for m in cartes for b in m.get("Buttons") or []]
+    douce = next((b for b in tous if "SoftRemoteButton" in str(b.get("__type"))), None)
+    dure = next((b for b in tous if "HardRemoteButton" in str(b.get("__type"))), None)
+    if modele is None or douce is None:
+        ml["ButtonMaps"] = cartes
+        return
+    prefixe = re.match(r"^(.*?)(Activity|Device)", str(modele.get("ButtonMapIdentifier") or ""))
+    prefixe = prefixe.group(1) if prefixe else ""
+    for act, a in nouvelles:
+        aid = act.get("Id-")
+        carte = copy.deepcopy({k: v for k, v in modele.items() if k not in ("Buttons", "DeviceId-")})
+        carte["__type"] = "ActivityButtonMap"
+        carte["ActivityId-"] = aid
+        carte["ButtonMapIdentifier"] = f"{prefixe}Activity{aid}"
+        carte["Sequences"] = None
+        carte["Buttons"] = []
+        ml["ButtonMaps"] = cartes + [carte]
+        # touches physiques d'abord (luminosité au volume), puis touches d'écran
+        if dure is not None:
+            for touche, (d, cmd) in touches_activite(cfg, a).items():
+                b = copy.deepcopy(dure)
+                b["ButtonKey"] = touche
+                b["ButtonAction"]["CommandName"] = cmd
+                b["ButtonAction"]["DeviceId-"] = id_appareil.get(d.get("id"))
+                for k in ("ButtonDoublePressAction", "ButtonLongPressAction"):
+                    if k in b:
+                        b[k] = None
+                carte["Buttons"].append(b)
+                if _taille(ml) > LIMITE_RESSOURCE:
+                    carte["Buttons"].pop()
+                    break
+        for n, (d, cmd) in enumerate(boutons_activite(cfg, a)):
+            b = copy.deepcopy(douce)
+            b["ButtonAction"]["CommandName"] = cmd
+            b["ButtonAction"]["DeviceId-"] = id_appareil.get(d.get("id"))
+            b["MenuItem"] = {"IndexInMenu": n, "MenuName": f"Activity.{aid}"}
+            b["TextOnRemote"] = cmd
+            for k in ("ButtonDoublePressAction", "ButtonLongPressAction"):
+                if k in b:
+                    b[k] = None
+            carte["Buttons"].append(b)
+            if _taille(ml) > LIMITE_RESSOURCE:      # même limite que pour les appareils
+                carte["Buttons"].pop()
+                break
+        if carte["Buttons"]:
+            cartes.append(carte)
+    ml["ButtonMaps"] = cartes
 
 
 # -------------------------------------------------------------------- favoris
@@ -450,8 +631,7 @@ def _cartes_appareils(lot: dict, presents: set, nouveaux_ha: list[tuple[int, dic
             carte["Sequences"] = None
             carte["Buttons"] = []
             ml["ButtonMaps"] = cartes + [carte]
-            # la télécommande échoue au-delà de ~64 Ko décompressés (MapList de 72 Ko : config_failure) :
-            # on ajoute les touches une à une tant que la MapList reste sous la limite
+            # touches ajoutées une à une tant que la MapList reste sous LIMITE_RESSOURCE
             for n, c in enumerate(c for c in d.get("commands", []) if c.get("name")):
                 b = copy.deepcopy(touche)
                 b["ButtonAction"]["CommandName"] = c["name"]
@@ -467,7 +647,10 @@ def _cartes_appareils(lot: dict, presents: set, nouveaux_ha: list[tuple[int, dic
     ml["ButtonMaps"] = cartes
 
 
-LIMITE_RESSOURCE = 65300
+# Garde-fou de taille d'une ressource. L'ancienne limite (~64 Ko, d'après un échec avec une
+# MapList de 72 Ko) était fausse : MapList de 73,8 Ko synchronisée par radio le 2026-12-04
+# (config_success). L'échec venait d'autre chose (carte mal formée de l'époque).
+LIMITE_RESSOURCE = 256 * 1024
 
 
 def _taille(res: Any) -> int:

@@ -313,6 +313,12 @@ class HarmoniePanel extends HTMLElement {
     const a = { id: uid(), name: w.name.trim(), type: 5, icon: w.icon, steps, roles: { channel: w.channel, volume: w.volume }, favorites: w.favs };
     this._cfg.activities.push(a); this._sel = a.id; this._wiz = null; this._save();
   }
+  // Ordre des activités = ordre de la grille ; il devient leur ActivityOrder sur la télécommande.
+  _moveAct(a, dx) {
+    const l = this._cfg.activities, i = l.indexOf(a), j = i + dx;
+    if (i < 0 || j < 0 || j >= l.length) return;
+    [l[i], l[j]] = [l[j], l[i]]; this._save();
+  }
   _actEditor(a) {
     const name = h("input", { value: a.name, "aria-label": "Nom de l'activité", maxlength: 80 });
     name.addEventListener("change", () => { a.name = name.value; this._save(); });
@@ -333,6 +339,11 @@ class HarmoniePanel extends HTMLElement {
     return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("div", { class: "inl" }, this._actIcon(a, 56), chg), this._pickIcon ? this._iconGrid(a.icon, g => { a.icon = g; this._pickIcon = false; this._save(); }) : null,
       h("h3", {}, "Séquence d'allumage"), steps, pick,
       h("h3", {}, "Chaînes favorites"), this._favEditor(a.favorites = a.favorites || [], () => this._save()),
+      h("h3", {}, "Ordre sur la télécommande"),
+      h("div", { class: "inl" },
+        h("button", { "aria-label": "Avancer l'activité", onclick: () => this._moveAct(a, -1) }, "← Avancer"),
+        h("span", { class: "mut" }, "Position " + (this._cfg.activities.indexOf(a) + 1) + " / " + this._cfg.activities.length),
+        h("button", { "aria-label": "Reculer l'activité", onclick: () => this._moveAct(a, 1) }, "Reculer →")),
       h("button", { class: "danger", onclick: () => { this._cfg.activities = this._cfg.activities.filter(x => x !== a); this._sel = null; this._save(); } }, "Supprimer l'activité"));
   }
 

@@ -191,3 +191,21 @@ Pistes écartées en route : format `{"i","n","d"}` en type 9, type 10 compress�
 (même blocage), config « Salon » (même blocage avec la config d'origine).
 `sys.logread` par USB ne rend que les ~7,7 premiers Ko (démarrage du noyau) et les lectures
 répétées ont fait redémarrer la télécommande : inutile pour ce diagnostic.
+
+### Activités créées dans HA : rôles, touches, ordre (2026-12-04, 13h30)
+
+- **Pas de limite à 64 Ko** : MapList de 73 764 o synchronisée par radio (config_success). L'échec
+  de 01:33 venait d'autre chose (carte du faux appareil). Garde-fou relevé à 256 Ko (lot.py).
+- Une activité copiée gardait les rôles du modèle (TV, récepteur, Apple TV) : noms affichés au
+  démarrage et liste « Appareils ». Rôles maintenant tirés des étapes du panneau.
+- Écran d'une activité = carte « Activity<id> » de la MapList (luadraws hops/activitycommands.lua).
+  Créée pour chaque activité HA : touches d'écran (commandes + couleurs d'une lumière), touches
+  physiques Volume +/-/Sourdine → luminosité / basculer.
+- Ordre : `ActivityOrder` (harmony.lua reorderActivities : index = ActivityOrder+1, doit être unique).
+- **Appuis de touches** : requête HOT « optimisée » (hal 0x25a50). Octet 0 = 0 press, 1 hold,
+  2 release, 3 fire ; octet 1 = champs présents ; puis varints LEB128 dans l'ordre
+  buttonKey (index dans la table du hal : … 25 VolumeDown, 26 VolumeMute, 27 VolumeUp),
+  indexInMenu, deviceId, functionGroupType, sequenceId, keyLatency, timestamp, ulem.
+  Une touche d'écran d'activité n'envoie PAS de deviceId (indexInMenu seul) ; une touche
+  physique envoie buttonKey seul. Exemples reçus : `00E203000011` (écran, index 3),
+  `00E11BC801AF7F09` (VolumeUp). Décodé dans activites.decoder_brut, vérifié.

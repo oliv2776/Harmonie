@@ -57,7 +57,12 @@ def appel_service(appareil: dict, commande: str, donnees: dict | None = None) ->
     entite = appareil.get("ha_entity") or ""
     if appareil.get("type") != "ha" or "." not in entite:
         return None
-    code = next((c.get("keycode", "") for c in appareil.get("commands", []) if c.get("name") == commande), "")
+    from .lot import COULEURS
+    if entite.startswith("light.") and commande in COULEURS:     # touche couleur de l'activité
+        commande, donnees = "Allumer", COULEURS[commande]
+        code = "ha:light.turn_on"
+    else:
+        code = next((c.get("keycode", "") for c in appareil.get("commands", []) if c.get("name") == commande), "")
     if not code.startswith("ha:") or "." not in code[3:]:
         return None
     domaine, service = code[3:].split(".", 1)
@@ -75,27 +80,90 @@ def appel_service(appareil: dict, commande: str, donnees: dict | None = None) ->
     return domaine, service, data
 
 
-def touche(cfg: dict, ids: dict, valeur: str) -> tuple[dict | None, str | None, dict]:
+# Requête « optimisée » control.button (hal de la télécommande, 0x25a50) : octet 0 = 0 press,
+# 1 hold, 2 release, 3 fire ; octet 1 = champs présents ; puis un varint LEB128 par champ,
+# dans cet ordre. buttonKey est un index dans TOUCHES_HAL.
+CHAMPS_BRUTS = ("buttonKey", "indexInMenu", "deviceId", "functionGroupType", "sequenceId",
+                "keyLatency", "timestamp", "ulem")
+TYPES_BRUTS = ("press", "hold", "release", "fire")
+TOUCHES_HAL = ("Blue", "ChannelDown", "ChannelUp", "DVR", "DirectionDown", "DirectionLeft",
+               "DirectionRight", "DirectionUp", "Exit", "FastForward", "Favorites", "Green", "Guide",
+               "Home", "Info", "Menu", "Pause", "Play", "PowerOffActivity", "PrevChannel", "Record",
+               "Red", "Rewind", "Select", "Stop", "VolumeDown", "VolumeMute", "VolumeUp", "Yellow")
+
+
+def decoder_brut(hexa: str) -> dict | None:
+    """« brut:<hex> » du hub → {"cmd": "control.button?…", "data": {…}} ; None si illisible."""
+    try:
+        b = bytes.fromhex(hexa)
+    except ValueError:
+        return None
+    if len(b) < 2 or b[0] > 3:
+        return None
+    data: dict[str, Any] = {}
+    i = 2
+    for bit, nom in enumerate(CHAMPS_BRUTS):
+        if not b[1] & (1 << bit):
+            continue
+        v = dec = 0
+        while True:
+            if i >= len(b):
+                return None
+            o = b[i]
+            i += 1
+            v |= (o & 0x7F) << dec
+            dec += 7
+            if not o & 0x80:
+                break
+        data[nom] = v
+    if "buttonKey" in data:
+        k = data["buttonKey"]
+        data["buttonKey"] = TOUCHES_HAL[k] if k < len(TOUCHES_HAL) else k
+    return {"cmd": "control.button?" + TYPES_BRUTS[b[0]], "data": data}
+
+
+def touche(cfg: dict, ids: dict, valeur: str, activite: str | None = None) -> tuple[dict | None, str | None, dict]:
     """Valeur du capteur « Commande reçue » → (appareil du panneau, nom de commande, détails).
 
-    La télécommande envoie control.button?press {deviceId, indexInMenu} : indexInMenu est la
-    place de la touche dans la carte générée par lot._cartes_appareils (ordre des commandes)."""
+    `activite` : id du panneau de l'activité en cours. La télécommande envoie
+    control.button?press avec :
+      - deviceId + indexInMenu : touche d'écran d'un appareil (ordre de ses commandes,
+        lot._cartes_appareils) ;
+      - indexInMenu seul : touche d'écran de l'activité (lot.boutons_activite) ;
+      - buttonKey seul : touche physique de l'activité (lot.touches_activite)."""
+    from .lot import boutons_activite, touches_activite
     _, _, charge = valeur.partition("|")
     infos: dict[str, Any] = {"brut": charge}
-    if not charge.startswith("{"):
-        return None, None, infos
-    try:
-        j = json.loads(charge)
-    except ValueError:
+    if charge.startswith("brut:"):
+        j = decoder_brut(charge[5:])
+    elif charge.startswith("{"):
+        try:
+            j = json.loads(charge)
+        except ValueError:
+            j = None
+    else:
+        j = None
+    if not isinstance(j, dict):
         return None, None, infos
     cmd = str(j.get("cmd", ""))
     data = j.get("data") if isinstance(j.get("data"), dict) else {}
     infos.update({"cmd": cmd, "data": data})
     if not re.search(r"control\.button\?(press|fire)$", cmd):
         return None, None, infos
+    index = data.get("indexInMenu")
+    if data.get("deviceId") is None:
+        act = next((a for a in cfg.get("activities", []) if a.get("id") == activite), None)
+        if act is None:
+            return None, None, infos
+        if isinstance(index, int):
+            boutons = boutons_activite(cfg, act)
+            if 0 <= index < len(boutons):
+                return boutons[index][0], boutons[index][1], infos
+            return None, None, infos
+        d, c = touches_activite(cfg, act).get(str(data.get("buttonKey")), (None, None))
+        return d, c, infos
     id_panneau = ids.get("d" + str(data.get("deviceId")))
     appareil = next((d for d in cfg.get("devices", []) if d.get("id") == id_panneau), None)
-    index = data.get("indexInMenu")
     if appareil is None or not isinstance(index, int):
         return appareil, None, infos
     commandes = [c["name"] for c in appareil.get("commands", []) if c.get("name")]
@@ -168,7 +236,9 @@ class Activites:
             return
         if event.data.get("old_state") is None:      # (re)chargement de l'entité, pas un appui
             return
-        appareil, commande, infos = touche(self._config(), self._ids(), etat.state)
+        ids = self._ids()
+        appareil, commande, infos = touche(self._config(), ids, etat.state,
+                                           ids.get(self._courante) if self._courante else None)
         self.hass.bus.async_fire(EVENEMENT_TOUCHE, {"appareil": (appareil or {}).get("name"),
                                                     "commande": commande, **infos})
         if appareil is None or commande is None:
