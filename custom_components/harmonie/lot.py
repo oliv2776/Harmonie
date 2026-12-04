@@ -417,7 +417,24 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
                 if isinstance(s.get("Values"), list):
                     s["Values"] = [str(voulus[nom])] + s["Values"][1:]
                 s["DefaultValue"] = str(voulus[nom])
-        cle = (cfg.get("wallpaper") or {}).get("key") if isinstance(cfg.get("wallpaper"), dict) else None
+        wp = cfg.get("wallpaper") if isinstance(cfg.get("wallpaper"), dict) else {}
+        cle = wp.get("key")
+        if isinstance(wp.get("image"), str) and isinstance(wp.get("thumb"), str) and wp["image"] and wp["thumb"]:
+            # fond choisi dans le panneau : la télécommande télécharge chaque valeur de UserImages
+            # (UserImageBucketUri + clé, puis _small) ; le hub doit donc servir les deux PNG.
+            # Clé courte : le hub nomme la ressource d'après le dernier segment (23 car. max).
+            cle = "f" + hashlib.sha256(wp["image"].encode()).hexdigest()[:8] + ".png"
+            seau = st.get("UserImageBucketUri") or BASE_IMAGES + "UserImages/100/"
+            st["UserImageBucketUri"] = seau
+            for b64, k in ((wp["image"], cle), (wp["thumb"], cle.replace(".png", "_small.png"))):
+                uri = seau + k
+                if not any(r.get("uri") == uri for r in out["responses"]):
+                    out["responses"].append({"uri": uri, "body-type": "image/png", "resource": b64,
+                                             "etag": etag_contenu(b64)})
+            for s in st["Settings"]:
+                if s.get("Name") == "UserImages":
+                    # seule l'image servie par le hub : une valeur sans image fige la synchro
+                    s["Values"] = [cle]
         actuel = next((s.get("DefaultValue") for s in st["Settings"] if s.get("Name") == "BackgroundImage"), None)
         if cle and cle != actuel:
             for s in st["Settings"]:
