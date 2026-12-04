@@ -68,6 +68,15 @@ qu'on étire son envoi au-delà de ~1,6 s.
 - Le hub doit être en `RF_HUB_PAIR` pour un appairage.
 - Ne pas lancer `git reset --hard` dans ce dépôt pendant un essai (perte des modifs du 2026-12-04).
 
+## Hypothèse en test (2026-12-04 ~01h10)
+
+Délai Lua de la requête `data.resource` : 180 s (sync.lua) ; la télécommande n'abandonne donc
+pas, elle JETTE l'objet (trame perdue → état RecvDrop) et attend indéfiniment. En RecvDrop elle
+accuse quand même chaque fin de fenêtre, mais son accusé porte le numéro de la dernière fenêtre
+VALIDÉE ([0xa8]). Avec des fenêtres toutes numérotées 0, le hub ne voyait jamais la perte.
+Correctif : fenêtres numérotées comme le hub d'origine (0 pour l'en-tete d'objet, puis 1..15),
+renvoi de la fenêtre si l'accusé ne porte pas son numéro (événement `HOT_FENETRE_REFUSEE`).
+
 ## Pistes restantes
 
 - Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection

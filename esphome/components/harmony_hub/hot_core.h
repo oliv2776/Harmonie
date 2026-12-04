@@ -398,8 +398,19 @@ static void hotRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
   } else if ((h & 0xE0) == 0x40) {
     // Accuse de la telecommande (reponse a un paquet marque 0x10) : debloque la fenetre suivante
     const bool attendait = hotOut.enAttente();
-    hotOut.accuse(millis());
-    if (attendait) return;     // accuses de fenetre : pas de journal (un toutes les 8 trames)
+    size_t ia = 0;
+    uint32_t ackFen = 0;
+    hotLireVarint(p + 4, 27, ia, ackFen);
+    if (attendait) {
+      if (!hotOut.accuse(ackFen, millis())) {
+        Serial.print(F("{\"event\":\"HOT_FENETRE_REFUSEE\",\"ack\":"));
+        Serial.print(ackFen);
+        Serial.print(F(",\"renvois\":"));
+        Serial.print(static_cast<unsigned long>(hotOut.renvois()));
+        Serial.println('}');
+      }
+      return;                  // accuses de fenetre : pas de journal (un toutes les 8 trames)
+    }
     Serial.print(F("{\"event\":\"HOT_PKTACK\",\"renvois\":"));
     Serial.print(static_cast<unsigned long>(hotOut.renvois()));
     Serial.print(F(",\"t\":"));

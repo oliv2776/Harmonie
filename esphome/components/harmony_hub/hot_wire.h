@@ -95,7 +95,17 @@ class HotOutbox {
   uint32_t renvois() const { return renvois_; }
 
   /// Accuse de la telecommande (paquet 0x40 recu d'elle) : la fenetre suivante peut partir.
-  void accuse(uint32_t ms = 0) { if (attente_) tLibre_ = ms + pauseMs; attente_ = false; }
+  /// `ack` = varint porte par l'accuse : numero de la derniere fenetre que la telecommande a
+  /// validee (hal : [0xa8] <- seq du dernier en-tete, mis a jour seulement si la fenetre est
+  /// complete ; en etat RecvDrop elle accuse quand meme mais sans le mettre a jour).
+  /// Faux si l'accuse ne correspond pas a la fenetre en cours : elle est alors renvoyee.
+  bool accuse(uint32_t ack, uint32_t ms = 0) {
+    if (!attente_) return true;
+    attente_ = false;
+    if (ack != seqFen_) { frame_ = fenFrame_; pos_ = fenPos_; ++renvois_; return false; }
+    tLibre_ = ms + pauseMs;
+    return true;
+  }
 
   /// Pause imposee apres chaque accuse de fenetre (diagnostic : allonger la duree d'envoi).
   static inline uint32_t pauseMs = 0;
@@ -162,7 +172,14 @@ class HotOutbox {
     if (!actif_ || frame_ >= nframes_) { actif_ = false; return false; }
     if (attente_) return false;
     if (pauseMs && static_cast<int32_t>(ms - tLibre_) < 0) return false;
-    if (FENETRE && frame_ % FENETRE == 0) { fenFrame_ = frame_; fenPos_ = pos_; }
+    if (FENETRE && frame_ % FENETRE == 0) {
+      fenFrame_ = frame_; fenPos_ = pos_;
+      // numero de fenetre comme le hub d'origine : 0 pour l'en-tete d'objet (toujours accepte
+      // par hot_verify_msg_seq), puis 1..15 (la telecommande incremente son attendu a chaque
+      // fenetre accusee et reboucle de 15 a 1)
+      const size_t w = frame_ / FENETRE;
+      seqFen_ = w == 0 ? 0 : static_cast<uint8_t>(((w - 1) % 15) + 1);
+    }
     memset(t, 0, 32);
     t[1] = 0x12; t[2] = adresse;
     uint8_t *d = t + 4;
@@ -172,7 +189,7 @@ class HotOutbox {
       h = 0x20;
       memcpy(d, hdr_, hdrN_); n = hdrN_;
     } else if (fenetre(frame_)) {
-      h = 0x40;
+      h = static_cast<uint8_t>(0x40 | seqFen_);
       n += hotVarint(d + n, ack_);
       n += hotVarint(d + n, static_cast<uint32_t>(pos_));
     } else {
@@ -225,6 +242,7 @@ class HotOutbox {
   size_t frame_ = 0, nframes_ = 0, pos_ = 0;
   size_t fenFrame_ = 0, fenPos_ = 0;
   bool attente_ = false;
+  uint8_t seqFen_ = 0;
   uint32_t tAttente_ = 0, renvois_ = 0, tLibre_ = 0;
   uint32_t ack_ = 0;
   bool actif_ = false;
