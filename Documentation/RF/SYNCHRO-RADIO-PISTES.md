@@ -77,6 +77,19 @@ VALIDÉE ([0xa8]). Avec des fenêtres toutes numérotées 0, le hub ne voyait ja
 Correctif : fenêtres numérotées comme le hub d'origine (0 pour l'en-tete d'objet, puis 1..15),
 renvoi de la fenêtre si l'accusé ne porte pas son numéro (événement `HOT_FENETRE_REFUSEE`).
 
+### Résultat (01:03, lot-dl, vraie config)
+
+- **Transfert radio réglé** : DeviceList (186 trames, 41 Ko) reçue sans aucun renvoi, la télécommande
+  enchaîne MapList, Context, Settings, AutomationConfig, ProtocolList, InstallerInfo, CapabilityList.
+- Nouveau blocage APRÈS les ressources : ni `sys.led config_success` ni `config_failure`
+  (dans la synchro réussie du 2026-12-03, config_success arrivait 1 s après CapabilityList).
+  La télécommande reste vivante (statedigest 0402 et 05 toutes les ~10-20 s), l'écran reste à 48 %.
+- Le 48 % est un palier de l'interface (luadraws/hops/resync.lua : la barre s'arrête à 48-50 %
+  jusqu'au statut "200" de la synchro luaworks). luaworks/sync.lua attend la fin de ses 9 tâches
+  parallèles SANS délai (boucle yield), puis `config_new` vers le moteur. Une tâche ou le
+  redémarrage du moteur ne rend jamais la main.
+- DeviceList : 3 appareils IR (Transport 1, pas de BT/IP), format identique à l'export USB.
+
 ## Pistes restantes
 
 - Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection
