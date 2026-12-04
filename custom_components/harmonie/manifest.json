@@ -1,7 +1,7 @@
 {
   "domain": "harmonie",
   "name": "Harmony (télécommande DIY)",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "documentation": "https://github.com/oliv2776/Harmonie/tree/main/custom_components/harmonie",
   "issue_tracker": "https://github.com/oliv2776/Harmonie/issues",
   "codeowners": ["@oliv2776"],

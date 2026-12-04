@@ -81,6 +81,23 @@ harmony_hub:
   remote_id: !secret harmonie_remote_id
   email: !secret harmonie_email
 
+# Duree de l'ecran « demarrage / arret de l'activite » sur la telecommande, reglable dans
+# Home Assistant. Les etapes Home Assistant de l'activite partent sans attendre ce delai.
+number:
+  - platform: template
+    name: "Durée de l'écran d'activité"
+    icon: mdi:timer-outline
+    entity_category: config
+    min_value: 0
+    max_value: 10
+    step: 0.5
+    unit_of_measurement: s
+    optimistic: true
+    restore_value: true
+    initial_value: 1
+    on_value:   # aussi au demarrage, avec la valeur gardee
+      - lambda: 'id(hub)->set_activity_delay_ms(static_cast<uint32_t>(x * 1000));'
+
 button:
   - platform: restart
     name: "Redémarrer le hub"

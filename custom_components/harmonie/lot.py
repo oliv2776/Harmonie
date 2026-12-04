@@ -122,7 +122,7 @@ def vers_config(lot: dict) -> dict:
             "origin_id": a.get("Id-"),
             "name": _nom_activite(a),
             "type": a.get("Type"),
-            "icon": a.get("Icon") or "",
+            "icon": guid_icone(a.get("Icon")),
             "favorites": _favoris_du_lot(lot, a),
         })
     settings: dict[str, str] = {}
@@ -141,6 +141,34 @@ def vers_config(lot: dict) -> dict:
 # une seule valeur (ici "", lue autrefois dans DefaultValue, qui vaut null) fait demander à la
 # télécommande une image sans nom, qui ne revient jamais : synchro figée à 84 %.
 REGLAGES_IGNORES = frozenset({"BackgroundImage", "UserImages"})
+
+
+_GUID = re.compile(r"^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$")
+
+
+def guid_icone(v) -> str:
+    """Icône d'activité au format du panneau (GUID nu). La télécommande écrit « _GUID »."""
+    v = v.lstrip("_") if isinstance(v, str) else ""
+    return v if _GUID.match(v) else ""
+
+
+def icone_telecommande(guid: str) -> str:
+    return "_" + guid.upper()
+
+
+def completer_icones(cfg: dict, lot: dict | None) -> bool:
+    """Remplit l'icône des activités venues du lot restées vides (lues autrefois sans
+    comprendre le « _ » de la télécommande). Vrai si cfg a changé."""
+    if not lot:
+        return False
+    _, al = _ressource(lot, "/ActivityList")
+    par_id = {a.get("Id-"): guid_icone(a.get("Icon")) for a in (al or {}).get("Activities", [])}
+    change = False
+    for a in cfg.get("activities", []):
+        if isinstance(a.get("origin_id"), int) and not a.get("icon") and par_id.get(a["origin_id"]):
+            a["icon"] = par_id[a["origin_id"]]
+            change = True
+    return change
 
 
 def _reglage_simple(s: dict) -> bool:
@@ -269,9 +297,9 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
                 a["Name"] = nouvelle["name"]
             if nouvelle.get("type") is not None and nouvelle["type"] != a.get("Type"):
                 a["Type"] = nouvelle["type"]
-            icone = nouvelle.get("icon") or ""
-            if icone and icone != (a.get("Icon") or ""):
-                a["Icon"] = icone
+            icone = guid_icone(nouvelle.get("icon"))
+            if icone and icone.upper() != guid_icone(a.get("Icon")).upper():
+                a["Icon"] = icone_telecommande(icone)
             if isinstance(nouvelle.get("favorites"), list):
                 _ecrire_favoris(out, a, nouvelle["favorites"])
             if ids is not None and nouvelle.get("id"):
@@ -294,7 +322,7 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
             clone["ActivityDisplayName"] = None
             if a.get("type") is not None:
                 clone["Type"] = a["type"]
-            clone["Icon"] = a.get("icon") or ICONE_PAR_DEFAUT
+            clone["Icon"] = icone_telecommande(guid_icone(a.get("icon"))) if guid_icone(a.get("icon")) else ICONE_PAR_DEFAUT
             clone["ImageKey"] = None
             clone["BaseImageUri"] = None
             clone["ActivityOrder"] = max([x.get("ActivityOrder", 0) for x in restantes] or [0]) + 1

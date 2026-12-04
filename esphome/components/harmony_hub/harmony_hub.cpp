@@ -333,6 +333,11 @@ void HarmonyHub::test_ir() {
   send_ir_(m);
 }
 
+void HarmonyHub::set_activity_delay_ms(uint32_t ms) {
+  hotActTransitionMs = ms > 10000 ? 10000 : ms;
+  ESP_LOGI(TAG, "Ecran d'activite : %u ms", static_cast<unsigned>(hotActTransitionMs));
+}
+
 void HarmonyHub::loop() {
   // Activite demandee par la telecommande (tache radio) -> capteur « Activite en cours ».
   // Le compteur est relu apres la copie : si la tache radio l'a change entre-temps, on

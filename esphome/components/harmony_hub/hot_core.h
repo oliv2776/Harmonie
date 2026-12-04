@@ -155,7 +155,8 @@ static uint32_t hotCompteurHub = 1;      // compteur des objets emis spontanemen
 #ifndef HARMONIE_ACT_TRANSITION_MS
 #define HARMONIE_ACT_TRANSITION_MS 1000
 #endif
-static constexpr uint32_t HOT_ACT_TRANSITION_MS = HARMONIE_ACT_TRANSITION_MS;
+// Reglable depuis Home Assistant (entite number du YAML -> HarmonyHub::set_activity_delay_ms).
+static volatile uint32_t hotActTransitionMs = HARMONIE_ACT_TRANSITION_MS;
 
 /// runactivity recu : `debut` vrai pour rule "start", faux pour "end" (ou activityId -1).
 static void hotActiviteDemandee(const char *id, bool debut) {
@@ -176,7 +177,7 @@ static void hotActiviteDemandee(const char *id, bool debut) {
 
 /// Fait avancer l'etat : demarrage -> en cours, extinction -> aucune.
 static void hotActiviteAvancer() {
-  if ((hotActStatut == 1 || hotActStatut == 3) && millis() - hotActDepuis >= HOT_ACT_TRANSITION_MS) {
+  if ((hotActStatut == 1 || hotActStatut == 3) && millis() - hotActDepuis >= hotActTransitionMs) {
     if (hotActStatut == 1) {
       hotActStatut = 2;
     } else {

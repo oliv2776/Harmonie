@@ -22,6 +22,8 @@ class HarmonyHub : public Component {
   void set_csn_pin(uint8_t p) { csn_pin_ = p; }
   void set_transmitter(remote_transmitter::RemoteTransmitterComponent *t) { tx_ = t; }
   void set_forward_ir(bool v) { forward_ir_ = v; }
+  /// Duree de l'ecran « demarrage / arret de l'activite » sur la telecommande (0 a 10 s).
+  void set_activity_delay_ms(uint32_t ms);
   void set_connected_sensor(binary_sensor::BinarySensor *s) { connected_ = s; }
   void set_channel_sensor(sensor::Sensor *s) { channel_ = s; }
   void set_last_code_sensor(text_sensor::TextSensor *s) { last_code_ = s; }

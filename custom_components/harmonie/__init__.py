@@ -254,6 +254,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     lot_store = Store(hass, STORAGE_VERSION, LOT_KEY)
     state["lot_store"] = lot_store
     state["lot"] = await lot_store.async_load()      # lot capturé (None tant qu'aucun import)
+    if lotmod.completer_icones(state["data"], state["lot"]):
+        await store.async_save(state["data"])
     state["a_servir"] = None
     ids_store = Store(hass, STORAGE_VERSION, IDS_KEY)
     state["ids"] = await ids_store.async_load() or {}
