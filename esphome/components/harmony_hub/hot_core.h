@@ -149,7 +149,13 @@ static bool hotNotifPrete = false;
 static char hotNotifId[16] = "-1";
 static uint32_t hotNotifDepuis = 0;
 static uint32_t hotCompteurHub = 1;      // compteur des objets emis spontanement par le hub
-static constexpr uint32_t HOT_ACT_TRANSITION_MS = 3000;   // laisse le temps aux notifications de progression   // pas encore d'IR : duree symbolique
+// Duree de l'ecran « demarrage / arret de l'activite » sur la telecommande. Home Assistant est
+// prevenu des la demande (capteur Activite) : ce delai ne retarde que l'affichage. Pas encore
+// d'IR emis par le hub ; quand il y en aura, il faudra couvrir la duree de la sequence.
+#ifndef HARMONIE_ACT_TRANSITION_MS
+#define HARMONIE_ACT_TRANSITION_MS 1000
+#endif
+static constexpr uint32_t HOT_ACT_TRANSITION_MS = HARMONIE_ACT_TRANSITION_MS;
 
 /// runactivity recu : `debut` vrai pour rule "start", faux pour "end" (ou activityId -1).
 static void hotActiviteDemandee(const char *id, bool debut) {
