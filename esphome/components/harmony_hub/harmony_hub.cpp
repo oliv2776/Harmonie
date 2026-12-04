@@ -84,6 +84,9 @@ static void harmony_on_cmd(const uint8_t *json, size_t n) {
   harmony_cmd_poster(t);
 }
 static void harmony_on_brut(const uint8_t *d, size_t n) {
+  // Seuls press (0) et fire (3) servent a Home Assistant. Le relache d'une touche d'ecran suit
+  // l'appui de quelques ms : publie aussi, il remplacait l'appui avant que l'API ne l'envoie.
+  if (n == 0 || d[0] == 1 || d[0] == 2) return;
   char t[64] = "brut:";
   size_t k = 5;
   for (size_t i = 0; i < n && k + 2 < sizeof(t); ++i) k += snprintf(t + k, sizeof(t) - k, "%02X", d[i]);
@@ -168,8 +171,22 @@ void HarmonyHub::dump_config() {
   ESP_LOGCONFIG(TAG, "  Emetteur IR: %s", tx_ ? (forward_ir_ ? "oui" : "present, retransmission coupee") : "non");
 }
 
+// Une ressource ne peut pas etre remplacee pendant que la sortie HOT la lit (resDebut refuse) ;
+// la telecommande interroge le hub toutes les ~5 s pendant une activite : sans attente, une
+// ressource etait refusee au hasard pendant une synchro HA, en silence, et la synchro de la
+// telecommande restait ensuite bloquee a 48 % (ressource absente).
+static bool attendre_sortie_libre(uint32_t ms) {
+  const uint32_t t0 = millis();
+  while (hotOut.actif()) {
+    if (millis() - t0 > ms) return false;
+    delay(20);
+  }
+  return true;
+}
+
 bool HarmonyHub::ressource_debut(const std::string &nom, const std::string &etag, const std::string &hetag,
                                  int max_age, int def_len, int raw_len, int64_t adler) {
+  attendre_sortie_libre(5000);
   RES_VERROU();
   const bool ok = def_len > 0 && raw_len > 0 && resDebut(nom.c_str(), etag.c_str(), hetag.c_str(), max_age, def_len,
                                                          raw_len, static_cast<uint32_t>(adler));
@@ -198,9 +215,12 @@ bool HarmonyHub::ressource_fin(const std::string &nom) {
 }
 
 void HarmonyHub::ressources_effacer() {
+  attendre_sortie_libre(5000);
   RES_VERROU();
-  if (!hotOut.actif()) resToutEffacer();
+  const bool ok = !hotOut.actif();
+  if (ok) resToutEffacer();
   RES_DEVERROU();
+  if (!ok) ESP_LOGW("harmony_hub", "ressources : effacement refuse (emission en cours)");
 }
 
 void HarmonyHub::request_repair() { g_repair = true; }

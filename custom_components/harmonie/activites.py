@@ -148,9 +148,13 @@ def touche(cfg: dict, ids: dict, valeur: str, activite: str | None = None) -> tu
     cmd = str(j.get("cmd", ""))
     data = j.get("data") if isinstance(j.get("data"), dict) else {}
     infos.update({"cmd": cmd, "data": data})
-    if not re.search(r"control\.button\?(press|fire)$", cmd):
-        return None, None, infos
     index = data.get("indexInMenu")
+    # Touche d'écran : l'appui et le relâché arrivent à quelques ms d'écart et ESPHome ne
+    # transmet que le dernier état du capteur : l'appui est presque toujours perdu. Le
+    # relâché d'une touche d'écran (indexInMenu) vaut donc appui ; `Activites` évite le doublon.
+    relache_ecran = cmd.endswith("?release") and isinstance(index, int)
+    if not (re.search(r"control\.button\?(press|fire)$", cmd) or relache_ecran):
+        return None, None, infos
     if data.get("deviceId") is None:
         act = next((a for a in cfg.get("activities", []) if a.get("id") == activite), None)
         if act is None:
@@ -239,6 +243,16 @@ class Activites:
         ids = self._ids()
         appareil, commande, infos = touche(self._config(), ids, etat.state,
                                            ids.get(self._courante) if self._courante else None)
+        # doublon appui + relâché d'une même touche d'écran (voir touche()) : une seule action
+        index = (infos.get("data") or {}).get("indexInMenu")
+        if isinstance(index, int) and commande is not None:
+            cle = ((infos.get("data") or {}).get("deviceId"), index)
+            if str(infos.get("cmd", "")).endswith("?release"):
+                if getattr(self, "_dernier_appui", None) == cle:
+                    self._dernier_appui = None
+                    return
+            else:
+                self._dernier_appui = cle
         self.hass.bus.async_fire(EVENEMENT_TOUCHE, {"appareil": (appareil or {}).get("name"),
                                                     "commande": commande, **infos})
         if appareil is None or commande is None:
