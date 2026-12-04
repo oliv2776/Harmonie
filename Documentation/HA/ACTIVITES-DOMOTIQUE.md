@@ -37,7 +37,7 @@ télécommande accepte), puis :
   commande de ses appareils Home Assistant, plus des couleurs pour une lumière (Blanc chaud,
   Rouge, Bleu…) ; pour une lumière, **Volume +/−** règle la luminosité et **Sourdine** bascule ;
 - son **ordre** sur la télécommande (`ActivityOrder`) suit l'ordre du panneau : glisser-déposer
-  les tuiles des activités (ou boutons « ← Avancer / Reculer → », par exemple sur téléphone).
+  les activités par leur poignée ⠿ dans la colonne « Activités » (ou boutons « ← Avancer / Reculer → » de l'éditeur, par exemple sur téléphone).
 
 ## Changement d'activité : « laisser allumé »
 Par défaut, lancer une autre activité éteint les appareils Home Assistant de la précédente qui

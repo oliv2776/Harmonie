@@ -32,7 +32,7 @@ Le protocole radio (appairage Unifying, couche HOT) est écrit **une fois**, dan
    panneau latéral « Harmony » : importer le lot, éditer appareils et activités, « Synchroniser ».
 4. **Télécommande** : appairer, puis *Paramètres → Synchroniser*.
 
-Fonctions du panneau : activités (glisser-déposer pour l'ordre, séquence d'étapes, icône,
+Fonctions du panneau : activités (colonne à réordonner par glisser-déposer, séquence d'étapes, icône,
 luminosité/couleur d'une lumière, option « laisser allumé »), appareils (IR et Home
 Assistant), réglages, fond d'écran. Détails :
 [`Documentation/HA/ACTIVITES-DOMOTIQUE.md`](Documentation/HA/ACTIVITES-DOMOTIQUE.md).
