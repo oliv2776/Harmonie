@@ -113,7 +113,9 @@ def _clean(cfg: dict) -> dict:
                     favs.append({"id": _txt(f.get("id")) or f"f{len(favs)}", "name": _txt(f["name"])[:40], "channel": str(f["channel"])})
             acts.append({"id": _txt(a["id"]), "name": _txt(a.get("name")), "origin_id": _origin(a), "favorites": favs,
                          "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps, "roles": roles,
-                         "icon": a["icon"] if isinstance(a.get("icon"), str) and GUID.match(a["icon"]) else ""})
+                         "icon": a["icon"] if isinstance(a.get("icon"), str) and GUID.match(a["icon"]) else "",
+                         # appareils HA laissés allumés quand on passe à une autre activité
+                         "keep_on": a.get("keep_on") is True})
     settings = {}
     for k, v in (cfg.get("settings") or {}).items():
         if k in BOOL_SETTINGS and v in ("true", "false"):

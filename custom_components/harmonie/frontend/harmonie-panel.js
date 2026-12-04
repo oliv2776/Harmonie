@@ -339,6 +339,10 @@ class HarmoniePanel extends HTMLElement {
     return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("div", { class: "inl" }, this._actIcon(a, 56), chg), this._pickIcon ? this._iconGrid(a.icon, g => { a.icon = g; this._pickIcon = false; this._save(); }) : null,
       h("h3", {}, "Séquence d'allumage"), steps, pick,
       h("h3", {}, "Chaînes favorites"), this._favEditor(a.favorites = a.favorites || [], () => this._save()),
+      h("h3", {}, "Changement d'activité"),
+      h("label", { class: "inl" }, (() => { const cb = h("input", { type: "checkbox", "aria-label": "Laisser allumé" });
+        cb.checked = !!a.keep_on; cb.addEventListener("change", () => { a.keep_on = cb.checked; this._save(); }); return cb; })(),
+        h("span", {}, "Laisser ses appareils Home Assistant allumés quand je lance une autre activité (« Off » les éteint)")),
       h("h3", {}, "Ordre sur la télécommande"),
       h("div", { class: "inl" },
         h("button", { "aria-label": "Avancer l'activité", onclick: () => this._moveAct(a, -1) }, "← Avancer"),

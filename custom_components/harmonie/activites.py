@@ -5,7 +5,8 @@ l'Id- de l'activité demandée par la télécommande, ou « aucune » à l'arrê
 changement :
 
 - les appareils Home Assistant de l'activité précédente qui ne servent pas dans la nouvelle
-  sont éteints (comme le fait Harmony pour ses appareils IR) ;
+  sont éteints (comme le fait Harmony pour ses appareils IR), sauf si l'activité précédente a
+  l'option « laisser allumé » (keep_on) : ils restent allumés jusqu'au prochain « Off » ;
 - les étapes Home Assistant de la nouvelle activité sont jouées dans l'ordre (luminosité et
   couleur comprises pour une lumière) ;
 - l'événement `harmonie_activite` est émis (activite_id, nom, action « demarrage » / « arret »)
@@ -174,17 +175,34 @@ def touche(cfg: dict, ids: dict, valeur: str, activite: str | None = None) -> tu
     return appareil, commandes[index] if 0 <= index < len(commandes) else None, infos
 
 
-def plan(cfg: dict, ancienne: str | None, nouvelle: str | None) -> list[tuple[str, str, dict]]:
+def plan(cfg: dict, ancienne: str | None, nouvelle: str | None,
+         laisses: set | None = None) -> list[tuple[str, str, dict]]:
     """Appels de services pour passer de l'activité `ancienne` à `nouvelle` (ids du panneau,
-    None = aucune) : extinctions d'abord, puis étapes de la nouvelle activité."""
+    None = aucune) : extinctions d'abord, puis étapes de la nouvelle activité.
+
+    `laisses` : appareils laissés allumés par une activité « keep_on » quittée plus tôt ; mis à
+    jour sur place, et éteints à « Off »."""
     appareils = {d["id"]: d for d in cfg.get("devices", []) if d.get("type") == "ha"}
     activites = {a["id"]: a for a in cfg.get("activities", [])}
     av = activites.get(ancienne) if ancienne else None
     ap = activites.get(nouvelle) if nouvelle else None
     garder = {s["device"] for s in (ap or {}).get("steps", [])}
+    # option « laisser allumé » de l'activité quittée : rien n'est éteint en passant à une autre
+    # activité ; seul « Off » (aucune activité) éteint encore ses appareils
+    laisses = laisses if laisses is not None else set()
+    if av and av.get("keep_on") and ap is not None:
+        gardes = {s["device"] for s in av.get("steps", [])} - garder
+        laisses |= gardes
+        garder |= gardes
+    etapes_off = list((av or {}).get("steps", []))
+    if ap is None:       # « Off » : on éteint aussi ce qui avait été laissé allumé
+        etapes_off += [{"device": d} for d in sorted(laisses)]
+        laisses.clear()
+    else:
+        laisses -= {s["device"] for s in ap.get("steps", [])}
     appels = []
     deja = set()
-    for s in (av or {}).get("steps", []):
+    for s in etapes_off:
         d = appareils.get(s["device"])
         if d is None or d["id"] in garder or d["id"] in deja:
             continue
@@ -288,7 +306,9 @@ class Activites:
             self.hass.bus.async_fire(EVENEMENT, {"activite_id": ancienne, "nom": self._nom(av), "action": "arret"})
         if nouvelle:
             self.hass.bus.async_fire(EVENEMENT, {"activite_id": nouvelle, "nom": self._nom(ap), "action": "demarrage"})
-        await self._appeler(plan(self._config(), av, ap))
+        if not hasattr(self, "_laisses"):
+            self._laisses: set = set()
+        await self._appeler(plan(self._config(), av, ap, self._laisses))
 
     async def _appeler(self, appels: list[tuple[str, str, dict]]) -> None:
         for domaine, service, data in appels:
