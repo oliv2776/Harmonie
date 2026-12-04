@@ -130,15 +130,25 @@ def vers_config(lot: dict) -> dict:
     for s in (st or {}).get("Settings", []):
         if isinstance(s.get("Name"), str) and _reglage_simple(s):
             settings[s["Name"]] = _valeur_reglage(s)
+    fond = next((_valeur_reglage(s) for s in (st or {}).get("Settings", []) if s.get("Name") == "BackgroundImage"), "")
     return {"devices": devices, "activities": activities, "settings": settings,
-            "wallpaper": {"key": settings.get("BackgroundImage", "")} if settings.get("BackgroundImage") else None}
+            "wallpaper": {"key": fond} if fond else None}
 
+
+
+# Réglages jamais lus ni réécrits comme des valeurs simples : UserImages est une LISTE d'images
+# (une par fond d'écran) et BackgroundImage passe par cfg["wallpaper"]. Réécrire UserImages avec
+# une seule valeur (ici "", lue autrefois dans DefaultValue, qui vaut null) fait demander à la
+# télécommande une image sans nom, qui ne revient jamais : synchro figée à 84 %.
+REGLAGES_IGNORES = frozenset({"BackgroundImage", "UserImages"})
 
 
 def _reglage_simple(s: dict) -> bool:
     """Vrai si la valeur du réglage est un texte, un nombre ou un booléen. Les autres
     (objets, listes) ne sont ni affichés ni réécrits : les transformer en texte casserait
     le traitement de la ressource Settings par la télécommande (synchro bloquée à 48 %)."""
+    if s.get("Name") in REGLAGES_IGNORES:
+        return False
     vals = s.get("Values")
     v = vals[0] if isinstance(vals, list) and vals else s.get("DefaultValue")
     return v is None or isinstance(v, (str, int, float, bool))
@@ -323,9 +333,9 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
         for s in st["Settings"]:
             nom = s.get("Name")
             if nom in voulus and _reglage_simple(s) and str(voulus[nom]) != _valeur_reglage(s):
-                # la télécommande lit Values[0] et ne retombe sur DefaultValue que s'il manque ;
-                # Values n'est créé que s'il existait déjà (format d'origine conservé)
-                if isinstance(s.get("Values"), list) and s["Values"]:
+                # la télécommande lit Values[1] (Lua) et ne retombe sur DefaultValue que s'il manque
+                # (ScreenBrightness arrive avec Values vide)
+                if isinstance(s.get("Values"), list):
                     s["Values"] = [str(voulus[nom])] + s["Values"][1:]
                 s["DefaultValue"] = str(voulus[nom])
         cle = (cfg.get("wallpaper") or {}).get("key") if isinstance(cfg.get("wallpaper"), dict) else None

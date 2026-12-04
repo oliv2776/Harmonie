@@ -23,6 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 from . import hubpush
 from .activites import Activites
 from . import lot as lotmod
+from .lot import REGLAGES_IGNORES
 from .const import (DOMAIN, MAX_ACTIVITIES, MAX_DEVICES, MAX_TEXT, STORAGE_KEY,
                     STORAGE_VERSION, URL_BASE)
 
@@ -121,6 +122,8 @@ def _clean(cfg: dict) -> dict:
                          "keep_on": a.get("keep_on") is True})
     settings = {}
     for k, v in (cfg.get("settings") or {}).items():
+        if k in REGLAGES_IGNORES:
+            continue
         if k in BOOL_SETTINGS and v in ("true", "false"):
             settings[k] = v
         elif k in NUM_SETTINGS and isinstance(v, str) and v.isdigit() and len(v) <= 6:
@@ -161,7 +164,6 @@ def _version_panneau() -> str:
 
 
 # Réglages que la télécommande gère elle-même ; le fond d'écran passe par « wallpaper ».
-REGLAGES_IGNORES = {"BackgroundImage", "UserImages"}
 
 
 def _settings_du_put(texte: str) -> list | None:
