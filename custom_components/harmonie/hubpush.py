@@ -38,7 +38,12 @@ def preparer(ressource: dict, max_age: int = 60) -> dict:
     """uri/etag/resource -> description poussable (compression + empreintes)."""
     # null gardes tels quels : les retirer fige la telecommande a 48 % quand la DeviceList change
     # (une tache de synchro meurt sans le signaler ; verifie par radio le 2026-12-04)
-    brut = json.dumps(ressource["resource"], separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    if ressource.get("body-type") == "image/png" and isinstance(ressource["resource"], str):
+        # image : octets PNG bruts ; le hub les envoie APRES le JSON de reponse, et la
+        # telecommande les enregistre tels quels (le base64 n'est decode que par la voie USB)
+        brut = base64.b64decode(ressource["resource"])
+    else:
+        brut = json.dumps(ressource["resource"], separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     c = zlib.compressobj(9, zlib.DEFLATED, -15)
     d = c.compress(brut) + c.flush(zlib.Z_SYNC_FLUSH)
     if len(d) > MAX_DEFLATE:

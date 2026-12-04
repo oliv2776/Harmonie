@@ -137,6 +137,18 @@ config_success ; activités et touches confirmées par l'utilisateur.
 Suspect : une ressource de plus de 65 536 octets décompressés fait échouer le chargement
 (longueur 16 bits quelque part ?). À confirmer, puis contourner (ex. MapList sans null, ou limite).
 
+### Activités et fond d'écran (2026-12-04)
+
+- Mode hub : la télécommande transmet `harmony.activityengine?runactivity` (rule start/end) au hub
+  et lit `activityId`/`activityStatus` (0 aucune, 1 démarrage, 2 en cours, 3 extinction) dans le
+  statedigest : implémenté dans hot_core.h, vérifié (démarrage / arrêt affichés). Pas encore d'IR.
+- Fond d'écran : Settings `BackgroundImage` + `UserImages`, puis la télécommande demande
+  `UserImages/100/<nom>.png` et `_small.png`. Par radio elle enregistre les OCTETS QUI SUIVENT le
+  JSON de la réponse à proxy.resource?get (sync.lua, getResourceFromHub) — ni data.resource, ni
+  base64 (décodé seulement par la voie USB, champ body-type). Envoyer le PNG en base64 ou dans le
+  JSON donne un fond noir. Corrigé : resource_core.h sert les `.png` en JSON + PNG brut ; hubpush
+  transmet le PNG décodé. Vérifié : fond de test affiché.
+
 ## Pistes restantes
 
 - Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection

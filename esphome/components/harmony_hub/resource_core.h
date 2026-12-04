@@ -314,6 +314,22 @@ static bool resTraiter(const uint8_t *j, size_t nj, const char *idBrut, uint32_t
   // (sync.lua, getResourceFromHub : data.resource = nil si la ressource est dans resourceList).
   // On n'envoie donc que l'en-tete : DeviceList (~200 trames) ne voyage plus qu'une fois, la
   // telecommande n'accordant que 5 s a chaque reponse.
+  // Images (UserImages, icones d'activite) : la telecommande ne lit pas data.resource mais les
+  // octets qui SUIVENT le JSON de la reponse (sync.lua, getResourceFromHub : hors resourceList,
+  // proxy.resource?get renvoie (json, binaire) et le binaire est enregistre tel quel). La
+  // ressource contient donc le PNG brut (hubpush.preparer, body-type image/png).
+  const size_t lnom = strlen(nom);
+  if (lnom > 4 && !strcmp(nom + lnom - 4, ".png")) {
+    char court[sizeof(resTampon.debut)];
+    const int nc = snprintf(court, sizeof(court),
+                            "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":{\"code\":\"200\",\"etag\":\"%s\","
+                            "\"hetag\":\"%s\",\"maxAge\":%lu}}",
+                            idBrut, e->etag, e->hetag, static_cast<unsigned long>(e->maxAge));
+    if (nc > 0 && static_cast<size_t>(nc) < sizeof(court) && resAssembler(court, e, "", ack, type, compteur)) {
+      snprintf(resDerniereAction, sizeof(resDerniereAction), "image");
+      return true;
+    }
+  }
   if (!strcmp(nom, "ActivityList") || !strcmp(nom, "DeviceList") || !strcmp(nom, "MapList") ||
       !strcmp(nom, "CapabilityList")) {
     char court[sizeof(resTampon.debut)];
