@@ -1010,6 +1010,7 @@ static void pollSerial() {
 }
 
 void setup() {
+  hotVersionInit();
   Serial.begin(115200);
   delay(800);
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);

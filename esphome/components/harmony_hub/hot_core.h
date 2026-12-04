@@ -46,6 +46,10 @@ static uint8_t hotIdxAttendu = 0;   // index (4 bits) du prochain fragment de su
 static uint16_t hotDoublons = 0;
 // Version de configuration annoncee par connect.statedigest : augmentee a chaque ressource chargee.
 static uint32_t hotVersionConfig = 100;
+/// A appeler au demarrage : base aleatoire, sinon apres un redemarrage du hub la version
+/// recalculee (100 + ressources chargees) peut egaler celle que garde la telecommande, qui
+/// ne telecharge alors rien (verifie le 2026-12-04).
+static void hotVersionInit() { hotVersionConfig = 1000 + (esp_random() % 1000000); }
 #ifndef HARMONIE_DISCOVERY_URI
 // Forme enregistree par la telecommande (fixUriIfNeeded ajoute /Discovery/Discovery.svc).
 #define HARMONIE_DISCOVERY_URI HARMONIE_DISCOVERY_SERVER "/Discovery/Discovery.svc"

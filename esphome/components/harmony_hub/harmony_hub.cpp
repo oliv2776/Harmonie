@@ -131,6 +131,7 @@ static int hub_state() {
 }
 
 void HarmonyHub::setup() {
+  hotVersionInit();
   RES_VERROU(); RES_DEVERROU();   // cree le semaphore des ressources avant tout acces concurrent
   g_ir_queue = xQueueCreate(4, sizeof(IrMsg));
   // 8 Ko de pile : zlib (decompresseur statique) + JSON
