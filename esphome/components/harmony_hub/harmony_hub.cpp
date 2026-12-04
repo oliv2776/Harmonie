@@ -47,6 +47,8 @@ class LogPrint : public Print {
       } else if (strncmp(buf_, "{\"event\":\"HUB_CMD\"", 18) == 0 ||
                  strncmp(buf_, "{\"event\":\"HOT_FENETRE_RECUE\"", 28) == 0 ||
                  strncmp(buf_, "{\"event\":\"HUB_RES\"", 18) == 0 ||
+                 strncmp(buf_, "{\"event\":\"HUB_HEURE\"", 20) == 0 ||
+                 strncmp(buf_, "{\"event\":\"HUB_BRUT", 19) == 0 ||
                  strncmp(buf_, "{\"event\":\"HUB_PROVISION\"", 24) == 0) {
         ESP_LOGI(TAG, "%.200s", buf_);
       } else {

@@ -594,6 +594,9 @@ static void hotTraiterObjet() {
     static const char CLE_HEURE[] = "engine?getTime";
     if (memmem(hotJson, nj, CLE_HEURE, sizeof(CLE_HEURE) - 1)) {
       donnees = hotHeure();
+      Serial.print(F("{\"event\":\"HUB_HEURE\",\"rep\":"));
+      Serial.print(donnees);
+      Serial.println(F("}"));
     } else if (memmem(hotJson, nj, CLE_ACT, sizeof(CLE_ACT) - 1)) {
       // {"activityId":"54050008", "args":{"rule":"start"|"end"}}
       char id[16] = "-1";
