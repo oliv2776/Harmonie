@@ -51,10 +51,7 @@ static uint32_t hotVersionConfig = 100;
 /// recalculee (100 + ressources chargees) peut egaler celle que garde la telecommande, qui
 /// ne telecharge alors rien (verifie le 2026-12-04).
 static void hotVersionInit() { hotVersionConfig = 1000 + (esp_random() % 1000000); }
-#ifndef HARMONIE_DISCOVERY_URI
-// Forme enregistree par la telecommande (fixUriIfNeeded ajoute /Discovery/Discovery.svc).
-#define HARMONIE_DISCOVERY_URI HARMONIE_DISCOVERY_SERVER "/Discovery/Discovery.svc"
-#endif
+// HARMONIE_DISCOVERY_URI : defini dans provision_core.h (forme enregistree par la telecommande).
 static uint8_t hotSeqDistant = 0;
 static uint8_t hotJson[2048];
 static void hotEmettreIR(const uint8_t *b, size_t n);

@@ -35,6 +35,18 @@
 #define HARMONIE_LANGUAGE "fr"
 #endif
 
+// Forme que la telecommande enregistre (account.lua, fixUriIfNeeded : prefixe http://,
+// suffixe /Discovery/Discovery.svc). C'est elle qu'il faut envoyer : quand la
+// telecommande est sur son socle, autoProvisionFromHub redemande getProvisionInfo toutes
+// les 30 s et compare data.discoveryServer, SANS le normaliser, a discoveryServerUri.
+// Avec la forme courte, la comparaison echouait a chaque fois : la telecommande se
+// « reprovisionnait » (contexte efface, evenement provision) et affichait l'ecran
+// d'installation au retrait du socle, jusqu'a un redemarrage force.
+// La normalisation etant idempotente, l'appairage initial n'est pas change.
+#ifndef HARMONIE_DISCOVERY_URI
+#define HARMONIE_DISCOVERY_URI HARMONIE_DISCOVERY_SERVER "/Discovery/Discovery.svc"
+#endif
+
 struct HotProvision {
   const char *accountId;
   const char *activeRemoteId;
@@ -46,7 +58,7 @@ struct HotProvision {
 
 static const HotProvision HOT_PROVISION_DEFAUT = {
     HARMONIE_ACCOUNT_ID, HARMONIE_REMOTE_ID,    HARMONIE_EMAIL,
-    HARMONIE_DISCOVERY_SERVER, HARMONIE_SUS_CHANNEL, HARMONIE_LANGUAGE};
+    HARMONIE_DISCOVERY_URI, HARMONIE_SUS_CHANNEL, HARMONIE_LANGUAGE};
 
 // Ecrit le champ `data` de la reponse. Retourne la longueur (> 0) ou -1 si la
 // sortie est trop petite ou si une valeur contient un guillemet ou un antislash.

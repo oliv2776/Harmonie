@@ -209,3 +209,19 @@ répétées ont fait redémarrer la télécommande : inutile pour ce diagnostic.
   Une touche d'écran d'activité n'envoie PAS de deviceId (indexInMenu seul) ; une touche
   physique envoie buttonKey seul. Exemples reçus : `00E203000011` (écran, index 3),
   `00E11BC801AF7F09` (VolumeUp). Décodé dans activites.decoder_brut, vérifié.
+
+## 2026-12-04 — Écran d'installation au retrait du socle
+
+**Symptôme :** posée sur son socle puis retirée, la télécommande affiche l'écran d'installation (« myharmony.com ») au lieu de l'accueil ; seul un redémarrage forcé la remet d'aplomb. Hub débranché : comportement normal.
+
+**Cause (firmware 4.15.330 décompilé) :** sur le socle, `hops/init.lua` lance `autoProvisionFromHub` toutes les 30 s. Luaworks (`tasks/setup/apihandler/account.lua`) envoie alors `hot.1.setup.account?getProvisionInfo` au hub. Il compare ensuite :
+- `accountId` ;
+- `mode` (forcé à 4) ;
+- `discoveryServer` au `discoveryServerUri` enregistré ;
+- `activeRemoteId` à `remoteId`.
+
+Si tout est égal, il répond 304, sinon il appelle `handleProvision`. Or le `discoveryServerUri` enregistré est normalisé (`fixUriIfNeeded` ajoute `/Discovery/Discovery.svc`), alors que le hub envoyait la forme courte. La comparaison échouait donc toujours. La télécommande se reprovisionnait (`provisionCallback` : `remoteContext = nil`, événement `provision`), ne se croyait plus configurée et affichait l'écran d'installation au retrait.
+
+**Correction :** `provision_core.h` envoie `HARMONIE_DISCOVERY_URI`, la forme normalisée. La normalisation étant idempotente, l'appairage n'est pas changé. La synchro et l'envoi de configuration ne sont pas touchés.
+
+**Outil :** `luadis.py`, désassembleur de bytecode Lua 5.1, écrit pour lire account.lua.
