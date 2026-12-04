@@ -203,10 +203,11 @@ static const char *hotHeure() {
   if (t < 1700000000) return "{}";
   struct tm u;
   gmtime_r(&t, &u);
-  // Avec un tz, la telecommande applique fuseau et heure (echo > /etc/TZ puis date -u). Pendant
-  // une synchro (getTime au redemarrage de son moteur), ca la fige a 84 % : verifie, la synchro
-  // va au bout sans tz. Hors synchro (ecran Fuseau horaire, demarrage), le tz est envoye ;
-  // pendant et juste apres une synchro, on omet tz et la telecommande ignore la reponse.
+  // Avec un tz, la telecommande applique fuseau et heure (echo > /etc/TZ puis date -u). Le moteur
+  // (luaworks harmonyengine/main.lua) exige en plus data.errorCode == 200, sinon « unable to get
+  // time from hub » et rien n'est applique ; l'ecran Fuseau horaire ne regarde que le code.
+  // Par prudence, pas de tz pendant une synchro (getTime au redemarrage du moteur) : le blocage
+  // a 84 % venait de UserImages, mais changer l'heure en pleine synchro n'a pas ete essaye.
   char tzBuf[72];
   const char *tz = nullptr;
   const bool enSynchro = hotSyncDepuis && millis() - hotSyncDepuis < 60000;
@@ -217,7 +218,7 @@ static const char *hotHeure() {
   char champTz[80] = "";
   if (tzOk) snprintf(champTz, sizeof(champTz), "\"tz\":\"%s\",", tz);
   snprintf(out, sizeof(out),
-           "{%s\"utcTime\":{\"year\":%d,\"month\":%d,\"day\":%d,\"hour\":%d,\"min\":%d,\"sec\":%d}}",
+           "{\"errorCode\":\"200\",%s\"utcTime\":{\"year\":%d,\"month\":%d,\"day\":%d,\"hour\":%d,\"min\":%d,\"sec\":%d}}",
            champTz, u.tm_year + 1900, u.tm_mon + 1, u.tm_mday, u.tm_hour, u.tm_min, u.tm_sec);
   return out;
 }
