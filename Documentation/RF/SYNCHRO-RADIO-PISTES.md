@@ -90,6 +90,15 @@ renvoi de la fenêtre si l'accusé ne porte pas son numéro (événement `HOT_FE
   redémarrage du moteur ne rend jamais la main.
 - DeviceList : 3 appareils IR (Transport 1, pas de BT/IP), format identique à l'export USB.
 
+### Contre-essai (01:15, lot-lent : seule l'ActivityList change, DeviceList en 304)
+
+- Synchro RÉUSSIE avec l'envoi par fenêtres numérotées (config_success 1 s après CapabilityList).
+  Le découpage n'est donc pas en cause ; le blocage n'arrive que quand la DeviceList change.
+- 01:11 : vraies pertes radio observées (5 fenêtres refusées), toutes réparées par renvoi.
+- Piège : si la version du statedigest (`hotVersionConfig`, 100 + nombre de ressources chargées)
+  égale celle que garde la télécommande, elle ne télécharge RIEN et affiche « réussi ».
+  Recharger le lot change la version.
+
 ## Pistes restantes
 
 - Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection
