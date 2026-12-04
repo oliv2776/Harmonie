@@ -231,3 +231,12 @@ Si tout est égal, il répond 304, sinon il appelle `handleProvision`. Or le `di
 Quand on change un réglage sur la télécommande (ex. délai de mise en veille), elle envoie toute sa ressource Settings au hub par `proxy.resource?put` (harmony.lua putResource) et affiche `SAVE_PUT_RESOURCE` jusqu'à la réponse. Le hub abandonnait en silence tout objet entrant de plus de 1,5 Ko compressés (HOT_MAX) ou 2 Ko décompressés (hotJson), sans répondre. Tampons portés à 16 Ko / 32 Ko (RAM statique du banc : 107 Ko sur 327). Les lignes HOT_ERREUR (niveau WARN), HUB_CMD et HUB_PROVISION (niveau INFO, tronquées) apparaissent maintenant dans le journal ESPHome sans passer en DEBUG. Hypothèse non encore vérifiée sur la télécommande.
 
 Piste suivante : l'écran ne se met plus en veille sur le socle. init.lua refuse la mise en veille tant que `autoProvisionTimerInterval`, `syncType` ou `firmwareCheckInProgress` est actif. Après le 304 de getProvisionInfo, la télécommande lance `setup.firmware?check` (luaworks softwareupdate, qui envoie `hot.1.proxy.resource?get` sus://… et `hot.1.setup.firmware?check` au hub) : à vérifier dans le journal.
+
+**Mise à jour (même jour) :** les tampons ne suffisaient pas. Le journal montrait 207 « objet tronqué ». La télécommande découpe un gros objet en fenêtres de 8 trames et attend un accusé après chaque fenêtre. Le hub prenait la fin de la 1re fenêtre (bit 0x10) pour la fin de l'objet et ignorait les trames 0x40 de début de fenêtre, qu'il croyait être des accusés.
+
+Correction (hot_core.h) :
+- longueur totale lue dans l'en-tête de l'objet ;
+- à un 0x10 avant la fin, accusé `0x50|n` + varint(numéro de fenêtre), sur le modèle des accusés de la télécommande (`00 D2 01 5x <seq>`) ;
+- une trame 0x40 reçue pendant une réception incomplète (et hors attente d'accusé côté émission) est traitée comme un début de fenêtre : varint ack, varint position, puis données.
+
+Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le même chemin qu'avant. Journal `HOT_FENETRE_RECUE` au niveau INFO.

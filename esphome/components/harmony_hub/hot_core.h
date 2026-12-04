@@ -49,6 +49,16 @@ static size_t hotLong = 0;
 static bool hotEnCours = false;
 static uint8_t hotIdxAttendu = 0;   // index (4 bits) du prochain fragment de suite
 static uint16_t hotDoublons = 0;
+// Reception par fenetres (objet de plus de 8 trames, ex. proxy.resource?put de Settings) :
+// la telecommande decoupe comme le hub d'origine (voir HotSortie::suivante) : 0x20 + en-tete,
+// trames 0x60|idx, la 8e marquee 0x10 ; elle attend alors un accuse (0x50|n + varint du
+// numero de fenetre, format releve sur ses propres accuses) avant d'envoyer 0x40|seq +
+// varint(ack) + varint(position dans le flux zlib) puis la suite.
+static size_t hotEntete = 0;        // octets de l'en-tete d'objet (varints) dans hotBuf
+static size_t hotTotal = 0;         // en-tete + flux zlib annonce ; 0 = inconnu
+static uint8_t hotSeqFen = 0;       // numero de la fenetre en cours de reception
+static uint8_t hotAccuses = 0;      // compteur (4 bits) des accuses envoyes
+static bool hotFenAttendue = false; // fin de fenetre accusee, debut de la suivante attendu
 // Version de configuration annoncee par connect.statedigest : augmentee a chaque ressource chargee.
 static uint32_t hotVersionConfig = 100;
 /// A appeler au demarrage : base aleatoire, sinon apres un redemarrage du hub la version
@@ -653,6 +663,33 @@ static void hotEmettreIR(const uint8_t *b, size_t n) {
   Serial.println('}');
 }
 
+/// Trame marquee 0x10 : fin de l'objet, ou seulement fin de fenetre s'il en manque.
+static void hotFinTrame() {
+  if (hotTotal && hotLong < hotTotal) {
+    uint8_t t[32];
+    memset(t, 0, sizeof(t));
+    t[1] = 0x12;
+    t[2] = static_cast<uint8_t>(hpAdresse & 0xFF);
+    t[3] = static_cast<uint8_t>(0x50 | (hotAccuses++ & 0x0F));
+    hotVarint(t + 4, hotSeqFen);
+    uint8_t s = 0;
+    for (uint8_t i = 0; i < 31; ++i) s = static_cast<uint8_t>(s - t[i]);
+    t[31] = s;
+    aqAjouterOctets(t, 32);
+    hotFenAttendue = true;
+    Serial.print(F("{\"event\":\"HOT_FENETRE_RECUE\",\"seq\":"));
+    Serial.print(hotSeqFen);
+    Serial.print(F(",\"recu\":"));
+    Serial.print(static_cast<unsigned long>(hotLong));
+    Serial.print(F(",\"total\":"));
+    Serial.print(static_cast<unsigned long>(hotTotal));
+    Serial.println('}');
+    return;
+  }
+  hotEnCours = false;
+  hotTraiterObjet();
+}
+
 /// Appelee pour chaque trame recue une fois la telecommande appairee.
 static void hotRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
   if (pipe == 0 || n != 32 || (p[1] & 0x1F) != 0x12) return;
@@ -667,6 +704,36 @@ static void hotRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
     hotEnCours = true;
     hotSeqDistant = h & 0x0F;
     hotIdxAttendu = 0;
+    hotSeqFen = h & 0x0F;
+    hotFenAttendue = false;
+    hotTotal = 0;
+    {
+      size_t ie = 0;
+      uint32_t v[6] = {0, 0, 0, 0, 0, 0};
+      bool ok = true;
+      for (uint8_t q = 0; q < 5 && ok; ++q) ok = hotLireVarint(p + 4, 27, ie, v[q]);
+      if (ok && v[2] > 512) ok = hotLireVarint(p + 4, 27, ie, v[5]);
+      if (ok) { hotEntete = ie; hotTotal = ie + v[1]; }
+    }
+  } else if ((h & 0xE0) == 0x40 && hotEnCours && hotTotal && hotLong < hotTotal &&
+             !hotOut.enAttente()) {
+    // debut d'une fenetre suivante de l'objet en cours de reception
+    size_t ia = 0;
+    uint32_t ackDist = 0, pos = 0;
+    if (!hotLireVarint(p + 4, 27, ia, ackDist) || !hotLireVarint(p + 4, 27, ia, pos) ||
+        hotEntete + pos + (27 - ia) > HOT_MAX) {
+      hotEnCours = false;
+      Serial.println(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"fenetre illisible\"}"));
+      return;
+    }
+    hotLong = hotEntete + pos;
+    memcpy(hotBuf + hotLong, p + 4 + ia, 27 - ia);
+    hotLong += 27 - ia;
+    hotSeqFen = h & 0x0F;
+    hotIdxAttendu = 0;
+    hotFenAttendue = false;
+    if (h & 0x10) hotFinTrame();
+    return;
   } else if ((h & 0xE0) == 0x40) {
     // Accuse de la telecommande (reponse a un paquet marque 0x10) : debloque la fenetre suivante
     const bool attendait = hotOut.enAttente();
@@ -724,10 +791,7 @@ static void hotRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
     Serial.println(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"objet entrant trop long\"}"));
     return;
   }
-  if (h & 0x10) {
-    hotEnCours = false;
-    hotTraiterObjet();
-  }
+  if (h & 0x10) hotFinTrame();
 }
 
 // --- Liaison memorisee ----------------------------------------------------

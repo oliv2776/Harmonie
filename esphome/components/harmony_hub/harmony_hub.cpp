@@ -39,6 +39,7 @@ class LogPrint : public Print {
       if (strstr(buf_, "HOT_ERREUR")) {
         ESP_LOGW(TAG, "%.300s", buf_);
       } else if (strncmp(buf_, "{\"event\":\"HUB_CMD\"", 18) == 0 ||
+                 strncmp(buf_, "{\"event\":\"HOT_FENETRE_RECUE\"", 28) == 0 ||
                  strncmp(buf_, "{\"event\":\"HUB_PROVISION\"", 24) == 0) {
         ESP_LOGI(TAG, "%.200s", buf_);
       } else {
