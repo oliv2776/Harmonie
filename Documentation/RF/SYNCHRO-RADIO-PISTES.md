@@ -127,6 +127,16 @@ Correctif : les ressources partent telles quelles, `null` compris.
 Synchro radio complète de la vraie config (ActivityList + DeviceList modifiées, null gardés) :
 config_success ; activités et touches confirmées par l'utilisateur.
 
+### Faux appareil + fausse activité (01:33-01:37)
+
+| Essai | Taille décompressée | Résultat |
+|---|---|---|
+| ActivityList + DeviceList (60 Ko) + MapList (72 351 o, carte du faux appareil) | MapList > 64 Ko | `config_failure` |
+| Même chose, MapList d'origine (63 557 o, 304) | < 64 Ko | RÉUSSI |
+
+Suspect : une ressource de plus de 65 536 octets décompressés fait échouer le chargement
+(longueur 16 bits quelque part ?). À confirmer, puis contourner (ex. MapList sans null, ou limite).
+
 ## Pistes restantes
 
 - Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection
