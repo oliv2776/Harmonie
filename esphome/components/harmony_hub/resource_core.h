@@ -239,6 +239,10 @@ static bool resReponseCode(const char *idBrut, const char *code, const char *eta
   return resAssembler(j, nullptr, nullptr, ack, type, compteur);
 }
 
+/// Ressource envoyee par la telecommande (proxy.resource?put), JSON complet de la requete.
+/// Defini par l'hote (ESPHome : transmis a Home Assistant ; banc : rien).
+static void harmony_on_put(const char *nom, const uint8_t *json, size_t n);
+
 /// Traite une requete HOT. Vrai si c'etait une requete de ressource (la reponse est dans hotOut).
 static bool resTraiter(const uint8_t *j, size_t nj, const char *idBrut, uint32_t type,
                        uint32_t compteur, uint32_t ack) {
@@ -287,6 +291,7 @@ static bool resTraiter(const uint8_t *j, size_t nj, const char *idBrut, uint32_t
     // accepte (204) et SIGNALE que la telecommande a une version plus recente.
     snprintf(resDerniereAction, sizeof(resDerniereAction), "put");
     if (e) { e->distantPlusRecent = true; if (*etag && strlen(etag) < sizeof(e->etag)) strcpy(e->etag, etag); }
+    harmony_on_put(nom, j, nj);
     resReponseCode(idBrut, "204", etag, hetag, ack, type, compteur);
     return true;
   }

@@ -99,6 +99,8 @@ async def to_code(config):
     cg.add(var.set_csn_pin(config[CONF_CSN_PIN]))
     cg.add(var.set_forward_ir(config[CONF_FORWARD_IR]))
     # RF24 (embarqué) a besoin de la bibliothèque Arduino SPI, absente par défaut en mode ESP-IDF.
+    # Reglages changes sur la telecommande -> evenement esphome.harmonie_reglages vers HA.
+    cg.add_define("USE_API_HOMEASSISTANT_SERVICES")
     cg.add_library("SPI", None)
     cg.add_library("Preferences", None)  # mémorisation du mode hub (NVS)
 

@@ -2,6 +2,9 @@
 #include "harmony_hub.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
+#ifdef USE_API_HOMEASSISTANT_SERVICES
+#include "esphome/components/api/api_server.h"
+#endif
 
 #ifdef USE_ARDUINO
 #include <Arduino.h>
@@ -102,6 +105,24 @@ static void harmony_on_brut(const uint8_t *d, size_t n) {
   size_t k = 5;
   for (size_t i = 0; i < n && k + 2 < sizeof(t); ++i) k += snprintf(t + k, sizeof(t) - k, "%02X", d[i]);
   harmony_cmd_poster(t);
+}
+
+// Reglages modifies sur la telecommande (put Settings, tache radio) -> evenement Home
+// Assistant « esphome.harmonie_reglages » envoye par loop(). Le dernier envoi l'emporte.
+static char g_reglages[12288];
+static volatile bool g_reglages_pret = false;
+static portMUX_TYPE g_reglages_mux = portMUX_INITIALIZER_UNLOCKED;
+static void harmony_on_put(const char *nom, const uint8_t *json, size_t n) {
+  if (strcmp(nom, "Settings") != 0) return;
+  if (n >= sizeof(g_reglages)) {
+    ESP_LOGW(TAG, "Reglages de la telecommande trop longs (%u octets) : non transmis", static_cast<unsigned>(n));
+    return;
+  }
+  portENTER_CRITICAL(&g_reglages_mux);
+  memcpy(g_reglages, json, n);
+  g_reglages[n] = '\0';
+  g_reglages_pret = true;
+  portEXIT_CRITICAL(&g_reglages_mux);
 }
 
 #define HARMONIE_CORE_CONTEXT
@@ -282,6 +303,29 @@ void HarmonyHub::loop() {
       ESP_LOGI(TAG, "Activite : %s (statut %u)", active ? id : "aucune", statut);
       activity_->publish_state(active ? id : "aucune");
     }
+  }
+  if (g_reglages_pret) {
+#ifdef USE_API_HOMEASSISTANT_SERVICES
+    if (esphome::api::global_api_server && esphome::api::global_api_server->is_connected()) {
+      static std::string copie;
+      portENTER_CRITICAL(&g_reglages_mux);
+      copie.assign(g_reglages);
+      g_reglages_pret = false;
+      portEXIT_CRITICAL(&g_reglages_mux);
+      ESP_LOGI(TAG, "Reglages de la telecommande transmis a Home Assistant (%u octets)",
+               static_cast<unsigned>(copie.size()));
+      esphome::api::HomeassistantActionRequest req;
+      req.service = esphome::ProgmemStringRef(esphome::StringRef("esphome.harmonie_reglages"));
+      req.is_event = true;
+      req.data.init(1);
+      auto &kv = req.data.emplace_back();
+      kv.key = esphome::ProgmemStringRef(esphome::StringRef("json"));
+      kv.value = esphome::ProgmemStringRef(esphome::StringRef(copie));
+      esphome::api::global_api_server->send_homeassistant_action(req);
+    }
+#else
+    g_reglages_pret = false;
+#endif
   }
   CmdMsg c;
   while (g_cmd_queue && xQueueReceive(g_cmd_queue, &c, 0) == pdTRUE) {

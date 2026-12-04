@@ -242,3 +242,7 @@ Correction (hot_core.h) :
 Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le même chemin qu'avant. Journal `HOT_FENETRE_RECUE` au niveau INFO.
 
 **Suite :** avec les accusés, les fenêtres 1 et 2 passent (`HOT_FENETRE_RECUE` seq s puis s+1), mais la télécommande recommence quand même tout l'envoi, sans doute parce qu'elle ne reconnaît pas la réponse du hub. Chaque fenêtre porte son propre numéro (0x20|s, 0x40|s+1, 0x40|s+2), et le champ ack de la réponse reprenait celui de l'en-tête (s). Il reprend désormais le numéro de la dernière fenêtre. `HUB_RES` des put est visible au niveau INFO.
+
+**Résultat :** l'enregistrement d'un réglage sur la télécommande aboutit (validé par l'utilisateur).
+
+**Réglages remontés dans Home Assistant (v0.7.3) :** pour un `put` de Settings, le hub copie la requête JSON (tâche radio) et loop() la transmet par l'événement `esphome.harmonie_reglages` (champ `json`). Il passe par `HomeassistantActionRequest` avec `is_event` et le define `USE_API_HOMEASSISTANT_SERVICES` ajouté par le composant ; un événement `esphome.*` n'exige pas l'option « actions Home Assistant ». L'intégration met à jour `settings` dans sa config (sans BackgroundImage/UserImages) et ne déclenche pas de synchro. Tampons ramenés à HOT_MAX 6 Ko / hotJson 12 Ko : RAM statique ESPHome à 60 %, contre 77 % avec 16 / 32 Ko.

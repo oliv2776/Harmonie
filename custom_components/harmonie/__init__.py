@@ -6,6 +6,7 @@ puis envoi au hub ESPHome (`hubpush.py`) : la télécommande les récupère par 
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
+
+_LOGGER = logging.getLogger(__name__)
 
 from . import hubpush
 from .activites import Activites
@@ -157,6 +160,62 @@ def _version_panneau() -> str:
         return "0"
 
 
+# Réglages que la télécommande gère elle-même ; le fond d'écran passe par « wallpaper ».
+REGLAGES_IGNORES = {"BackgroundImage", "UserImages"}
+
+
+def _settings_du_put(texte: str) -> list | None:
+    """Liste « Settings » contenue dans la requête proxy.resource?put de la télécommande
+    (JSON complet, transmis par le hub dans l'événement esphome.harmonie_reglages)."""
+    try:
+        racine = json.loads(texte)
+    except (TypeError, ValueError):
+        return None
+    pile = [racine]
+    while pile:
+        o = pile.pop()
+        if isinstance(o, str) and o[:1] in "{[":
+            try:
+                pile.append(json.loads(o))
+            except ValueError:
+                pass
+        elif isinstance(o, dict):
+            if isinstance(o.get("Settings"), list):
+                return o["Settings"]
+            pile.extend(o.values())
+        elif isinstance(o, list):
+            pile.extend(o)
+    return None
+
+
+def reglages_recus(actuels: dict, liste: list) -> dict:
+    """Nouveaux réglages après un changement fait sur la télécommande (valeurs au format
+    du panneau : chaînes, « true »/« false » pour les booléens)."""
+    nouveaux = dict(actuels)
+    for st in liste:
+        if not isinstance(st, dict) or not isinstance(st.get("Name"), str):
+            continue
+        nom, v = st["Name"], st.get("DefaultValue")
+        if nom in REGLAGES_IGNORES or not SETTING_NAME.match(nom):
+            continue
+        if nom not in actuels and nom not in BOOL_SETTINGS and nom not in NUM_SETTINGS:
+            continue
+        if isinstance(v, bool):
+            v = "true" if v else "false"
+        elif v is None:
+            v = ""
+        else:
+            v = str(v)
+        if nom in BOOL_SETTINGS:
+            v = v.lower()
+            if v not in ("true", "false"):
+                continue
+        if len(v) > 120 or not v.isprintable():
+            continue
+        nouveaux[nom] = v
+    return nouveaux
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
     state = {"store": store, "data": await store.async_load() or dict(EMPTY)}
@@ -200,6 +259,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ids: dict = {}
         lotmod.appliquer(state["lot"], state["data"], ids)
         return ids
+
+    async def _reglages_telecommande(event) -> None:
+        """Réglage changé sur la télécommande : le hub transmet sa ressource Settings."""
+        liste = _settings_du_put(event.data.get("json"))
+        if liste is None:
+            _LOGGER.warning("Réglages de la télécommande illisibles")
+            return
+        data = state["data"]
+        avant = data.get("settings") or {}
+        apres = reglages_recus(avant, liste)
+        changes = {k: v for k, v in apres.items() if avant.get(k) != v}
+        if not changes:
+            return
+        _LOGGER.info("Réglages changés sur la télécommande : %s", changes)
+        data = dict(data)
+        data["settings"] = apres
+        state["data"] = data
+        await store.async_save(data)
+
+    state["annuler_reglages"] = hass.bus.async_listen("esphome.harmonie_reglages", _reglages_telecommande)
 
     activites = Activites(hass, lambda: state["data"], _ids)
     state["activites"] = activites
@@ -328,6 +407,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if DOMAIN in hass.data and hass.data[DOMAIN].get("activites"):
         hass.data[DOMAIN]["activites"].arreter()
+    if DOMAIN in hass.data and hass.data[DOMAIN].get("annuler_reglages"):
+        hass.data[DOMAIN]["annuler_reglages"]()
     frontend.async_remove_panel(hass, "harmonie")
     hass.services.async_remove(DOMAIN, "synchroniser")
     hass.data.pop(DOMAIN, None)
