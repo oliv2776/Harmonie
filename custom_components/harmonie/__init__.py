@@ -239,7 +239,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     @websocket_api.websocket_command({vol.Required("type"): "harmonie/get_config"})
     @callback
     def ws_get(hass, connection, msg):
-        connection.send_result(msg["id"], hass.data[DOMAIN]["data"])
+        st = hass.data[DOMAIN]
+        connection.send_result(msg["id"], {**st["data"], "images_perso": lotmod.images_perso(st["data"], st.get("lot"))})
 
     @websocket_api.require_admin
     @websocket_api.websocket_command({vol.Required("type"): "harmonie/save_config",
@@ -249,7 +250,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         data = _clean(msg["config"])
         hass.data[DOMAIN]["data"] = data
         await hass.data[DOMAIN]["store"].async_save(data)
-        connection.send_result(msg["id"], data)
+        connection.send_result(msg["id"], {**data, "images_perso": lotmod.images_perso(data, hass.data[DOMAIN].get("lot"))})
 
     lot_store = Store(hass, STORAGE_VERSION, LOT_KEY)
     state["lot_store"] = lot_store

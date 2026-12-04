@@ -264,3 +264,8 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 **Pourquoi le fuseau ne prenait jamais :** au démarrage du moteur, la télécommande (`harmonyengine/main.lua`) n'applique la réponse getTime que si `data.errorCode` vaut 200 (`tonumber`). Sinon elle journalise « unable to get time from hub » et ne touche à rien. Le hub n'envoyait pas errorCode : il l'envoie maintenant (`"200"`). L'écran Fuseau horaire (`setTimeZone.lua`) ne vérifie que le code de la réponse.
 
 **Écran jamais en veille sur le socle :** avant de se suspendre, luadraws (`hops/init.lua`, rappel « suspend ») appelle getEventQueueCount et reste éveillée si `count ~= 0`. En mode hub, la requête part au hub en objet optimisé (octet 5) : le hub répondait `{"code":"0"}`, sans count, donc `nil ~= 0`. Il répond maintenant `{"count":0}`. Au passage, le filtre INFO de HUB_BRUT comparait un caractère de trop : ces lignes n'apparaissaient jamais.
+
+**Icônes et DeviceList renvoyée à chaque synchro (v0.7.8) :**
+- La télécommande note ses icônes « _GUID ». Le panneau les lit maintenant, et les renvoie au même format.
+- Quand une activité a une image perso (ImageKey, faite avec l'app sur le Mac), celle-ci passe avant l'icône. Changer d'icône dans le panneau efface donc ImageKey. L'image elle-même n'est pas dans le lot, et le panneau se contente de la signaler (badge « perso »).
+- L'etag de DeviceList changeait à chaque construction : DeviceAddedDate des appareils HA est daté de l'instant. 218 trames repartaient à chaque synchro, et l'une d'elles a fini en config_failure. DeviceAddedDate est maintenant ignoré dans l'empreinte.

@@ -156,6 +156,22 @@ def icone_telecommande(guid: str) -> str:
     return "_" + guid.upper()
 
 
+def images_perso(cfg: dict, lot: dict | None) -> list[int]:
+    """Activités (origin_id) qui affichent sur la télécommande une image perso (ImageKey),
+    tant que leur icône n'a pas été changée dans le panneau. L'image elle-même n'est pas dans
+    le lot (elle est sur la télécommande) : le panneau ne peut que le signaler."""
+    if not lot:
+        return []
+    _, al = _ressource(lot, "/ActivityList")
+    base = {a.get("Id-"): a for a in (al or {}).get("Activities", [])}
+    out = []
+    for a in cfg.get("activities", []):
+        b = base.get(a.get("origin_id"))
+        if b and b.get("ImageKey") and (not a.get("icon") or a["icon"].upper() == guid_icone(b.get("Icon")).upper()):
+            out.append(a["origin_id"])
+    return out
+
+
 def completer_icones(cfg: dict, lot: dict | None) -> bool:
     """Remplit l'icône des activités venues du lot restées vides (lues autrefois sans
     comprendre le « _ » de la télécommande). Vrai si cfg a changé."""
@@ -300,6 +316,9 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
             icone = guid_icone(nouvelle.get("icon"))
             if icone and icone.upper() != guid_icone(a.get("Icon")).upper():
                 a["Icon"] = icone_telecommande(icone)
+                # une image perso (ImageKey, faite avec l'app sur le Mac) passe avant l'icône :
+                # sans l'effacer, la télécommande garde l'ancienne image
+                a["ImageKey"] = None
             if isinstance(nouvelle.get("favorites"), list):
                 _ecrire_favoris(out, a, nouvelle["favorites"])
             if ids is not None and nouvelle.get("id"):
@@ -731,11 +750,12 @@ ETAG_AUTOMATION_CONFIG = "a0c0f1e0-0000-4000-8000-000000000001"
 
 def etag_contenu(ressource: Any) -> str:
     """Etag stable tiré du contenu : SHA-256 du JSON trié, au format UUID. Les dates
-    DateCreated / DateModified, régénérées à chaque construction, sont ignorées : l'etag ne
+    DateCreated / DateModified / DeviceAddedDate, régénérées à chaque construction (appareils
+    et activités créés dans HA), sont ignorées : l'etag ne
     change que si la ressource change, et la télécommande ne retélécharge que ce qui a changé."""
     def sans_dates(v):
         if isinstance(v, dict):
-            return {k: sans_dates(x) for k, x in v.items() if k not in ("DateCreated", "DateModified")}
+            return {k: sans_dates(x) for k, x in v.items() if k not in ("DateCreated", "DateModified", "DeviceAddedDate")}
         if isinstance(v, list):
             return [sans_dates(x) for x in v]
         return v
