@@ -18,11 +18,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from . import hubpush
+from .activites import Activites
 from . import lot as lotmod
 from .const import (DOMAIN, MAX_ACTIVITIES, MAX_DEVICES, MAX_TEXT, STORAGE_KEY,
                     STORAGE_VERSION, URL_BASE)
 
 LOT_KEY = "harmonie.lot"
+IDS_KEY = "harmonie.ids"     # Id- des activités sur la télécommande → id du panneau
 MAX_WALLPAPERS = 6
 EMPTY = {"devices": [], "activities": [], "settings": {}, "wallpaper": None, "wallpapers": [], "pending": False}
 
@@ -185,6 +187,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     state["lot_store"] = lot_store
     state["lot"] = await lot_store.async_load()      # lot capturé (None tant qu'aucun import)
     state["a_servir"] = None
+    ids_store = Store(hass, STORAGE_VERSION, IDS_KEY)
+    state["ids"] = await ids_store.async_load() or {}
+
+    def _ids() -> dict:
+        """Correspondance envoyée à la télécommande à la dernière synchro ; à défaut, celle
+        que donnerait la configuration actuelle."""
+        if state["ids"] or not state.get("lot"):
+            return state["ids"]
+        ids: dict = {}
+        lotmod.appliquer(state["lot"], state["data"], ids)
+        return ids
+
+    activites = Activites(hass, lambda: state["data"], _ids)
+    state["activites"] = activites
+    activites.demarrer()
 
     @websocket_api.require_admin
     @websocket_api.websocket_command({vol.Required("type"): "harmonie/import_lot",
@@ -205,6 +222,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             connection.send_error(msg["id"], "empty_lot", "aucun appareil ni activité dans ce lot")
             return
         state["lot"] = lot
+        state["ids"] = {}               # nouveau lot : les Id- de ses activités font foi
+        await ids_store.async_save({})
         await lot_store.async_save(lot)
         state["a_servir"] = None
         data = _clean(lotmod.vers_config(lot))
@@ -244,9 +263,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if not state.get("lot"):
             raise ValueError("importez d'abord un lot (onglet Lot)")
         node = node or _trouver_node()
-        nouveau = lotmod.appliquer(state["lot"], state["data"])
+        ids: dict = {}
+        nouveau = lotmod.appliquer(state["lot"], state["data"], ids)
         state["a_servir"] = lotmod.a_servir(nouveau, state["lot"])
         appels = await _pousser(node)
+        state["ids"] = ids
+        await ids_store.async_save(ids)
         data = dict(state["data"])
         data["pending"] = False
         state["data"] = data
@@ -302,6 +324,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if DOMAIN in hass.data and hass.data[DOMAIN].get("activites"):
+        hass.data[DOMAIN]["activites"].arreter()
     frontend.async_remove_panel(hass, "harmonie")
     hass.services.async_remove(DOMAIN, "synchroniser")
     hass.data.pop(DOMAIN, None)

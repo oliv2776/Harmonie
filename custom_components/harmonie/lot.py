@@ -142,7 +142,7 @@ def _set(d: dict, cle: str, valeur: Any) -> None:
         d[cle] = valeur
 
 
-def appliquer(lot: dict, cfg: dict) -> dict:
+def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
     """Retourne un NOUVEAU lot avec les changements de `cfg` ; `lot` n'est pas modifié.
 
     - appareil/activité présent dans le lot mais absent de `cfg` : retiré ;
@@ -150,6 +150,9 @@ def appliquer(lot: dict, cfg: dict) -> dict:
     - sans `origin_id` : ajouté, avec un identifiant neuf (une activité est clonée
       d'une activité valide, seule forme que la télécommande accepte) ;
     - réglage : seule la valeur par défaut change, et seulement si le réglage existe.
+
+    `ids`, s'il est donné, reçoit la correspondance « Id- de l'activité sur la télécommande »
+    (chaîne) → `id` de l'activité dans `cfg` : la télécommande annonce ses activités par Id-.
     """
     out = copy.deepcopy(lot)
 
@@ -204,6 +207,8 @@ def appliquer(lot: dict, cfg: dict) -> dict:
                 a["Icon"] = icone
             if isinstance(nouvelle.get("favorites"), list):
                 _ecrire_favoris(out, a, nouvelle["favorites"])
+            if ids is not None and nouvelle.get("id"):
+                ids[str(a.get("Id-"))] = nouvelle["id"]
             restantes.append(a)
         modele = restantes[0] if restantes else None
         tous = [x.get("Id-") for x in lot_liste(lot, "ActivityList", "Activities")]
@@ -213,6 +218,8 @@ def appliquer(lot: dict, cfg: dict) -> dict:
                 continue
             clone = copy.deepcopy(modele)
             clone["Id-"] = suivant
+            if ids is not None and a.get("id"):
+                ids[str(suivant)] = a["id"]
             suivant += 1
             clone["Name"] = a.get("name", "")
             clone["ActivityDisplayName"] = None

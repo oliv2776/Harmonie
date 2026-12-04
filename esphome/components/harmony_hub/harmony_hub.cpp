@@ -212,6 +212,22 @@ void HarmonyHub::test_ir() {
 }
 
 void HarmonyHub::loop() {
+  // Activite demandee par la telecommande (tache radio) -> capteur « Activite en cours ».
+  // Le compteur est relu apres la copie : si la tache radio l'a change entre-temps, on
+  // recommencera au prochain passage.
+  const uint32_t act = hotActCompteur;
+  if (activity_ && act != act_vu_) {
+    char id[sizeof(hotActId)];
+    memcpy(id, hotActId, sizeof(id));
+    id[sizeof(id) - 1] = '\0';
+    const uint8_t statut = hotActStatut;
+    if (act == hotActCompteur) {
+      act_vu_ = act;
+      const bool active = (statut == 1 || statut == 2) && strcmp(id, "-1") != 0;
+      ESP_LOGI(TAG, "Activite : %s (statut %u)", active ? id : "aucune", statut);
+      activity_->publish_state(active ? id : "aucune");
+    }
+  }
   IrMsg m;
   while (g_ir_queue && xQueueReceive(g_ir_queue, &m, 0) == pdTRUE) {
     // signature stable : durees arrondies a 100 us, CRC-32 sur les 64 premieres

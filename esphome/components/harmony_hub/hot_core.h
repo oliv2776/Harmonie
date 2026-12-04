@@ -118,6 +118,9 @@ static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z,
 static char hotActId[16] = "-1";
 static uint8_t hotActStatut = 0;
 static uint32_t hotActDepuis = 0;
+// Incremente a chaque demande de la telecommande (debut ou fin) : la boucle principale
+// ESPHome le compare pour publier « Activite en cours » vers Home Assistant.
+static volatile uint32_t hotActCompteur = 0;
 static constexpr uint32_t HOT_ACT_TRANSITION_MS = 1500;   // pas encore d'IR : duree symbolique
 
 /// runactivity recu : `debut` vrai pour rule "start", faux pour "end" (ou activityId -1).
@@ -129,6 +132,7 @@ static void hotActiviteDemandee(const char *id, bool debut) {
     hotActStatut = 3;
   }
   hotActDepuis = millis();
+  hotActCompteur = hotActCompteur + 1;
   Serial.print(F("{\"event\":\"HUB_ACTIVITE\",\"activityId\":\""));
   Serial.print(hotActId);
   Serial.print(F("\",\"statut\":"));
