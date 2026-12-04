@@ -29,6 +29,7 @@ CONF_LAST_CODE = "last_code"
 CONF_STATE = "state"
 CONF_KEY = "key"
 CONF_ACTIVITY = "activity"
+CONF_COMMAND = "command"
 CONF_REPAIR = "repair"
 CONF_TEST_IR = "test_ir"
 CONF_ACCOUNT_ID = "account_id"
@@ -67,6 +68,11 @@ CONFIG_SCHEMA = cv.Schema(
         # harmonie s'en sert pour executer les etapes Home Assistant de l'activite.
         cv.Optional(CONF_ACTIVITY, default={"name": "Activité en cours"}): text_sensor.text_sensor_schema(
             icon="mdi:play-box-outline"
+        ),
+        # Touche d'un appareil pressee sur la telecommande (control.button) : « n|<json> » ou
+        # « n|brut:<hex> » ; l'integration harmonie en fait une action Home Assistant.
+        cv.Optional(CONF_COMMAND, default={"name": "Commande reçue"}): text_sensor.text_sensor_schema(
+            icon="mdi:gesture-tap", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
         ),
         cv.Optional(CONF_KEY, default={"name": "Touche"}): event.event_schema(icon="mdi:gesture-tap-button"),
         cv.Optional(CONF_REPAIR, default={"name": "Réappairer la télécommande"}): button.button_schema(
@@ -110,6 +116,8 @@ async def to_code(config):
     cg.add(var.set_last_code_sensor(sens))
     sens = await text_sensor.new_text_sensor(config[CONF_ACTIVITY])
     cg.add(var.set_activity_sensor(sens))
+    sens = await text_sensor.new_text_sensor(config[CONF_COMMAND])
+    cg.add(var.set_command_sensor(sens))
     ev = await event.new_event(config[CONF_KEY], event_types=["touche"])
     cg.add(var.set_key_event(ev))
     for key, cls in ((CONF_REPAIR, RepairButton), (CONF_TEST_IR, TestIrButton)):

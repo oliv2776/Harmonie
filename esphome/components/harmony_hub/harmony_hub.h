@@ -28,6 +28,7 @@ class HarmonyHub : public Component {
   void set_state_sensor(text_sensor::TextSensor *s) { state_ = s; }
   void set_key_event(event::Event *e) { key_event_ = e; }
   void set_activity_sensor(text_sensor::TextSensor *s) { activity_ = s; }
+  void set_command_sensor(text_sensor::TextSensor *s) { command_ = s; }
 
   // appelees par les boutons (thread principal)
   void request_repair();
@@ -58,6 +59,8 @@ class HarmonyHub : public Component {
   text_sensor::TextSensor *state_{nullptr};
   event::Event *key_event_{nullptr};
   text_sensor::TextSensor *activity_{nullptr};
+  text_sensor::TextSensor *command_{nullptr};
+  uint32_t cmd_n_{0};
   uint32_t act_vu_{0xFFFFFFFF};   // force une premiere publication (« aucune ») au demarrage
   uint32_t last_status_{0};
   int last_channel_{-1};

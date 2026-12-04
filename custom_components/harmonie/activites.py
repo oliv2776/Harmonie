@@ -16,7 +16,9 @@ Au démarrage de Home Assistant, l'activité en cours est seulement mémorisée,
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 from typing import Any, Callable
 
 from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -26,13 +28,15 @@ from homeassistant.helpers import entity_registry as er
 _LOGGER = logging.getLogger(__name__)
 
 SUFFIXE_CAPTEUR = "_activite_en_cours"
+SUFFIXE_COMMANDE = "_commande_recue"      # « n|<json control.button> » ou « n|brut:<hex> »
+EVENEMENT_TOUCHE = "harmonie_touche"
 AUCUNE = "aucune"
 EVENEMENT = "harmonie_activite"
 PAS_LUMINOSITE = 10      # « Luminosité + / - » : pas en %
 
 
-def _est_capteur(hass: HomeAssistant, entity_id: str) -> bool:
-    if not (entity_id.startswith("sensor.") and entity_id.endswith(SUFFIXE_CAPTEUR)):
+def _est_capteur(hass: HomeAssistant, entity_id: str, suffixe: str = SUFFIXE_CAPTEUR) -> bool:
+    if not (entity_id.startswith("sensor.") and entity_id.endswith(suffixe)):
         return False
     entree = er.async_get(hass).async_get(entity_id)
     return entree is None or entree.platform == "esphome"
@@ -69,6 +73,33 @@ def appel_service(appareil: dict, commande: str, donnees: dict | None = None) ->
         elif "kelvin" in donnees:
             data["color_temp_kelvin"] = donnees["kelvin"]
     return domaine, service, data
+
+
+def touche(cfg: dict, ids: dict, valeur: str) -> tuple[dict | None, str | None, dict]:
+    """Valeur du capteur « Commande reçue » → (appareil du panneau, nom de commande, détails).
+
+    La télécommande envoie control.button?press {deviceId, indexInMenu} : indexInMenu est la
+    place de la touche dans la carte générée par lot._cartes_appareils (ordre des commandes)."""
+    _, _, charge = valeur.partition("|")
+    infos: dict[str, Any] = {"brut": charge}
+    if not charge.startswith("{"):
+        return None, None, infos
+    try:
+        j = json.loads(charge)
+    except ValueError:
+        return None, None, infos
+    cmd = str(j.get("cmd", ""))
+    data = j.get("data") if isinstance(j.get("data"), dict) else {}
+    infos.update({"cmd": cmd, "data": data})
+    if not re.search(r"control\.button\?(press|fire)$", cmd):
+        return None, None, infos
+    id_panneau = ids.get("d" + str(data.get("deviceId")))
+    appareil = next((d for d in cfg.get("devices", []) if d.get("id") == id_panneau), None)
+    index = data.get("indexInMenu")
+    if appareil is None or not isinstance(index, int):
+        return appareil, None, infos
+    commandes = [c["name"] for c in appareil.get("commands", []) if c.get("name")]
+    return appareil, commandes[index] if 0 <= index < len(commandes) else None, infos
 
 
 def plan(cfg: dict, ancienne: str | None, nouvelle: str | None) -> list[tuple[str, str, dict]]:
@@ -116,12 +147,36 @@ class Activites:
                 v = _valeur(etat)
                 self._courante = None if v in (None, AUCUNE) else v
         self._annuler = self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._changement)
+        self._annuler_cmd = self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._commande)
 
     @callback
     def arreter(self) -> None:
         if self._annuler:
             self._annuler()
             self._annuler = None
+        if getattr(self, "_annuler_cmd", None):
+            self._annuler_cmd()
+            self._annuler_cmd = None
+
+    @callback
+    def _commande(self, event: Event) -> None:
+        entity_id = event.data.get("entity_id", "")
+        if not entity_id.endswith(SUFFIXE_COMMANDE) or not _est_capteur(self.hass, entity_id, SUFFIXE_COMMANDE):
+            return
+        etat = event.data.get("new_state")
+        if etat is None or etat.state in (STATE_UNKNOWN, STATE_UNAVAILABLE, "") or "|" not in etat.state:
+            return
+        if event.data.get("old_state") is None:      # (re)chargement de l'entité, pas un appui
+            return
+        appareil, commande, infos = touche(self._config(), self._ids(), etat.state)
+        self.hass.bus.async_fire(EVENEMENT_TOUCHE, {"appareil": (appareil or {}).get("name"),
+                                                    "commande": commande, **infos})
+        if appareil is None or commande is None:
+            _LOGGER.info("Commande de la télécommande non reconnue : %s", etat.state)
+            return
+        a = appel_service(appareil, commande)
+        if a:
+            self.hass.async_create_task(self._appeler([a]))
 
     @callback
     def _changement(self, event: Event) -> None:
@@ -149,7 +204,10 @@ class Activites:
             self.hass.bus.async_fire(EVENEMENT, {"activite_id": ancienne, "nom": self._nom(av), "action": "arret"})
         if nouvelle:
             self.hass.bus.async_fire(EVENEMENT, {"activite_id": nouvelle, "nom": self._nom(ap), "action": "demarrage"})
-        for domaine, service, data in plan(self._config(), av, ap):
+        await self._appeler(plan(self._config(), av, ap))
+
+    async def _appeler(self, appels: list[tuple[str, str, dict]]) -> None:
+        for domaine, service, data in appels:
             try:
                 await self.hass.services.async_call(domaine, service, data, blocking=True)
             except Exception as err:  # noqa: BLE001 - une étape en échec ne bloque pas les suivantes

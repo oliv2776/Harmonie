@@ -65,7 +65,30 @@ static volatile uint32_t g_last_rx = 0;
 static volatile bool g_repair = false;
 
 static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t repeats);
-static void harmony_on_cmd(const uint8_t *json, size_t n) { (void) json; (void) n; }
+// Commandes de touche de la telecommande (tache radio) -> file -> capteur « Commande reçue ».
+struct CmdMsg { char t[200]; };
+static QueueHandle_t g_cmd_queue = nullptr;
+static void harmony_cmd_poster(const char *t) {
+  if (!g_cmd_queue) return;
+  CmdMsg m;
+  snprintf(m.t, sizeof(m.t), "%s", t);
+  xQueueSend(g_cmd_queue, &m, 0);   // file pleine : on jette, jamais de blocage radio
+}
+static void harmony_on_cmd(const uint8_t *json, size_t n) {
+  static const char CLE[] = "control.button";
+  if (!memmem(json, n, CLE, sizeof(CLE) - 1)) return;
+  char t[200];
+  const size_t k = n < sizeof(t) - 1 ? n : sizeof(t) - 1;
+  memcpy(t, json, k);
+  t[k] = '\0';
+  harmony_cmd_poster(t);
+}
+static void harmony_on_brut(const uint8_t *d, size_t n) {
+  char t[64] = "brut:";
+  size_t k = 5;
+  for (size_t i = 0; i < n && k + 2 < sizeof(t); ++i) k += snprintf(t + k, sizeof(t) - k, "%02X", d[i]);
+  harmony_cmd_poster(t);
+}
 
 #define HARMONIE_CORE_CONTEXT
 #include "unifying_core.h"
@@ -134,6 +157,7 @@ void HarmonyHub::setup() {
   hotVersionInit();
   RES_VERROU(); RES_DEVERROU();   // cree le semaphore des ressources avant tout acces concurrent
   g_ir_queue = xQueueCreate(4, sizeof(IrMsg));
+  g_cmd_queue = xQueueCreate(6, sizeof(CmdMsg));
   // 8 Ko de pile : zlib (decompresseur statique) + JSON
   xTaskCreatePinnedToCore(radio_task, "harmony_rf", 8192, nullptr, 5, nullptr, 1);
 }
@@ -227,6 +251,15 @@ void HarmonyHub::loop() {
       ESP_LOGI(TAG, "Activite : %s (statut %u)", active ? id : "aucune", statut);
       activity_->publish_state(active ? id : "aucune");
     }
+  }
+  CmdMsg c;
+  while (g_cmd_queue && xQueueReceive(g_cmd_queue, &c, 0) == pdTRUE) {
+    // numero en tete : deux appuis identiques donnent deux etats differents dans Home Assistant
+    ++cmd_n_;
+    char v[220];
+    snprintf(v, sizeof(v), "%lu|%s", static_cast<unsigned long>(cmd_n_), c.t);
+    ESP_LOGI(TAG, "Commande : %s", v);
+    if (command_) command_->publish_state(v);
   }
   IrMsg m;
   while (g_ir_queue && xQueueReceive(g_ir_queue, &m, 0) == pdTRUE) {

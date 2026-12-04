@@ -721,6 +721,7 @@ static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t r
   for (uint8_t r = 0; r < repeats; ++r) irsend.sendRaw(d, n, khz);
 }
 static void harmony_on_cmd(const uint8_t *json, size_t n) { (void) json; (void) n; }
+static void harmony_on_brut(const uint8_t *d, size_t n) { (void) d; (void) n; }
 
 #define HARMONIE_CORE_CONTEXT
 #include "unifying_core.h"

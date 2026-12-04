@@ -106,6 +106,9 @@ static size_t hotFinJson(const uint8_t *s, size_t n) {
 /// `donnees` : objet JSON du champ "data" (par defaut vide). Au plus ~290 octets : au-dela,
 /// la reponse depasserait 16 fragments et l'index de fragment (4 bits) reboucle.
 static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z, size_t nz);
+// Requete brute « optimisee » 0..3 (control.button?press/hold/release/fire) : transmise a
+// l'application (Home Assistant pour ESPHome), qui en fait une action.
+static void harmony_on_brut(const uint8_t *d, size_t n);
 // "304" : la telecommande saute syncProvision/syncFirmware (resync.lua) ; utile quand son
 // statedigest local garde un ancien compte (« conflit de comptes »). Synchro manuelle seulement.
 #ifndef HOT_DIGEST_CODE
@@ -121,6 +124,15 @@ static uint32_t hotActDepuis = 0;
 // Incremente a chaque demande de la telecommande (debut ou fin) : la boucle principale
 // ESPHome le compare pour publier « Activite en cours » vers Home Assistant.
 static volatile uint32_t hotActCompteur = 0;
+// Notification harmony.engine?startActivityFinished a envoyer a la telecommande quand une
+// transition se termine (demarrage -> en cours, extinction -> aucune). Sans elle, la telecommande
+// n'affiche pas l'ecran de l'activite et ne revient pas a l'accueil apres « Off »
+// (luadraws/hops/launcher.lua, activityFinishedUiCallback ; hub d'origine :
+// activityengine/core/activitymanager.lua, sendResponse).
+static bool hotNotifPrete = false;
+static char hotNotifId[16] = "-1";
+static uint32_t hotNotifDepuis = 0;
+static uint32_t hotCompteurHub = 1;      // compteur des objets emis spontanement par le hub
 static constexpr uint32_t HOT_ACT_TRANSITION_MS = 1500;   // pas encore d'IR : duree symbolique
 
 /// runactivity recu : `debut` vrai pour rule "start", faux pour "end" (ou activityId -1).
@@ -149,6 +161,9 @@ static void hotActiviteAvancer() {
       hotActStatut = 0;
       snprintf(hotActId, sizeof(hotActId), "-1");
     }
+    snprintf(hotNotifId, sizeof(hotNotifId), "%s", hotActId);
+    hotNotifPrete = true;
+    hotNotifDepuis = millis();
     Serial.print(F("{\"event\":\"HUB_ACTIVITE\",\"activityId\":\""));
     Serial.print(hotActId);
     Serial.print(F("\",\"statut\":"));
@@ -216,12 +231,64 @@ static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z,
   aqRemplir();
 }
 
+/// Emet un objet SPONTANE (pas une reponse) : notification hbus {"i","n","d"}, type 9 sans le
+/// bit 0x80 ; la telecommande la passe a ses abonnes (luadraws/network/hbus.lua, notifyAll).
+/// Ajoutee a la suite de la file d'ACK, sans la vider (appelee quand rien d'autre n'est en cours).
+static void hotEmettreNotif(const char *nom, const char *d) {
+  static char json[300];
+  const int nj = snprintf(json, sizeof(json), "{\"i\":%lu,\"n\":\"%s\",\"d\":%s}",
+                          static_cast<unsigned long>(hotCompteurHub), nom, d);
+  if (nj <= 0 || nj >= static_cast<int>(sizeof(json))) return;
+  static uint8_t z[340];
+  const size_t nz = hotZlibStocke(z, reinterpret_cast<const uint8_t *>(json), static_cast<uint16_t>(nj));
+  static uint8_t flux[380];
+  if (nz > 340) return;
+  size_t k = 0;
+  k += hotVarint(flux + k, hotSeqDistant);
+  k += hotVarint(flux + k, nz);
+  k += hotVarint(flux + k, 513);
+  k += hotVarint(flux + k, hotCrc32Bzip2(z, nz));
+  k += hotVarint(flux + k, 9);                     // notification, pas une reponse
+  k += hotVarint(flux + k, hotCompteurHub++);
+  memcpy(flux + k, z, nz); k += nz;
+  const uint8_t adr = static_cast<uint8_t>(hpAdresse & 0xFF);
+  const size_t nbPaquets = (k + 26) / 27;
+  for (size_t p = 0; p < nbPaquets; ++p) {
+    uint8_t t[32] = {0x00, 0x12, adr, 0};
+    uint8_t h = (p == 0) ? 0x20 : static_cast<uint8_t>(0x60 | ((p - 1) & 0x0F));
+    if (p == nbPaquets - 1) h |= 0x10;
+    t[3] = h;
+    const size_t m = (k - p * 27 < 27) ? k - p * 27 : 27;
+    memcpy(t + 4, flux + p * 27, m);
+    uint8_t s = 0;
+    for (uint8_t i = 0; i < 31; ++i) s = static_cast<uint8_t>(s - t[i]);
+    t[31] = s;
+    aqAjouterOctets(t, 32);
+  }
+  Serial.print(F("{\"event\":\"HUB_NOTIF\",\"json\":"));
+  Serial.write(reinterpret_cast<const uint8_t *>(json), nj);
+  Serial.println('}');
+}
+
+/// Fin de transition d'activite : envoie startActivityFinished quand la sortie est libre.
+static void hotNotifAvancer() {
+  hotActiviteAvancer();
+  if (!hotNotifPrete || aqNb > 0 || hotOut.actif() || millis() - hotNotifDepuis < 150) return;
+  hotNotifPrete = false;
+  char d[160];
+  snprintf(d, sizeof(d),
+           "{\"errorCode\":\"200\",\"errorString\":\"OK\",\"result\":\"activityId=%s:errorCode=200:errorString=OK\"}",
+           hotNotifId);
+  hotEmettreNotif("harmony.engine?startActivityFinished", d);
+}
+
 /// Approvisionne la file d'ACK depuis l'objet HOT en cours d'emission (reponses longues).
 /// Appelee par aqRemplir() : une trame de plus a chaque echange radio, sans saturer la file.
 static void aqPomper() {
   static constexpr uint8_t NIVEAU = 6;     // trames d'avance au plus : borne la latence apres un nouvel objet
   uint8_t t[32];
   const uint8_t adr = static_cast<uint8_t>(hpAdresse & 0xFF);
+  hotNotifAvancer();
   RES_VERROU();
   const uint32_t ms = millis();
   hotOut.tic(ms);
@@ -238,6 +305,15 @@ static void hotTraiterObjet() {
   if (ver > 512 && !hotLireVarint(hotBuf, hotLong, i, compteur)) return;
   if (i + lg > hotLong) {
     Serial.println(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"objet tronque\"}"));
+    return;
+  }
+  // Reponse de la telecommande a un objet spontane du hub (notification) : rien a repondre.
+  if (type & 0x80) {
+    Serial.print(F("{\"event\":\"HUB_REPONSE_RECUE\",\"type\":"));
+    Serial.print(type);
+    Serial.print(F(",\"compteur\":"));
+    Serial.print(compteur);
+    Serial.println('}');
     return;
   }
   // Objets de type 0 : 1 ou 2 octets bruts (pas de zlib ; CRC verifie sur ces octets), emis
@@ -260,6 +336,7 @@ static void hotTraiterObjet() {
     const char *j = "{}";
     if (hotBuf[i] == 4) j = hotDigest();
     else if (hotBuf[i] == 5) j = "{\"code\":\"0\"}";
+    else if (hotBuf[i] <= 3) harmony_on_brut(hotBuf + i, lg);
     const size_t nj = strnlen(j, sizeof(rep) - 2);
     rep[0] = 0x80;
     memcpy(rep + 1, j, nj);

@@ -157,6 +157,7 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
     out = copy.deepcopy(lot)
 
     # -- appareils
+    nouveaux_ha: list[tuple[int, dict]] = []
     i, dl = _ressource(out, "DeviceList")
     if dl is not None and isinstance(dl.get("DevicesWithFeatures"), list):
         voulus = {d["origin_id"]: d for d in cfg.get("devices", []) if isinstance(d.get("origin_id"), int)}
@@ -177,12 +178,17 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
         suivant = max([x for x in tous if isinstance(x, int)] or [PREMIER_ID_APPAREIL - 1]) + 1
         # Nouvel appareil : COPIE COMPLÈTE d'un appareil du lot, comme pour les activités. Un appareil
         # réduit à quelques champs fait abandonner en silence le traitement de la DeviceList par la
-        # télécommande (synchro figée à 48 %, vu le 2026-12-04). Les appareils Home Assistant
-        # (type « ha ») ne vont pas sur la télécommande : Home Assistant les pilote (activites.py).
+        # télécommande (synchro figée à 48 %, vu le 2026-12-04). Un appareil Home Assistant
+        # (type « ha ») est copié de même ; ses touches sont des commandes « ha:… » que le hub
+        # transmet à Home Assistant (activites.py), et il reçoit sa carte de touches (MapList).
         modele = next((x for x in dl["DevicesWithFeatures"] if x.get("Commands")), None)
         for d in cfg.get("devices", []):
-            if isinstance(d.get("origin_id"), int) or d.get("type") == "ha" or modele is None:
+            if isinstance(d.get("origin_id"), int) or modele is None:
                 continue
+            if ids is not None and d.get("id"):
+                ids["d" + str(suivant)] = d["id"]
+            if d.get("type") == "ha":
+                nouveaux_ha.append((suivant, d))
             clone = copy.deepcopy(modele)
             dev = clone["Device"]
             dev["Name"] = d.get("name") or f"{d.get('maker', '')} {d.get('model', '')}".strip()
@@ -203,9 +209,17 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
                                 "CommandTypeId": c["name"]})
                     cmds.append(cmd)
             clone["Commands"] = cmds
+            for f in clone.get("DeviceFeatures") or []:
+                if isinstance(f, dict) and "DeviceId-" in f:
+                    f["DeviceId-"] = suivant
             restants.append(clone)
             suivant += 1
         dl["DevicesWithFeatures"] = restants
+
+    # -- cartes de touches (MapList) : celles des appareils disparus sont retirées (la MapList
+    # approche 64 Ko, au-delà desquels la télécommande échoue), les appareils HA en reçoivent une
+    if dl is not None and isinstance(dl.get("DevicesWithFeatures"), list):
+        _cartes_appareils(out, {x.get("Device", {}).get("Id-") for x in dl["DevicesWithFeatures"]}, nouveaux_ha)
 
     # -- activités
     i, al = _ressource(out, "ActivityList")
@@ -410,6 +424,55 @@ def _appliquer_commandes(dwf: dict, voulues: list | None) -> None:
 
 
 # --------------------------------------------------------------------- service
+
+def _cartes_appareils(lot: dict, presents: set, nouveaux_ha: list[tuple[int, dict]]) -> None:
+    """Retire les DeviceButtonMap d'appareils absents ; ajoute celle de chaque appareil HA :
+    une touche d'écran par commande, dans l'ordre du panneau (« IndexInMenu »), copiée d'une
+    touche d'écran existante. Appui → control.button?press {deviceId, indexInMenu} vers le hub."""
+    _, ml = _ressource(lot, "MapList")
+    if ml is None or not isinstance(ml.get("ButtonMaps"), list):
+        return
+    cartes = []
+    for m in ml["ButtonMaps"]:
+        if "DeviceButtonMap" in str(m.get("__type")) and m.get("DeviceId-") not in presents:
+            continue
+        cartes.append(m)
+    modele = next((m for m in cartes if "DeviceButtonMap" in str(m.get("__type"))
+                   and any("SoftRemoteButton" in str(b.get("__type")) for b in m.get("Buttons") or [])), None)
+    if modele is not None:
+        prefixe = re.match(r"^(.*?)Device", str(modele.get("ButtonMapIdentifier") or ""))
+        prefixe = prefixe.group(1) if prefixe else ""
+        touche = next(b for b in modele["Buttons"] if "SoftRemoteButton" in str(b.get("__type")))
+        for ident, d in nouveaux_ha:
+            carte = copy.deepcopy({k: v for k, v in modele.items() if k != "Buttons"})
+            carte["ButtonMapIdentifier"] = f"{prefixe}Device{ident}"
+            carte["DeviceId-"] = ident
+            carte["Sequences"] = None
+            carte["Buttons"] = []
+            ml["ButtonMaps"] = cartes + [carte]
+            # la télécommande échoue au-delà de ~64 Ko décompressés (MapList de 72 Ko : config_failure) :
+            # on ajoute les touches une à une tant que la MapList reste sous la limite
+            for n, c in enumerate(c for c in d.get("commands", []) if c.get("name")):
+                b = copy.deepcopy(touche)
+                b["ButtonAction"]["CommandName"] = c["name"]
+                b["ButtonAction"]["DeviceId-"] = ident
+                b["MenuItem"] = {"IndexInMenu": n, "MenuName": f"Device.{ident}"}
+                b["TextOnRemote"] = c["name"]
+                carte["Buttons"].append(b)
+                if _taille(ml) > LIMITE_RESSOURCE:
+                    carte["Buttons"].pop()
+                    break
+            if carte["Buttons"]:
+                cartes.append(carte)
+    ml["ButtonMaps"] = cartes
+
+
+LIMITE_RESSOURCE = 65300
+
+
+def _taille(res: Any) -> int:
+    return len(json.dumps(res, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
 
 def nouvel_etag() -> str:
     """Un etag neuf à chaque synchronisation, comme Harmony Full : la télécommande
