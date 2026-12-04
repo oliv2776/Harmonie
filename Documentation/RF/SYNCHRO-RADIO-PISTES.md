@@ -99,6 +99,16 @@ renvoi de la fenêtre si l'accusé ne porte pas son numéro (événement `HOT_FE
   égale celle que garde la télécommande, elle ne télécharge RIEN et affiche « réussi ».
   Recharger le lot change la version.
 
+### Essais de départage (01:18-01:20, DeviceList en 304, version forcée par `HOT_VERSION`)
+
+| Essai | Trames | Durée | Résultat |
+|---|---|---|---|
+| ActivityList 36 Ko décompressés (858 o compressés) | 35 | ~0,4 s | RÉUSSI |
+| ActivityList + 4300 o aléatoires (5170 o compressés) | 197 | ~3 s | RÉUSSI (3 renvois) |
+
+=> Ni la taille décompressée ni la durée d'envoi ne sont en cause (avec les fenêtres numérotées).
+Le blocage à 48 % vient du CHANGEMENT DE DEVICELIST (contenu ou traitement côté télécommande).
+
 ## Pistes restantes
 
 - Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection
