@@ -165,3 +165,29 @@ relancer « Synchroniser » dans le panneau avant de synchroniser la télécomma
   télécommande (`0xD2`) : drapeaux possibles qui accélèrent le sondage.
 - Reproduire exactement le numéro de seq de fenêtre du hub d'origine (1..15) et le champ ack.
 - Outil de diagnostic : commande série `HOT_PAUSE,<ms>` (pause après chaque accusé de fenêtre).
+
+### Fin d'activité acquittée sur la télécommande (2026-12-04, midi)
+
+Symptôme : écran figé (sablier) après le démarrage ou l'arrêt d'une activité, « Off » qui
+tourne dans le vide, aucun nom d'appareil pendant le démarrage.
+
+- Le hub d'origine envoie, pour chaque activité, `harmony.engine?startActivity`
+  (`result = deviceId=<id>:done=<n>:total=<t>`, un par appareil : noms affichés dans la
+  fenêtre de démarrage) puis `harmony.engine?startActivityFinished`
+  (`result = activityId=<id>:errorCode=200:errorString=OK`, aussi à l'arrêt avec -1).
+- Ce sont des objets HOT de **type 10** (notification ; le type 9 est traité comme une
+  commande par luaworks : « Invalid command no handler »).
+- **Cause du blocage : la charge d'une notification est du JSON BRUT, sans zlib.** Le hal
+  de la télécommande (aiguillage par type, 0x1a9bc ; type 10 → 0x1a9f0 → libhal_hbus_notify)
+  la transmet telle quelle à l'interface, sans `hbus_decompress` (réservé au type 9).
+  Compressée, l'interface reçoit des octets illisibles, `json.decode` échoue dans
+  `hbus.lua` et son tampon reste bloqué : plus aucune réponse traitée.
+- Clés lues par l'interface (`network/hbus.lua`, notifyAll) : `n` (nom) et `d`
+  (`errorCode`, `errorString`, `result`). Le hub envoie aussi `id`, `cmd`, `source`, `data`.
+- Les appareils de l'activité sont lus dans l'ActivityList servie (Roles[].DeviceId-).
+- Vérifié : noms affichés, écran de l'activité, retour à l'accueil après « Off ».
+
+Pistes écartées en route : format `{"i","n","d"}` en type 9, type 10 compressé
+(même blocage), config « Salon » (même blocage avec la config d'origine).
+`sys.logread` par USB ne rend que les ~7,7 premiers Ko (démarrage du noyau) et les lectures
+répétées ont fait redémarrer la télécommande : inutile pour ce diagnostic.

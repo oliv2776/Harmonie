@@ -39,3 +39,10 @@ La MapList doit rester sous ~64 Ko : les touches sont ajoutées tant qu'elle res
 - Au redémarrage de Home Assistant, l'activité en cours est mémorisée sans être rejouée.
 - Le menu domotique de la télécommande (`AutomationConfig`, `harmony.automation?*`) n'est pas
   encore géré.
+
+## Acquittement sur la télécommande (2026-12-04)
+
+Le hub envoie à la télécommande les notifications de progression (un nom d'appareil par
+appareil de l'activité) puis la notification de fin, au démarrage comme à l'arrêt.
+Elle affiche alors l'écran de l'activité, puis revient à l'accueil après « Off ».
+Détails du format : Documentation/RF/SYNCHRO-RADIO-PISTES.md.

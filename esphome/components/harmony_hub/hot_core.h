@@ -36,6 +36,7 @@ static SemaphoreHandle_t resMutex = nullptr;
 #define RES_VERROU() do { if (!resMutex) resMutex = xSemaphoreCreateRecursiveMutex(); xSemaphoreTakeRecursive(resMutex, portMAX_DELAY); } while (0)
 #define RES_DEVERROU() xSemaphoreGiveRecursive(resMutex)
 #include "hot_wire.h"
+#include <ctype.h>
 #include "resource_core.h"
 
 static constexpr size_t HOT_MAX = 1536;
@@ -133,7 +134,7 @@ static bool hotNotifPrete = false;
 static char hotNotifId[16] = "-1";
 static uint32_t hotNotifDepuis = 0;
 static uint32_t hotCompteurHub = 1;      // compteur des objets emis spontanement par le hub
-static constexpr uint32_t HOT_ACT_TRANSITION_MS = 1500;   // pas encore d'IR : duree symbolique
+static constexpr uint32_t HOT_ACT_TRANSITION_MS = 3000;   // laisse le temps aux notifications de progression   // pas encore d'IR : duree symbolique
 
 /// runactivity recu : `debut` vrai pour rule "start", faux pour "end" (ou activityId -1).
 static void hotActiviteDemandee(const char *id, bool debut) {
@@ -231,24 +232,51 @@ static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z,
   aqRemplir();
 }
 
-/// Emet un objet SPONTANE (pas une reponse) : notification hbus {"i","n","d"}, type 9 sans le
-/// bit 0x80 ; la telecommande la passe a ses abonnes (luadraws/network/hbus.lua, notifyAll).
+/// Emet un objet SPONTANE (pas une reponse) : notification hbus {"id","cmd","source","data"},
+/// type 10 (hal : json_pack "{s:O, s:s, s:i}" id/cmd/source + data) ; la telecommande la passe a ses abonnes (luadraws/network/hbus.lua, notifyAll).
 /// Ajoutee a la suite de la file d'ACK, sans la vider (appelee quand rien d'autre n'est en cours).
+static void hotEmettreObjet(uint32_t typeObj, const char *json, size_t nj);
 static void hotEmettreNotif(const char *nom, const char *d) {
-  static char json[300];
-  const int nj = snprintf(json, sizeof(json), "{\"i\":%lu,\"n\":\"%s\",\"d\":%s}",
-                          static_cast<unsigned long>(hotCompteurHub), nom, d);
+  static char json[560];
+  // Format attendu par le hal de la telecommande (json_unpack "{s:O, s:s, s?i}" : data, cmd,
+  // timeout) ; sans « cmd » / « data » il repond 0x81 (erreur). Le hal le transmet ensuite a
+  // l'interface sous la forme {"i","n","d"} (luadraws/network/hbus.lua, notifyAll).
+  // ... et l'interface (luadraws/network/hbus.lua, notifyAll) lit data.n / data.d : sans « n »,
+  // getShortCmd(nil) leve une erreur, le message reste en tete du tampon et bloque toutes les
+  // reponses suivantes (sablier sans fin). On met donc les deux formes.
+  const unsigned long idn = static_cast<unsigned long>(hotCompteurHub);
+  const int nj = snprintf(json, sizeof(json),
+                          "{\"id\":%lu,\"cmd\":\"%s\",\"source\":0,\"data\":%s,\"i\":%lu,\"n\":\"%s\",\"d\":%s}",
+                          idn, nom, d, idn, nom, d);
   if (nj <= 0 || nj >= static_cast<int>(sizeof(json))) return;
-  static uint8_t z[340];
-  const size_t nz = hotZlibStocke(z, reinterpret_cast<const uint8_t *>(json), static_cast<uint16_t>(nj));
-  static uint8_t flux[380];
-  if (nz > 340) return;
+  hotEmettreObjet(10, json, static_cast<size_t>(nj));
+}
+
+/// Objet spontane du hub (type 10 notification, 9 commande) : en-tete HOT + JSON zlib stocke.
+static void hotEmettreObjet(uint32_t typeObj, const char *json, size_t nj) {
+  static uint8_t z[600];
+  // Notification (type 10) : JSON BRUT, sans zlib. Le hal de la telecommande la passe telle
+  // quelle a l'interface (0x1a9f0 -> libhal_hbus_notify, sans hbus_decompress, contrairement
+  // aux commandes type 9) ; compressee, l'interface recoit des octets illisibles, json.decode
+  // echoue et son tampon reste bloque (plus aucune reponse traitee : sablier sans fin).
+  size_t nz;
+  if (typeObj == 10) {
+    if (nj > sizeof(z)) return;
+    memcpy(z, json, nj);
+    nz = nj;
+  } else {
+    nz = hotZlibStocke(z, reinterpret_cast<const uint8_t *>(json), static_cast<uint16_t>(nj));
+  }
+  static uint8_t flux[640];
+  if (nz > 600) return;
   size_t k = 0;
   k += hotVarint(flux + k, hotSeqDistant);
   k += hotVarint(flux + k, nz);
   k += hotVarint(flux + k, 513);
   k += hotVarint(flux + k, hotCrc32Bzip2(z, nz));
-  k += hotVarint(flux + k, 9);                     // notification, pas une reponse
+  // type 10 : notification (hal de la telecommande, hot_hbus_notify_send -> envoi type 0x0A) ;
+  // en type 9 elle la traite comme une commande (« Invalid command no handler »)
+  k += hotVarint(flux + k, typeObj);
   k += hotVarint(flux + k, hotCompteurHub++);
   memcpy(flux + k, z, nz); k += nz;
   const uint8_t adr = static_cast<uint8_t>(hpAdresse & 0xFF);
@@ -265,14 +293,109 @@ static void hotEmettreNotif(const char *nom, const char *d) {
     t[31] = s;
     aqAjouterOctets(t, 32);
   }
-  Serial.print(F("{\"event\":\"HUB_NOTIF\",\"json\":"));
+  Serial.print(typeObj == 10 ? F("{\"event\":\"HUB_NOTIF\",\"json\":") : F("{\"event\":\"HUB_DEMANDE\",\"json\":"));
   Serial.write(reinterpret_cast<const uint8_t *>(json), nj);
   Serial.println('}');
+}
+
+// Appareils de l'activite en cours de demarrage (notifications de progression).
+static constexpr uint8_t HOT_PROGRES_MAX = 16;
+static uint32_t hotProgresDevs[HOT_PROGRES_MAX];
+static uint8_t hotProgresNb = 0, hotProgresEnvoyes = 0;
+static uint32_t hotProgresVu = 0, hotProgresDernier = 0;
+
+/// Ids des appareils (Roles[].DeviceId-) de l'activite `id`, lus dans l'ActivityList que le hub
+/// sert a la telecommande (deflate brut en memoire, decompresse le temps de la lecture).
+static uint8_t hotAppareilsActivite(const char *id, uint32_t *out, uint8_t cap) {
+  const ResEntry *r = resTrouver("ActivityList");
+  if (r == nullptr || !r->pret || r->rawLen == 0) return 0;
+  uint8_t *j = static_cast<uint8_t *>(malloc(r->rawLen + 1));
+  if (j == nullptr) return 0;
+  static tinfl_decompressor dec;
+  tinfl_init(&dec);
+  size_t entree = r->defLen, n = r->rawLen;
+  // flux deflate non final (vide avec Z_SYNC_FLUSH) : NEEDS_MORE_INPUT une fois tout sorti
+  tinfl_decompress(&dec, r->def, &entree, j, j, &n, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+  j[n] = 0;
+  const char *t = reinterpret_cast<const char *>(j);
+  char motif[32];
+  snprintf(motif, sizeof(motif), "\"Id-\":%s", id);
+  uint8_t nb = 0;
+  // l'objet activite qui porte cet Id- : on remonte a son « { » (meme profondeur) puis on
+  // parcourt jusqu'a sa fin en relevant les DeviceId- de son tableau Roles
+  const char *m = strstr(t, motif);
+  while (m && isdigit(static_cast<unsigned char>(m[strlen(motif)]))) m = strstr(m + 1, motif);
+  if (m) {
+    int prof = 0;
+    const char *debut = nullptr;
+    for (const char *q = m; q >= t; --q) {
+      if (*q == '}' || *q == ']') ++prof;
+      else if ((*q == '{' || *q == '[') && prof-- == 0) { debut = *q == '{' ? q : nullptr; break; }
+    }
+    const char *roles = debut ? strstr(debut, "\"Roles\":[") : nullptr;
+    // Roles doit appartenir a cet objet : fin de l'objet = accolade fermante de meme profondeur
+    const char *fin = nullptr;
+    if (debut) {
+      int p = 0;
+      bool chaine = false;
+      for (const char *q = debut; *q; ++q) {
+        if (chaine) { if (*q == '\\' && q[1]) ++q; else if (*q == '"') chaine = false; continue; }
+        if (*q == '"') chaine = true;
+        else if (*q == '{' || *q == '[') ++p;
+        else if ((*q == '}' || *q == ']') && --p == 0) { fin = q; break; }
+      }
+    }
+    if (roles && fin && roles < fin) {
+      const char *q = roles + 9;
+      int p = 1;
+      for (; *q && q < fin && p > 0; ++q) {
+        if (*q == '[' || *q == '{') ++p;
+        else if (*q == ']' || *q == '}') --p;
+        else if (strncmp(q, "\"DeviceId-\":", 12) == 0 && nb < cap) {
+          const char *v = q + 12;
+          while (*v == ' ' || *v == '"') ++v;
+          const uint32_t d = static_cast<uint32_t>(strtoul(v, nullptr, 10));
+          bool deja = false;
+          for (uint8_t k = 0; k < nb; ++k) deja = deja || out[k] == d;
+          if (d && !deja) out[nb++] = d;
+        }
+      }
+    }
+  }
+  free(j);
+  return nb;
 }
 
 /// Fin de transition d'activite : envoie startActivityFinished quand la sortie est libre.
 static void hotNotifAvancer() {
   hotActiviteAvancer();
+  // Progression du demarrage (harmony.engine?startActivity, une notification par appareil de
+  // l'activite, comme le hub d'origine) : la telecommande affiche le nom de chaque appareil.
+  if (hotProgresVu != hotActCompteur) {
+    hotProgresVu = hotActCompteur;
+    hotProgresEnvoyes = 0;
+    hotProgresNb = hotActStatut == 1 ? hotAppareilsActivite(hotActId, hotProgresDevs, HOT_PROGRES_MAX) : 0;
+    hotProgresDernier = millis();
+    if (hotActStatut == 1) {
+      Serial.print(F("{\"event\":\"HUB_APPAREILS\",\"activityId\":\""));
+      Serial.print(hotActId);
+      Serial.print(F("\",\"nb\":"));
+      Serial.print(hotProgresNb);
+      Serial.println('}');
+    }
+  }
+  if (hotActStatut == 1 && hotProgresEnvoyes < hotProgresNb && aqNb == 0 && !hotOut.actif() &&
+      millis() - hotProgresDernier >= 300) {
+    char dp[200];
+    snprintf(dp, sizeof(dp),
+             "{\"errorCode\":\"200\",\"errorString\":\"OK\",\"result\":\"deviceId=%lu:done=%u:total=%u\"}",
+             static_cast<unsigned long>(hotProgresDevs[hotProgresEnvoyes]),
+             static_cast<unsigned>(hotProgresEnvoyes + 1), static_cast<unsigned>(hotProgresNb));
+    hotProgresEnvoyes++;
+    hotProgresDernier = millis();
+    hotEmettreNotif("harmony.engine?startActivity", dp);
+    return;
+  }
   if (!hotNotifPrete || aqNb > 0 || hotOut.actif() || millis() - hotNotifDepuis < 150) return;
   hotNotifPrete = false;
   char d[160];
@@ -307,15 +430,7 @@ static void hotTraiterObjet() {
     Serial.println(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"objet tronque\"}"));
     return;
   }
-  // Reponse de la telecommande a un objet spontane du hub (notification) : rien a repondre.
-  if (type & 0x80) {
-    Serial.print(F("{\"event\":\"HUB_REPONSE_RECUE\",\"type\":"));
-    Serial.print(type);
-    Serial.print(F(",\"compteur\":"));
-    Serial.print(compteur);
-    Serial.println('}');
-    return;
-  }
+  const bool estReponse = (type & 0x80) != 0;   // reponse a une notification du hub
   // Objets de type 0 : 1 ou 2 octets bruts (pas de zlib ; CRC verifie sur ces octets), emis
   // en mode hub (« surface ») et repetes jusqu'a obtenir une reponse. Sans reponse, la
   // telecommande ne passe pas a l'objet suivant (ex. connect.statedigest apres setup.sync).
@@ -373,6 +488,18 @@ static void hotTraiterObjet() {
     return;
   }
   const size_t nj = hotFinJson(hotJson, n);
+  // Reponse de la telecommande a un objet spontane du hub (notification) : rien a repondre.
+  if (estReponse) {
+    Serial.print(F("{\"event\":\"HUB_REPONSE_RECUE\",\"type\":"));
+    Serial.print(type);
+    Serial.print(F(",\"compteur\":"));
+    Serial.print(compteur);
+    Serial.print(F(",\"json\":\""));
+    for (size_t q = 0; q < n && q < 200; ++q)
+      Serial.print(hotJson[q] == '"' ? '\'' : (hotJson[q] < 32 ? '.' : static_cast<char>(hotJson[q])));
+    Serial.println(F("\"}"));
+    return;
+  }
 
   // id brut (nombre ou true) pour le recopier tel quel dans la reponse
   char idBrut[16] = "null";
