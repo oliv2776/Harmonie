@@ -128,11 +128,20 @@ def vers_config(lot: dict) -> dict:
     settings: dict[str, str] = {}
     _, st = _ressource(lot, "/Settings")
     for s in (st or {}).get("Settings", []):
-        if isinstance(s.get("Name"), str):
+        if isinstance(s.get("Name"), str) and _reglage_simple(s):
             settings[s["Name"]] = _valeur_reglage(s)
     return {"devices": devices, "activities": activities, "settings": settings,
             "wallpaper": {"key": settings.get("BackgroundImage", "")} if settings.get("BackgroundImage") else None}
 
+
+
+def _reglage_simple(s: dict) -> bool:
+    """Vrai si la valeur du réglage est un texte, un nombre ou un booléen. Les autres
+    (objets, listes) ne sont ni affichés ni réécrits : les transformer en texte casserait
+    le traitement de la ressource Settings par la télécommande (synchro bloquée à 48 %)."""
+    vals = s.get("Values")
+    v = vals[0] if isinstance(vals, list) and vals else s.get("DefaultValue")
+    return v is None or isinstance(v, (str, int, float, bool))
 
 
 def _valeur_reglage(s: dict) -> str:
@@ -313,9 +322,11 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
         voulus = {k: v for k, v in (cfg.get("settings") or {}).items() if isinstance(k, str)}
         for s in st["Settings"]:
             nom = s.get("Name")
-            if nom in voulus and str(voulus[nom]) != _valeur_reglage(s):
-                # la télécommande lit Values[0] et ne retombe sur DefaultValue que s'il manque
-                s["Values"] = [str(voulus[nom])] + list((s.get("Values") or [])[1:])
+            if nom in voulus and _reglage_simple(s) and str(voulus[nom]) != _valeur_reglage(s):
+                # la télécommande lit Values[0] et ne retombe sur DefaultValue que s'il manque ;
+                # Values n'est créé que s'il existait déjà (format d'origine conservé)
+                if isinstance(s.get("Values"), list) and s["Values"]:
+                    s["Values"] = [str(voulus[nom])] + s["Values"][1:]
                 s["DefaultValue"] = str(voulus[nom])
         cle = (cfg.get("wallpaper") or {}).get("key") if isinstance(cfg.get("wallpaper"), dict) else None
         actuel = next((s.get("DefaultValue") for s in st["Settings"] if s.get("Name") == "BackgroundImage"), None)

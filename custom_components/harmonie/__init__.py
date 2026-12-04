@@ -203,6 +203,8 @@ def reglages_recus(actuels: dict, liste: list) -> dict:
         vals = st.get("Values")
         if isinstance(vals, list) and vals and vals[0] is not None:
             v = vals[0]
+        if isinstance(v, (dict, list)):
+            continue                 # valeur structurée : jamais affichée ni réécrite
         if isinstance(v, bool):
             v = "true" if v else "false"
         elif v is None:
