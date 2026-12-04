@@ -41,6 +41,12 @@ api:
     - action: ressources_effacer
       then:
         - lambda: 'id(hub)->ressources_effacer();'
+# Heure et fuseau fournis par Home Assistant : le hub les transmet a la telecommande
+# (harmony.engine?getTime), qui regle ainsi son horloge.
+time:
+  - platform: homeassistant
+    id: heure_ha
+
 ota:
   - platform: esphome   # mises a jour sans fil (ajouter « password: » pour les proteger)
 wifi:

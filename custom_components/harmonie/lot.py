@@ -129,11 +129,20 @@ def vers_config(lot: dict) -> dict:
     _, st = _ressource(lot, "/Settings")
     for s in (st or {}).get("Settings", []):
         if isinstance(s.get("Name"), str):
-            v = s.get("DefaultValue")
-            settings[s["Name"]] = "" if v is None else str(v)
+            settings[s["Name"]] = _valeur_reglage(s)
     return {"devices": devices, "activities": activities, "settings": settings,
             "wallpaper": {"key": settings.get("BackgroundImage", "")} if settings.get("BackgroundImage") else None}
 
+
+
+def _valeur_reglage(s: dict) -> str:
+    """Valeur courante d'un réglage de la ressource Settings : Values[0], à défaut
+    DefaultValue (luadraws harmony.lua, getRemoteSettings)."""
+    vals = s.get("Values")
+    v = vals[0] if isinstance(vals, list) and vals and vals[0] is not None else s.get("DefaultValue")
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    return "" if v is None else str(v)
 
 # ------------------------------------------------------------------ application
 
@@ -304,7 +313,9 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
         voulus = {k: v for k, v in (cfg.get("settings") or {}).items() if isinstance(k, str)}
         for s in st["Settings"]:
             nom = s.get("Name")
-            if nom in voulus and str(voulus[nom]) != ("" if s.get("DefaultValue") is None else str(s["DefaultValue"])):
+            if nom in voulus and str(voulus[nom]) != _valeur_reglage(s):
+                # la télécommande lit Values[0] et ne retombe sur DefaultValue que s'il manque
+                s["Values"] = [str(voulus[nom])] + list((s.get("Values") or [])[1:])
                 s["DefaultValue"] = str(voulus[nom])
         cle = (cfg.get("wallpaper") or {}).get("key") if isinstance(cfg.get("wallpaper"), dict) else None
         actuel = next((s.get("DefaultValue") for s in st["Settings"] if s.get("Name") == "BackgroundImage"), None)

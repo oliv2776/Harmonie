@@ -651,9 +651,9 @@ class HarmoniePanel extends HTMLElement {
     for (const k of Object.keys(S).filter(k => !(k in BOOLS) && !(k in NUMS) && k !== "BackgroundImage" && k !== "UserImages").sort()) {
       const t = h("input", { type: "text", maxlength: 120, value: S[k], "aria-label": k });
       t.addEventListener("change", () => { S[k] = t.value; this._save(); });
-      items.push(h("div", { class: "set" }, h("b", {}, k), h("small", {}, "réglage lu dans le lot"), t));
+      items.push(h("div", { class: "set" }, h("b", {}, k), h("small", {}, "réglage de la télécommande"), t));
     }
-    return h("div", {}, h("p", { class: "mut" }, "La télécommande ne renvoie jamais ses réglages : seuls ceux que tu modifies ici seront imposés. Les plages de valeurs (luminosité, délai) ne sont pas encore vérifiées sur le matériel."), h("div", { class: "grid" }, ...items));
+    return h("div", {}, h("p", { class: "mut" }, "Un réglage changé sur la télécommande remonte ici tout seul (rouvre la page pour le voir). Ceux que tu modifies ici sont envoyés à la prochaine synchronisation. Les plages de valeurs (luminosité, délai) ne sont pas encore vérifiées sur le matériel."), h("div", { class: "grid" }, ...items));
   }
 
   // ----- Lot : la configuration capturée sert de base ; on y applique les changements

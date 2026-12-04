@@ -189,7 +189,7 @@ def _settings_du_put(texte: str) -> list | None:
 
 
 def reglages_recus(actuels: dict, liste: list) -> dict:
-    """Nouveaux réglages après un changement fait sur la télécommande (valeurs au format
+    """Réglages après un changement fait sur la télécommande, qui les envoie tous (valeurs au format
     du panneau : chaînes, « true »/« false » pour les booléens)."""
     nouveaux = dict(actuels)
     for st in liste:
@@ -198,8 +198,11 @@ def reglages_recus(actuels: dict, liste: list) -> dict:
         nom, v = st["Name"], st.get("DefaultValue")
         if nom in REGLAGES_IGNORES or not SETTING_NAME.match(nom):
             continue
-        if nom not in actuels and nom not in BOOL_SETTINGS and nom not in NUM_SETTINGS:
-            continue
+        # Valeur courante : Values[0] (la télécommande ne change que celle-là, harmony.lua
+        # updateRemoteSettings) ; DefaultValue n'est que la valeur par défaut.
+        vals = st.get("Values")
+        if isinstance(vals, list) and vals and vals[0] is not None:
+            v = vals[0]
         if isinstance(v, bool):
             v = "true" if v else "false"
         elif v is None:

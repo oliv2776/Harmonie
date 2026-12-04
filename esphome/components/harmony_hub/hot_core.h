@@ -37,6 +37,8 @@ static SemaphoreHandle_t resMutex = nullptr;
 #define RES_DEVERROU() xSemaphoreGiveRecursive(resMutex)
 #include "hot_wire.h"
 #include <ctype.h>
+#include <stdlib.h>
+#include <time.h>
 #include "resource_core.h"
 
 // Objet entrant (compresse). La telecommande envoie des ressources entieres par
@@ -182,6 +184,30 @@ static void hotActiviteAvancer() {
     Serial.print(hotActStatut);
     Serial.println('}');
   }
+}
+
+/// Reponse a harmony.engine?getTime (luadraws hops/settings/setTimeZone.lua, updateRemotetime ;
+/// aussi demande au demarrage) : data.utcTime {year, month, day, hour, min, sec} regle l'horloge
+/// de la telecommande (date -u), data.tz (TZ POSIX) est ecrit dans /etc/TZ par un echo non cite :
+/// on l'omet s'il contient autre chose que des caracteres sans risque pour le shell.
+/// Heure systeme mise a jour par le composant time (platform homeassistant) du YAML ; tant
+/// qu'elle n'est pas connue, reponse vide (la telecommande garde son heure).
+static const char *hotHeure() {
+  static char out[200];
+  const time_t t = time(nullptr);
+  if (t < 1700000000) return "{}";
+  struct tm u;
+  gmtime_r(&t, &u);
+  const char *tz = getenv("TZ");
+  bool tzOk = tz && *tz && strlen(tz) < 64;
+  for (const char *c = tz; tzOk && *c; ++c)
+    tzOk = isalnum(static_cast<unsigned char>(*c)) || strchr(",.:/+-", *c);
+  char champTz[80] = "";
+  if (tzOk) snprintf(champTz, sizeof(champTz), "\"tz\":\"%s\",", tz);
+  snprintf(out, sizeof(out),
+           "{%s\"utcTime\":{\"year\":%d,\"month\":%d,\"day\":%d,\"hour\":%d,\"min\":%d,\"sec\":%d}}",
+           champTz, u.tm_year + 1900, u.tm_mon + 1, u.tm_mday, u.tm_hour, u.tm_min, u.tm_sec);
+  return out;
 }
 
 /// Etat du hub pour connect.statedigest (voir luadraws/hops/resync.lua, checkStateVersion).
@@ -562,7 +588,10 @@ static void hotTraiterObjet() {
     static const char CLE_SYNC[] = "\"setup.sync\"";
     static const char CLE_DIGEST[] = "connect.statedigest?get";
     static const char CLE_ACT[] = "activityengine?runactivity";
-    if (memmem(hotJson, nj, CLE_ACT, sizeof(CLE_ACT) - 1)) {
+    static const char CLE_HEURE[] = "engine?getTime";
+    if (memmem(hotJson, nj, CLE_HEURE, sizeof(CLE_HEURE) - 1)) {
+      donnees = hotHeure();
+    } else if (memmem(hotJson, nj, CLE_ACT, sizeof(CLE_ACT) - 1)) {
       // {"activityId":"54050008", "args":{"rule":"start"|"end"}}
       char id[16] = "-1";
       static const char CLE_ID[] = "\"activityId\":\"";
