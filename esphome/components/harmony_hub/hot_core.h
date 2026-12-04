@@ -200,8 +200,15 @@ static const char *hotHeure() {
   if (t < 1700000000) return "{}";
   struct tm u;
   gmtime_r(&t, &u);
+  // Le fuseau fait aussi appliquer l'heure par la telecommande (echo > /etc/TZ puis date -u) :
+  // depuis qu'il est envoye, la synchro reste figee a 84 % (getTime au redemarrage du moteur).
+  // Coupe par defaut le temps de trouver pourquoi ; sans tz la telecommande ignore la reponse.
+#ifndef HARMONIE_HEURE_FUSEAU
+#define HARMONIE_HEURE_FUSEAU 0
+#endif
   char tzBuf[72];
-  const char *tz = harmony_tz_posix(tzBuf, sizeof(tzBuf)) ? tzBuf : getenv("TZ");
+  const char *tz = nullptr;
+  if (HARMONIE_HEURE_FUSEAU) tz = harmony_tz_posix(tzBuf, sizeof(tzBuf)) ? tzBuf : getenv("TZ");
   bool tzOk = tz && *tz && strlen(tz) < 64;
   for (const char *c = tz; tzOk && *c; ++c)
     tzOk = isalnum(static_cast<unsigned char>(*c)) || strchr(",.:/+-", *c);
