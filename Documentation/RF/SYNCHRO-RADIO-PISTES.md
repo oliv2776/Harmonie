@@ -274,3 +274,16 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - Validé le 2026-12-04 au soir : image perso envoyée depuis le panneau et affichée sur la télécommande.
 
 **Fond d'écran choisi dans le panneau (v0.7.10) :** avant, l'image n'était jamais envoyée. Seul le changement de clé vers une image déjà présente sur la télécommande fonctionnait. Maintenant, `appliquer` donne au fond la clé `f<8 hex>.png` et met `UserImages = [clé]` et `BackgroundImage = clé`. Le hub sert les deux PNG sous UserImageBucketUri : 240 × 320, et `_small` en 60 × 80. UserImages ne garde que l'image servie, car une valeur sans image fige la synchro (voir le blocage à 84 %).
+
+## Infrarouge : premier code accepté (2026-12-04 au soir)
+
+- Banc (Tools/ESP32Controller) par USB, LED IR sur GPIO26 via une résistance de 220 Ω, sans transistor : la télé Sony s'allume.
+  - Le premier montage, avec un transistor NPN et une LED visible en parallèle de la LED IR, n'émettait rien.
+  - En parallèle, la LED IR (environ 1,2 V) prend tout le courant ; le montage est à refaire pour gagner de la portée.
+- Code PowerOn de la Sony TV pris dans le lot : `KeyCode "G:Sony 12 Bit:()(0x750)():3"`, `ProtocolId` 1.
+- ProtocolList Id 1 : porteuse 40 kHz, en-tête marque 2400 µs.
+  - Chaque bit : espace 600 µs, puis marque de 600 µs (0) ou 1200 µs (1).
+  - Les bits sont émis dans l'ordre du KeyCode, bit de poids fort d'abord.
+  - Trame de 45 ms (TotalLength), répétée (le `:3` du KeyCode).
+- Commande série du banc : `IR_SEND_RAW,40,<durées>`.
+- Reste à faire : décoder les KeyCode et la ProtocolList dans le hub ESPHome (remote_transmitter, GPIO26), puis émettre l'IR au démarrage des activités.
