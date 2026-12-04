@@ -109,6 +109,19 @@ renvoi de la fenêtre si l'accusé ne porte pas son numéro (événement `HOT_FE
 => Ni la taille décompressée ni la durée d'envoi ne sont en cause (avec les fenêtres numérotées).
 Le blocage à 48 % vient du CHANGEMENT DE DEVICELIST (contenu ou traitement côté télécommande).
 
+### CAUSE TROUVÉE (01:29) : le retrait des `null`
+
+| Essai (DeviceList seule modifiée sauf mention) | Résultat |
+|---|---|
+| DeviceList sans null (comme avant), UTF-8 ou ASCII | bloqué à 48 %, plus aucune requête après la DeviceList |
+| ActivityList 41 Ko décompressés, DeviceList en 304 | RÉUSSI |
+| **DeviceList AVEC ses 627 null (comme l'USB)** | **RÉUSSI** (198 trames, config_success) |
+
+`hubpush.preparer` retirait les membres `null` (`_sans_null`, commit 0828654, ajouté quand le
+transfert radio était encore cassé). Sans eux, une tâche de synchro de la télécommande meurt
+sans le signaler et sync.lua l'attend indéfiniment (boucle sans délai) → 48 % figé.
+Correctif : les ressources partent telles quelles, `null` compris.
+
 ## Pistes restantes
 
 - Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection
