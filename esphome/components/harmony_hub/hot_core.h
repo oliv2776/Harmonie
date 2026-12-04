@@ -39,7 +39,11 @@ static SemaphoreHandle_t resMutex = nullptr;
 #include <ctype.h>
 #include "resource_core.h"
 
-static constexpr size_t HOT_MAX = 1536;
+// Objet entrant (compresse). La telecommande envoie des ressources entieres par
+// proxy.resource?put (Settings quand on change un reglage sur la telecommande) : a 1,5 Ko,
+// l'objet etait abandonne en silence et la telecommande restait sur « Enregistrement des
+// modifications sur votre hub Harmony ».
+static constexpr size_t HOT_MAX = 16384;
 static uint8_t hotBuf[HOT_MAX];
 static size_t hotLong = 0;
 static bool hotEnCours = false;
@@ -53,7 +57,7 @@ static uint32_t hotVersionConfig = 100;
 static void hotVersionInit() { hotVersionConfig = 1000 + (esp_random() % 1000000); }
 // HARMONIE_DISCOVERY_URI : defini dans provision_core.h (forme enregistree par la telecommande).
 static uint8_t hotSeqDistant = 0;
-static uint8_t hotJson[2048];
+static uint8_t hotJson[32768];   // JSON decompresse (meme raison que HOT_MAX)
 static void hotEmettreIR(const uint8_t *b, size_t n);
 
 static void aqAjouterOctets(const uint8_t *t, uint8_t n) {
@@ -717,6 +721,7 @@ static void hotRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
     hotLong += 27;
   } else {
     hotEnCours = false;
+    Serial.println(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"objet entrant trop long\"}"));
     return;
   }
   if (h & 0x10) {

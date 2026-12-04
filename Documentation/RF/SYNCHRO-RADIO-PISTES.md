@@ -225,3 +225,9 @@ Si tout est égal, il répond 304, sinon il appelle `handleProvision`. Or le `di
 **Correction :** `provision_core.h` envoie `HARMONIE_DISCOVERY_URI`, la forme normalisée. La normalisation étant idempotente, l'appairage n'est pas changé. La synchro et l'envoi de configuration ne sont pas touchés.
 
 **Outil :** `luadis.py`, désassembleur de bytecode Lua 5.1, écrit pour lire account.lua.
+
+## 2026-12-04 — Réglage modifié sur la télécommande : « Enregistrement des modifications… » bloqué
+
+Quand on change un réglage sur la télécommande (ex. délai de mise en veille), elle envoie toute sa ressource Settings au hub par `proxy.resource?put` (harmony.lua putResource) et affiche `SAVE_PUT_RESOURCE` jusqu'à la réponse. Le hub abandonnait en silence tout objet entrant de plus de 1,5 Ko compressés (HOT_MAX) ou 2 Ko décompressés (hotJson), sans répondre. Tampons portés à 16 Ko / 32 Ko (RAM statique du banc : 107 Ko sur 327). Les lignes HOT_ERREUR (niveau WARN), HUB_CMD et HUB_PROVISION (niveau INFO, tronquées) apparaissent maintenant dans le journal ESPHome sans passer en DEBUG. Hypothèse non encore vérifiée sur la télécommande.
+
+Piste suivante : l'écran ne se met plus en veille sur le socle. init.lua refuse la mise en veille tant que `autoProvisionTimerInterval`, `syncType` ou `firmwareCheckInProgress` est actif. Après le 304 de getProvisionInfo, la télécommande lance `setup.firmware?check` (luaworks softwareupdate, qui envoie `hot.1.proxy.resource?get` sus://… et `hot.1.setup.firmware?check` au hub) : à vérifier dans le journal.

@@ -34,7 +34,16 @@ class LogPrint : public Print {
   size_t write(uint8_t c) override {
     if (c == '\n') {
       buf_[n_] = 0;
-      ESP_LOGD(TAG, "%s", buf_);
+      // Erreurs et requetes de la telecommande visibles au niveau INFO (diagnostic sans
+      // passer tout le journal en DEBUG, qui ralentit la boucle). Requetes tronquees.
+      if (strstr(buf_, "HOT_ERREUR")) {
+        ESP_LOGW(TAG, "%.300s", buf_);
+      } else if (strncmp(buf_, "{\"event\":\"HUB_CMD\"", 18) == 0 ||
+                 strncmp(buf_, "{\"event\":\"HUB_PROVISION\"", 24) == 0) {
+        ESP_LOGI(TAG, "%.200s", buf_);
+      } else {
+        ESP_LOGD(TAG, "%s", buf_);
+      }
       n_ = 0;
     } else if (c != '\r' && n_ < sizeof(buf_) - 1) {
       buf_[n_++] = c;
