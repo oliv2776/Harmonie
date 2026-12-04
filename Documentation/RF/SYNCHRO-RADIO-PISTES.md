@@ -149,6 +149,15 @@ Suspect : une ressource de plus de 65 536 octets décompressés fait échouer le
   JSON donne un fond noir. Corrigé : resource_core.h sert les `.png` en JSON + PNG brut ; hubpush
   transmet le PNG décodé. Vérifié : fond de test affiché.
 
+### Appareil réduit dans la DeviceList (2026-12-04, 10 h)
+
+Synchro depuis Home Assistant figée à 48 % : l'intégration ajoutait l'appareil HA « Salon » à la
+DeviceList avec 4 champs seulement. Même effet que les null : la télécommande abandonne la
+DeviceList sans rien dire. Correctif (intégration 0.4.1) : les appareils HA ne vont plus sur la
+télécommande ; un nouvel appareil IR est une copie complète d'un appareil du lot.
+Autre piège : le hub ESPHome garde les ressources en RAM — après un flash ou un redémarrage,
+relancer « Synchroniser » dans le panneau avant de synchroniser la télécommande.
+
 ## Pistes restantes
 
 - Trouver le délai d'environ 1,5 s côté télécommande (thread radio, pilote RF, détection

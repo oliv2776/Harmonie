@@ -175,17 +175,35 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
         # le prochain identifiant doit dépasser TOUS ceux du lot d'origine
         tous = [x.get("Device", {}).get("Id-") for x in lot_liste(lot, "DeviceList", "DevicesWithFeatures")]
         suivant = max([x for x in tous if isinstance(x, int)] or [PREMIER_ID_APPAREIL - 1]) + 1
+        # Nouvel appareil : COPIE COMPLÈTE d'un appareil du lot, comme pour les activités. Un appareil
+        # réduit à quelques champs fait abandonner en silence le traitement de la DeviceList par la
+        # télécommande (synchro figée à 48 %, vu le 2026-12-04). Les appareils Home Assistant
+        # (type « ha ») ne vont pas sur la télécommande : Home Assistant les pilote (activites.py).
+        modele = next((x for x in dl["DevicesWithFeatures"] if x.get("Commands")), None)
         for d in cfg.get("devices", []):
-            if isinstance(d.get("origin_id"), int):
+            if isinstance(d.get("origin_id"), int) or d.get("type") == "ha" or modele is None:
                 continue
-            restants.append({
-                "Commands": [{"Name": c["name"], "KeyCode": c.get("keycode", ""), "IsLearned": False}
-                             for c in d.get("commands", []) if c.get("name")],
-                "Device": {"Name": d.get("name") or f"{d.get('maker', '')} {d.get('model', '')}".strip(),
-                           "Manufacturer": d.get("maker", ""), "ModelNumber": d.get("model", ""),
-                           "Id-": suivant},
-                "DeviceFeatures": [],
-            })
+            clone = copy.deepcopy(modele)
+            dev = clone["Device"]
+            dev["Name"] = d.get("name") or f"{d.get('maker', '')} {d.get('model', '')}".strip()
+            dev["Manufacturer"] = d.get("maker", "")
+            dev["ModelNumber"] = d.get("model", "")
+            dev["Id-"] = suivant
+            if "ContentProfileKey" in dev:
+                dev["ContentProfileKey"] = suivant
+            ms = _maintenant_ms()
+            if "DeviceAddedDate" in dev:
+                dev["DeviceAddedDate"] = f"/Date({ms}+0000)/"
+            gabarit = modele["Commands"][0]
+            cmds = []
+            for c in d.get("commands", []):
+                if c.get("name"):
+                    cmd = copy.deepcopy(gabarit)
+                    cmd.update({"Name": c["name"], "KeyCode": c.get("keycode", ""), "IsLearned": False,
+                                "CommandTypeId": c["name"]})
+                    cmds.append(cmd)
+            clone["Commands"] = cmds
+            restants.append(clone)
             suivant += 1
         dl["DevicesWithFeatures"] = restants
 
