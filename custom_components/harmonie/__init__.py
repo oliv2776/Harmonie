@@ -295,7 +295,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     state["annuler_reglages"] = hass.bus.async_listen("esphome.harmonie_reglages", _reglages_telecommande)
 
-    activites = Activites(hass, lambda: state["data"], _ids)
+    def _lot_applique() -> dict | None:
+        """Lot tel qu'envoyé à la télécommande (rôles, codes IR), recalculé si la config change."""
+        if not state.get("lot"):
+            return None
+        cle = (id(state["lot"]), id(state["data"]))
+        if state.get("lot_applique_cle") != cle:
+            state["lot_applique"] = lotmod.appliquer(state["lot"], state["data"], {})
+            state["lot_applique_cle"] = cle
+        return state["lot_applique"]
+
+    async def _emettre_ir(khz: int, durees: list[int]) -> None:
+        noms = [n for n in hass.services.async_services().get("esphome", {}) if n.endswith("_ir_brut")]
+        if not noms:
+            raise ValueError("action ir_brut absente : mettre à jour le hub ESPHome (harmony-hub.yaml)")
+        await hass.services.async_call("esphome", noms[0], {"khz": khz, "durees": durees}, blocking=True)
+
+    activites = Activites(hass, lambda: state["data"], _ids, _lot_applique, _emettre_ir)
     state["activites"] = activites
     activites.demarrer()
 

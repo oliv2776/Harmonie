@@ -315,6 +315,22 @@ void HarmonyHub::send_ir_(const IrMsg &m) {
   call.perform();
 }
 
+void HarmonyHub::emettre_ir(int khz, const std::vector<int32_t> &durees) {
+  if (!tx_ || durees.empty() || durees.size() > 400 || khz < 20 || khz > 60) {
+    ESP_LOGW(TAG, "IR refuse (%u durees, %d kHz)", static_cast<unsigned>(durees.size()), khz);
+    return;
+  }
+  auto call = tx_->transmit();
+  auto *data = call.get_data();
+  data->set_carrier_frequency(static_cast<uint32_t>(khz) * 1000u);
+  for (size_t i = 0; i < durees.size(); ++i) {
+    const uint32_t us = durees[i] > 0 ? static_cast<uint32_t>(durees[i]) : 1u;
+    if (i % 2 == 0) data->mark(us); else data->space(us);
+  }
+  call.perform();
+  ESP_LOGI(TAG, "IR emis : %u durees a %d kHz", static_cast<unsigned>(durees.size()), khz);
+}
+
 void HarmonyHub::test_ir() {
   // trame NEC 0x00FF / 0x00 (neutre) : sert a voir la LED a la camera et le recepteur local
   IrMsg m{};

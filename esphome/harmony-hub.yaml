@@ -38,6 +38,11 @@ api:
       variables: {nom: string}
       then:
         - lambda: 'id(hub)->ressource_fin(nom);'
+    # infrarouge des activites et des touches (codes Harmony traduits par Home Assistant)
+    - action: ir_brut
+      variables: {khz: int, durees: "int[]"}
+      then:
+        - lambda: 'id(hub)->emettre_ir(khz, durees);'
     - action: ressources_effacer
       then:
         - lambda: 'id(hub)->ressources_effacer();'

@@ -287,3 +287,15 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Trame de 45 ms (TotalLength), répétée (le `:3` du KeyCode).
 - Commande série du banc : `IR_SEND_RAW,40,<durées>`.
 - Reste à faire : décoder les KeyCode et la ProtocolList dans le hub ESPHome (remote_transmitter, GPIO26), puis émettre l'IR au démarrage des activités.
+
+**Activités IR jouées par Home Assistant (v0.8.0) :**
+- En mode hub (prefMgr.mode 3), la télécommande n'émet pas l'IR d'une activité. Elle envoie `harmony.activityengine?runactivity` (rule start / end) au hub, qui doit tout faire, comme le hub Logitech. Vu le 2026-12-04 : la télé ne s'allumait pas.
+- L'irsender de la télécommande (`/rf/hot/1/ir/ir_send`) ne sert qu'aux appareils pilotés directement. Il n'a jamais été vu dans nos captures.
+- `ir.py` reconstruit chaque séquence à partir du lot appliqué :
+  - extinction des appareils qui ne servent plus ;
+  - PowerOn, ou PowerToggle pour l'ampli, dans l'ordre PowerOnOrder ;
+  - attente du PowerOnDelay, puis entrées (SelectedInput → InputFeature.Inputs) ;
+  - les IRDelayAction sont respectées.
+- Les touches physiques suivent l'ActivityButtonMap ; les touches d'écran d'un appareil passent par `touche()`.
+- Signal : `KeyCode` « G:<proto>:(début)(répété)(fin):n » + ProtocolList, envoyé au hub par l'action ESPHome `ir_brut` (khz, durees int[]).
+- Les appareils allumés sont supposés connus par HA : au démarrage, rien n'est supposé allumé. Avec un appareil à bascule (ampli PowerToggle), un mauvais état inverse l'allumage.

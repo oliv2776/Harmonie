@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -41,6 +42,8 @@ class HarmonyHub : public Component {
   bool ressource_fin(const std::string &nom);
   void ressources_effacer();
   void test_ir();
+  // signal IR calcule par Home Assistant (codes Harmony) : marque, silence, marque... en us
+  void emettre_ir(int khz, const std::vector<int32_t> &durees);
 
   // appelees depuis la tache radio (via file d'attente, jamais directement)
   struct IrMsg {

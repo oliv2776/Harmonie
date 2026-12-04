@@ -17,6 +17,7 @@ Au démarrage de Home Assistant, l'activité en cours est seulement mémorisée,
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -25,6 +26,8 @@ from typing import Any, Callable
 from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+
+from . import ir
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -223,8 +226,13 @@ def plan(cfg: dict, ancienne: str | None, nouvelle: str | None,
 class Activites:
     """Suit le capteur du hub et joue les étapes Home Assistant des activités."""
 
-    def __init__(self, hass: HomeAssistant, config: Callable[[], dict], ids: Callable[[], dict]) -> None:
+    def __init__(self, hass: HomeAssistant, config: Callable[[], dict], ids: Callable[[], dict],
+                 lot: Callable[[], dict | None] | None = None, emettre_ir: Callable | None = None) -> None:
         self.hass = hass
+        self._lot = lot              # lot tel qu'envoyé à la télécommande (codes IR, rôles)
+        self._emettre_ir = emettre_ir    # coroutine (khz, durées) → action ESPHome du hub
+        self._allumes_ir: set = set()    # appareils IR supposés allumés (Id- du lot)
+        self._verrou_ir = asyncio.Lock()
         self._config = config        # configuration du panneau (appareils, activités)
         self._ids = ids              # Id- télécommande (chaîne) → id d'activité du panneau
         self._courante: str | None = None    # Id- de l'activité en cours (None = aucune / inconnue)
@@ -274,11 +282,23 @@ class Activites:
         self.hass.bus.async_fire(EVENEMENT_TOUCHE, {"appareil": (appareil or {}).get("name"),
                                                     "commande": commande, **infos})
         if appareil is None or commande is None:
+            # touche physique d'une activité du lot : carte ActivityButtonMap → code IR
+            data = infos.get("data") or {}
+            lot = self._lot() if self._lot else None
+            if (lot and data.get("deviceId") is None and data.get("buttonKey") is not None
+                    and re.search(r"control\.button\?(press|hold|fire)$", str(infos.get("cmd", "")))):
+                cible = ir.touche_activite(lot, self._courante, str(data["buttonKey"]))
+                if cible:
+                    self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])]))
+                    return
             _LOGGER.info("Commande de la télécommande non reconnue : %s", etat.state)
             return
         a = appel_service(appareil, commande)
         if a:
             self.hass.async_create_task(self._appeler([a]))
+        elif appareil.get("origin_id") is not None:
+            # appareil infrarouge du lot : le hub émet le code Harmony de la commande
+            self.hass.async_create_task(self._jouer_ir([("ir", appareil["origin_id"], commande)]))
 
     @callback
     def _changement(self, event: Event) -> None:
@@ -309,6 +329,35 @@ class Activites:
         if not hasattr(self, "_laisses"):
             self._laisses: set = set()
         await self._appeler(plan(self._config(), av, ap, self._laisses))
+        lot = self._lot() if self._lot else None
+        if lot:
+            await self._jouer_ir(ir.sequence_activite(lot, nouvelle, self._allumes_ir))
+
+    async def _jouer_ir(self, etapes: list[tuple]) -> None:
+        """Émet une suite d'étapes IR (codes du lot) ; une seule suite à la fois."""
+        lot = self._lot() if self._lot else None
+        if not etapes or not lot or not self._emettre_ir:
+            return
+        async with self._verrou_ir:
+            protos, apps = ir.protocoles(lot), ir.appareils_ir(lot)
+            for e in etapes:
+                if e[0] == "pause":
+                    await asyncio.sleep(e[1] / 1000)
+                    continue
+                _, dev, nom = e
+                kc = (apps.get(dev) or {}).get("commandes", {}).get(nom)
+                sig = ir.encoder(kc, protos) if kc else None
+                if sig is None:
+                    _LOGGER.warning("Code IR introuvable : %s / %s", (apps.get(dev) or {}).get("nom", dev), nom)
+                    continue
+                try:
+                    await self._emettre_ir(*sig)
+                except Exception as err:  # noqa: BLE001 - hub absent : on continue
+                    _LOGGER.warning("Émission IR %s impossible : %s", nom, err)
+                    return
+                _LOGGER.debug("IR %s / %s", apps[dev]["nom"], nom)
+                # l'action ESPHome rend la main avant la fin de l'émission
+                await asyncio.sleep(sum(sig[1]) / 1e6 + 0.12)
 
     async def _appeler(self, appels: list[tuple[str, str, dict]]) -> None:
         for domaine, service, data in appels:
