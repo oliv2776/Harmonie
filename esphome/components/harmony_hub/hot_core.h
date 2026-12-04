@@ -687,6 +687,9 @@ static void hotFinTrame() {
     return;
   }
   hotEnCours = false;
+  // La reponse doit accuser le numero de la DERNIERE fenetre recue (celui de l'en-tete 0x20
+  // pour un objet d'une seule fenetre, comme avant).
+  hotSeqDistant = hotSeqFen;
   hotTraiterObjet();
 }
 

@@ -240,3 +240,5 @@ Correction (hot_core.h) :
 - une trame 0x40 reçue pendant une réception incomplète (et hors attente d'accusé côté émission) est traitée comme un début de fenêtre : varint ack, varint position, puis données.
 
 Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le même chemin qu'avant. Journal `HOT_FENETRE_RECUE` au niveau INFO.
+
+**Suite :** avec les accusés, les fenêtres 1 et 2 passent (`HOT_FENETRE_RECUE` seq s puis s+1), mais la télécommande recommence quand même tout l'envoi, sans doute parce qu'elle ne reconnaît pas la réponse du hub. Chaque fenêtre porte son propre numéro (0x20|s, 0x40|s+1, 0x40|s+2), et le champ ack de la réponse reprenait celui de l'en-tête (s). Il reprend désormais le numéro de la dernière fenêtre. `HUB_RES` des put est visible au niveau INFO.
