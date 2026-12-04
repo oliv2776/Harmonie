@@ -1,9 +1,16 @@
 # Câblage du hub DIY (ESP32 + nRF24L01 + IR)
 
-Schéma : [`images/cablage-esp32.png`](images/cablage-esp32.png)
+![Schéma de câblage du hub](../images/hub-cablage.svg)
 
-Toutes les broches correspondent au firmware `Tools/ESP32Controller/src/main.cpp`
-(cible `esp32dev`).
+Les broches sont celles de `esphome/harmony-hub.yaml` (hub ESPHome) et du contrôleur de banc
+`Tools/ESP32Controller` (cible `esp32dev`). L'ancien schéma
+[`images/cablage-esp32.png`](images/cablage-esp32.png) est conservé pour mémoire.
+
+## Matériel
+- ESP32 DevKit (ESP32-WROOM-32, carte `esp32dev`), alimenté par USB ;
+- module nRF24L01+ PA/LNA (antenne externe) + condensateur électrolytique 47–100 µF ;
+- LED infrarouge 940 nm, transistor NPN 2N2222 ou BC337, résistances 220 Ω et 33 Ω ;
+- facultatif, banc PlatformIO seulement : récepteur VS1838B.
 
 ## Tableau des connexions
 
@@ -20,7 +27,7 @@ Toutes les broches correspondent au firmware `Tools/ESP32Controller/src/main.cpp
 | MISO | GPIO19 | données depuis le module |
 | IRQ | *(non connecté)* | non utilisé par le firmware |
 
-### VS1838B (récepteur infrarouge)
+### VS1838B (récepteur infrarouge, facultatif — banc PlatformIO seulement)
 
 | Broche | ESP32 | Remarque |
 |---|---|---|
@@ -48,8 +55,7 @@ directement sur un GPIO** : il ne peut pas fournir le courant nécessaire.
 - **Vérifier la sérigraphie** de la carte : les numéros de GPIO varient selon
   le modèle d'ESP32 (certaines cartes n'exposent pas les mêmes broches).
 - La broche **IRQ** du nRF24 n'est pas utilisée : inutile de la câbler.
-- Le firmware est en **réception seule** côté RF : il n'appaire rien et
-  n'envoie aucune donnée à une télécommande.
+- Le hub ESPHome n'utilise pas de récepteur IR : il n'est câblé que sur le banc PlatformIO.
 
 ## Mise en service
 

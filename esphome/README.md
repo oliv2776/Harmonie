@@ -1,5 +1,9 @@
 # Hub Harmony DIY — intégration ESPHome / Home Assistant
 
+![Schéma de câblage](../Documentation/images/hub-cablage.svg)
+
+Câblage détaillé : [`Documentation/RF/CABLAGE.md`](../Documentation/RF/CABLAGE.md).
+
 Le hub (ESP32 + nRF24L01+ + LED IR) devient un appareil ESPHome : il apparaît
 tout seul dans Home Assistant (module ESPHome), sans logiciel sur le Mac ni broker MQTT.
 
@@ -13,6 +17,9 @@ tout seul dans Home Assistant (module ESPHome), sans logiciel sur le Mac ni brok
 | Touche | événement | se déclenche à chaque touche (type `touche`) |
 | Réappairer la télécommande | bouton | efface la liaison et rouvre l'appairage |
 | Tester l'émetteur IR | bouton | émet une trame NEC de test |
+| Activité en cours | texte | Id- de l'activité lancée depuis la télécommande, ou « aucune » |
+| Commande reçue | texte | dernier appui transmis par la télécommande (`n|brut:<hex>`), décodé par l'intégration |
+| Redémarrer le hub | bouton | redémarre l'ESP32 (les ressources, gardées en RAM, sont à resynchroniser) |
 
 ## Installation
 1. Copier `secrets.example.yaml` en `secrets.yaml` (ignoré par git) et le remplir : le Wi-Fi
@@ -46,17 +53,22 @@ configuration de la télécommande (un « appareil fantôme » : par exemple un 
 inutilisé dont chaque touche sert de déclencheur). Voir la section limites.
 
 ## État et limites (honnêtes)
-- **Compilé, pas encore flashé** : le firmware ESPHome se construit (ESPHome 2026.11, RAM 38 %,
-  flash 48 %). Le même code radio tourne sur le contrôleur PlatformIO `Tools/ESP32Controller`,
-  lui testé sur la télécommande (appairage, mode hub, synchro radio).
-- La logique radio (appairage Unifying, protocole HOT, ressources) est écrite **une seule fois**,
-  dans `components/harmony_hub/`. Le contrôleur PlatformIO l'inclut depuis ici.
-- **Synchro radio** : ActivityList, Settings, Context… passent (renommage d'activité et format
-  d'heure vérifiés). **Problème ouvert** : quand DeviceList ou MapList changent, la télécommande
-  télécharge tout puis échoue à redémarrer son moteur (« unable to restart harmony engine ») et
-  garde l'ancienne configuration. Ces changements passent encore par l'USB (Harmony Full).
-- Émission IR : toujours non validée côté matériel (voir `Documentation/RF/PROTOCOLE-HOT.md`).
-- Sens Home Assistant → écran de la télécommande : non étudié.
+Vérifié sur la télécommande réelle (Harmony Ultimate One, firmware 4.15.330), décembre 2026 :
+- **Firmware ESPHome flashé et en service** ; mises à jour sans fil (OTA) depuis le Device Builder.
+- **Synchro radio complète** depuis le panneau Home Assistant : activités, appareils, touches
+  (MapList de 73,8 Ko : pas de limite à 64 Ko), fond d'écran, icônes.
+- **Activités** : lancement et arrêt depuis la télécommande, noms des appareils pendant le
+  démarrage, écran de l'activité, retour à l'accueil après « Off ».
+- **Appareils Home Assistant** pilotés depuis la télécommande : touches d'écran (dont les
+  couleurs d'une lumière) et touches physiques (volume → luminosité).
+
+Limites :
+- **Ressources en RAM** : après un redémarrage du hub (ou une ouverture du port USB, qui le
+  réinitialise), cliquer « Synchroniser » dans le panneau Harmonie.
+- **Émission IR des appareils IR** (TV, ampli…) par le hub : pas encore faite.
+- Le statedigest répond « 304 » (évite le « conflit de comptes ») : la télécommande ne se
+  synchronise plus d'elle-même, seulement par *Paramètres → Synchroniser*.
+- Le menu domotique natif de la télécommande (`AutomationConfig`) n'est pas géré.
 
 ## Mode hub : réponse à `getProvisionInfo`
 
@@ -70,4 +82,4 @@ Valeurs réglables : `HARMONIE_ACCOUNT_ID`, `HARMONIE_REMOTE_ID`, `HARMONIE_EMAI
 `HARMONIE_DISCOVERY_SERVER`, `HARMONIE_SUS_CHANNEL`, `HARMONIE_LANGUAGE` (sans guillemet ni antislash).
 
 Test hôte (sans ESP32) : `cd esphome/tests && g++ -std=c++11 -o /tmp/tp test_provision.cpp && /tmp/tp`.
-Mode hub vérifié sur la télécommande avec le contrôleur PlatformIO ; firmware ESPHome compilé, pas encore flashé.
+Mode hub vérifié sur la télécommande, avec le firmware ESPHome comme avec le contrôleur PlatformIO.

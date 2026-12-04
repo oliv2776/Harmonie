@@ -134,9 +134,26 @@ class HarmoniePanel extends HTMLElement {
   // ----- Activités : nom, type (donc icône), séquence d'étapes appareil + commande
   _activities() {
     const c = this._cfg, sel = c.activities.find(a => a.id === this._sel);
-    const grid = h("div", { class: "grid" }, ...c.activities.map(a =>
-      h("button", { class: "tile" + (a === sel ? " sel" : ""), onclick: () => { this._sel = a.id; this._render(); } },
-        h("span", { class: "ico" }, this._actIcon(a, 46)), h("b", {}, a.name), h("small", {}, a.steps.length + " étape(s)"))),
+    // Glisser-déposer une tuile pour changer l'ordre (= ordre sur la télécommande)
+    const tile = a => {
+      const t = h("button", { class: "tile" + (a === sel ? " sel" : ""), draggable: "true", title: "Glisser pour réordonner",
+        onclick: () => { this._sel = a.id; this._render(); } },
+        h("span", { class: "ico" }, this._actIcon(a, 46)), h("b", {}, a.name), h("small", {}, a.steps.length + " étape(s)"));
+      t.addEventListener("dragstart", e => { this._drag = a; t.classList.add("drag"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", a.id); });
+      t.addEventListener("dragend", () => { this._drag = null; t.classList.remove("drag"); });
+      t.addEventListener("dragover", e => { if (this._drag && this._drag !== a) { e.preventDefault(); t.classList.add("over"); } });
+      t.addEventListener("dragleave", () => t.classList.remove("over"));
+      t.addEventListener("drop", e => {
+        e.preventDefault(); t.classList.remove("over");
+        const l = this._cfg.activities, d = this._drag; this._drag = null;
+        if (!d || d === a) return;
+        l.splice(l.indexOf(d), 1); const r = t.getBoundingClientRect();
+        l.splice(l.indexOf(a) + (e.clientX > r.left + r.width / 2 ? 1 : 0), 0, d);
+        this._save();
+      });
+      return t;
+    };
+    const grid = h("div", { class: "grid" }, ...c.activities.map(tile),
       h("button", { class: "tile", onclick: () => this._newActivity() }, h("span", { class: "ico alt" }, icon("lamp")), h("b", {}, "Ajouter une activité")));
     return h("div", { class: "split" }, grid, sel ? this._actEditor(sel) : h("p", { class: "mut" }, "Choisis une activité."), this._wiz ? this._wizard() : null);
   }
@@ -344,6 +361,7 @@ class HarmoniePanel extends HTMLElement {
         cb.checked = !!a.keep_on; cb.addEventListener("change", () => { a.keep_on = cb.checked; this._save(); }); return cb; })(),
         h("span", {}, "Laisser ses appareils Home Assistant allumés quand je lance une autre activité (« Off » les éteint)")),
       h("h3", {}, "Ordre sur la télécommande"),
+      h("p", { class: "mut" }, "Glisse les tuiles des activités pour les réordonner (ou utilise ces boutons, par exemple sur téléphone)."),
       h("div", { class: "inl" },
         h("button", { "aria-label": "Avancer l'activité", onclick: () => this._moveAct(a, -1) }, "← Avancer"),
         h("span", { class: "mut" }, "Position " + (this._cfg.activities.indexOf(a) + 1) + " / " + this._cfg.activities.length),
@@ -745,7 +763,7 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .pl{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px}.pi{text-align:left;background:none;border:0;border-bottom:1px solid var(--divider-color);padding:10px 12px;min-height:44px;color:inherit;cursor:pointer}.pi:hover{background:var(--secondary-background-color)}
 .igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:360px;overflow:auto}.ib{background:var(--secondary-background-color);border:2px solid transparent;border-radius:10px;padding:4px;cursor:pointer;min-height:52px}.ib.on{border-color:var(--primary-color)}.oi{border-radius:10px;background:#fff;padding:3px;box-sizing:border-box}.ico:has(img){background:none}.ib img{background:#fff;border-radius:8px}.dcol{flex:1;min-width:300px}.dhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.dhead h2{margin:0;font-size:18px}.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}.dcard{display:flex;flex-direction:column;gap:12px;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:16px;padding:16px}.dtop{display:flex;gap:12px;align-items:center}.dn{flex:1;font-weight:700;font-size:16px;border:0;border-bottom:1px solid transparent;border-radius:0;background:transparent;height:36px;padding:0 2px}.dn:hover,.dn:focus{border-bottom-color:var(--divider-color);outline:0}.bds{display:flex;gap:6px;flex-wrap:wrap}.bd{font-size:12px;background:var(--secondary-background-color);color:var(--secondary-text-color);border-radius:99px;padding:3px 10px}.bd.live{background:#E6F4EA;color:#1E6B34}.dfoot{display:flex;justify-content:space-between;align-items:center;gap:8px}.dname{flex:1;font-weight:700;font-size:16px}.sec:disabled{opacity:.45;cursor:not-allowed}.sec{background:none;border:1px solid var(--divider-color);border-radius:10px;height:40px;padding:0 14px;color:inherit;cursor:pointer}.kc{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--divider-color);border-radius:99px;background:none;padding:0 14px;min-height:40px;color:inherit;cursor:pointer}.chip.on{background:var(--primary-color);color:#fff;border-color:transparent}.hal{max-height:400px;overflow:auto;border:1px solid var(--divider-color);border-radius:9px;padding:0 12px}.hal h4{margin:12px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color)}.hal .chk small{margin-left:auto}
-.lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=range]{padding:0}.lcc{flex:2;min-width:240px;display:flex;flex-direction:column;gap:8px}.sws{display:flex;gap:8px;flex-wrap:wrap}.sw{width:40px;height:40px;min-height:40px;border-radius:50%;border:2px solid var(--divider-color);padding:0;cursor:pointer;color:var(--secondary-text-color);background:var(--card-background-color)}.sw.on{outline:3px solid var(--primary-color);outline-offset:2px}.sw.oth{background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);padding:0;border-radius:50%}
+.tile.drag{opacity:.4}.tile.over{outline:2px dashed var(--primary-color);outline-offset:2px}.tile[draggable=true]{cursor:grab}.lc{flex-basis:100%;display:flex;gap:18px;flex-wrap:wrap;padding:6px 0 10px}.lc label{flex:1;min-width:160px}.lc input[type=range]{padding:0}.lcc{flex:2;min-width:240px;display:flex;flex-direction:column;gap:8px}.sws{display:flex;gap:8px;flex-wrap:wrap}.sw{width:40px;height:40px;min-height:40px;border-radius:50%;border:2px solid var(--divider-color);padding:0;cursor:pointer;color:var(--secondary-text-color);background:var(--card-background-color)}.sw.on{outline:3px solid var(--primary-color);outline-offset:2px}.sw.oth{background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);padding:0;border-radius:50%}
 .add{max-width:none}.pick{display:flex;flex-direction:column;gap:12px}.pick3{display:grid;grid-template-columns:1.1fr .9fr 1.2fr;gap:16px}@media(max-width:800px){.pick3{grid-template-columns:1fr}}
 .ovl{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}.dlg{background:var(--card-background-color);color:var(--primary-text-color);border-radius:16px;width:min(1100px,100%);height:min(720px,100%);padding:20px;display:flex;flex-direction:column;gap:12px;box-shadow:0 12px 40px rgba(0,0,0,.4);overflow:hidden}.dhd{display:flex;justify-content:space-between;align-items:center}.dhd h2{margin:0;font-size:20px}.dlg-s{width:min(720px,100%);height:min(680px,100%)}.mbody{flex:1;overflow:auto;min-height:0}.mb{display:flex;flex-direction:column;gap:12px}
 .mstep{display:flex;justify-content:space-between;align-items:center}.dots{display:flex;gap:6px}.dots span{width:9px;height:9px;border-radius:50%;background:var(--divider-color)}.dots .done{background:var(--secondary-text-color)}.dots .on{background:var(--primary-color);transform:scale(1.25)}

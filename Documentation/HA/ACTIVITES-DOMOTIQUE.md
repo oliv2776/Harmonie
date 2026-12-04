@@ -7,7 +7,7 @@
    ou `aucune` à l'arrêt.
 3. L'intégration `harmonie` (`activites.py`) suit ce capteur. À chaque changement :
    - elle éteint les appareils Home Assistant de l'activité précédente qui ne servent pas dans
-     la nouvelle (commande « Éteindre » de l'appareil) ;
+     la nouvelle (commande « Éteindre » de l'appareil), sauf option « laisser allumé » ;
    - elle joue les étapes Home Assistant de la nouvelle activité, dans l'ordre (luminosité,
      température de couleur ou couleur RVB pour une lumière) ;
    - elle émet l'événement `harmonie_activite` (`activite_id`, `nom`, `action` =
@@ -20,29 +20,46 @@ dans `.storage/harmonie.ids`. Une activité créée dans le panneau n'est reconn
 synchronisation de la télécommande.
 
 ## Fin d'activité (hub → télécommande)
-À la fin d'un démarrage ou d'une extinction, le hub envoie de lui-même la notification
-`harmony.engine?startActivityFinished` (objet HOT type 9 sans bit 0x80, JSON hbus
-`{"i":n,"n":"…","d":{"errorCode":"200","errorString":"OK","result":"activityId=X:errorCode=200:errorString=OK"}}`).
-Sans elle la télécommande n'affiche pas l'écran de l'activité et ne revient pas à l'accueil
-après « Off » (luadraws/hops/launcher.lua, activityFinishedUiCallback ; network/hbus.lua, notifyAll).
+Pendant un démarrage, le hub envoie `harmony.engine?startActivity` (un par appareil de
+l'activité, `result = deviceId=<id>:done=<n>:total=<t>` : la télécommande affiche le nom de
+chaque appareil), puis `harmony.engine?startActivityFinished` au démarrage comme à l'arrêt.
+Ce sont des objets HOT de **type 10** dont la charge est du **JSON brut, sans zlib** : le hal
+de la télécommande les passe tels quels à l'interface. Compressées, elles la figent (sablier,
+« Off » sans effet). Sans elles, l'écran de l'activité ne s'affiche pas et « Off » ne revient
+pas à l'accueil. Détails : `Documentation/RF/SYNCHRO-RADIO-PISTES.md`.
 
-## Appareils Home Assistant sur la télécommande
-Un appareil HA est envoyé comme une copie complète d'un appareil du lot, avec une carte de
-touches (MapList, DeviceButtonMap) : une touche d'écran par commande, `IndexInMenu` = ordre des
-commandes. Un appui envoie `control.button?press {deviceId, indexInMenu}` au hub, qui le publie
-dans le capteur « Commande reçue » (`n|<json>` ou `n|brut:<hex>` pour la forme compacte) ;
-l'intégration appelle le service HA et émet l'événement `harmonie_touche`.
-La MapList doit rester sous ~64 Ko : les touches sont ajoutées tant qu'elle reste < 65 300 octets.
+## Activités créées dans le panneau
+Une activité créée dans Home Assistant est copiée d'une activité existante (seule forme que la
+télécommande accepte), puis :
+- ses **rôles** (`Roles`) sont tirés de ses étapes : la télécommande y lit les appareils de
+  l'activité (noms affichés au démarrage, liste « Appareils ») ;
+- elle reçoit sa **carte de touches** « Activity<id> » (MapList) : une touche d'écran par
+  commande de ses appareils Home Assistant, plus des couleurs pour une lumière (Blanc chaud,
+  Rouge, Bleu…) ; pour une lumière, **Volume +/−** règle la luminosité et **Sourdine** bascule ;
+- son **ordre** sur la télécommande (`ActivityOrder`) suit l'ordre du panneau : glisser-déposer
+  les tuiles des activités (ou boutons « ← Avancer / Reculer → », par exemple sur téléphone).
+
+## Changement d'activité : « laisser allumé »
+Par défaut, lancer une autre activité éteint les appareils Home Assistant de la précédente qui
+ne servent pas dans la nouvelle. Case **« Laisser ses appareils Home Assistant allumés… »**
+dans l'éditeur d'une activité (`keep_on`) : ses appareils restent allumés quand on passe à une
+autre activité, et le prochain **« Off »** les éteint.
+
+## Touches de la télécommande → Home Assistant
+La télécommande envoie les appuis au hub sous forme binaire compacte (requête HOT
+« optimisée », 0 = press, 2 = release, 3 = fire ; octet de champs présents ; varints) ; le hub
+publie les appuis (pas les relâchés) dans le capteur « Commande reçue » (`n|brut:<hex>`),
+l'intégration les décode (`activites.decoder_brut`), appelle le service HA et émet l'événement
+`harmonie_touche`.
+- touche d'écran d'un appareil : `deviceId` + `indexInMenu` (ordre des commandes de l'appareil) ;
+- touche d'écran d'une activité : `indexInMenu` seul (ordre de `lot.boutons_activite`) ;
+- touche physique : `buttonKey` seul (`lot.touches_activite`).
+
+La taille des ressources n'est plus limitée à 64 Ko : une MapList de 73,8 Ko passe par radio
+(garde-fou à 256 Ko dans `lot.py`).
 
 ## Limites
 - Les étapes infrarouges ne sont pas jouées par Home Assistant : c'est le rôle du hub (à faire).
 - Au redémarrage de Home Assistant, l'activité en cours est mémorisée sans être rejouée.
 - Le menu domotique de la télécommande (`AutomationConfig`, `harmony.automation?*`) n'est pas
   encore géré.
-
-## Acquittement sur la télécommande (2026-12-04)
-
-Le hub envoie à la télécommande les notifications de progression (un nom d'appareil par
-appareil de l'activité) puis la notification de fin, au démarrage comme à l'arrêt.
-Elle affiche alors l'écran de l'activité, puis revient à l'accueil après « Off ».
-Détails du format : Documentation/RF/SYNCHRO-RADIO-PISTES.md.
