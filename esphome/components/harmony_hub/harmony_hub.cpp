@@ -5,6 +5,9 @@
 #ifdef USE_API_HOMEASSISTANT_SERVICES
 #include "esphome/components/api/api_server.h"
 #endif
+#ifdef USE_TIME_TIMEZONE
+#include "esphome/components/time/posix_tz.h"
+#endif
 
 #ifdef USE_ARDUINO
 #include <Arduino.h>
@@ -124,6 +127,47 @@ static void harmony_on_put(const char *nom, const uint8_t *json, size_t n) {
   g_reglages_pret = true;
   portEXIT_CRITICAL(&g_reglages_mux);
 }
+
+// Fuseau d'ESPHome (composant time, fourni par Home Assistant) remis en texte POSIX pour
+// la telecommande (/etc/TZ). ESPHome ne garde que la forme analysee : on la reconstruit, avec
+// des noms neutres (STD/DST) pour rester sans caractere risque dans l'echo de la telecommande.
+#ifdef USE_TIME_TIMEZONE
+static size_t tz_offset(char *o, size_t n, int32_t s) {
+  const char *signe = s < 0 ? "-" : "";
+  if (s < 0) s = -s;
+  const int h = s / 3600, m = (s / 60) % 60, sec = s % 60;
+  if (sec) return snprintf(o, n, "%s%d:%02d:%02d", signe, h, m, sec);
+  if (m) return snprintf(o, n, "%s%d:%02d", signe, h, m);
+  return snprintf(o, n, "%s%d", signe, h);
+}
+static size_t tz_regle(char *o, size_t n, const esphome::time::DSTRule &r) {
+  size_t k = 0;
+  using T = esphome::time::DSTRuleType;
+  if (r.type == T::MONTH_WEEK_DAY) k = snprintf(o, n, ",M%u.%u.%u", r.month, r.week, r.day_of_week);
+  else if (r.type == T::JULIAN_NO_LEAP) k = snprintf(o, n, ",J%u", r.day);
+  else k = snprintf(o, n, ",%u", r.day);
+  if (k < n && r.time_seconds != 7200) {
+    o[k++] = '/';
+    if (k < n) k += tz_offset(o + k, n - k, r.time_seconds);
+  }
+  return k;
+}
+static bool harmony_tz_posix(char *out, size_t n) {
+  const auto &tz = esphome::time::get_global_tz();
+  if (tz.std_offset_seconds == 0 && !tz.has_dst()) return false;   // pas encore recu (ou UTC)
+  size_t k = snprintf(out, n, "STD");
+  k += tz_offset(out + k, n - k, tz.std_offset_seconds);
+  if (tz.has_dst() && k < n) {
+    k += snprintf(out + k, n - k, "DST");
+    if (k < n) k += tz_offset(out + k, n - k, tz.dst_offset_seconds);
+    if (k < n) k += tz_regle(out + k, n - k, tz.dst_start);
+    if (k < n) k += tz_regle(out + k, n - k, tz.dst_end);
+  }
+  return k < n;
+}
+#else
+static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return false; }
+#endif
 
 #define HARMONIE_CORE_CONTEXT
 #include "unifying_core.h"

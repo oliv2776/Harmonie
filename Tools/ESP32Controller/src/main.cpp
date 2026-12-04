@@ -722,6 +722,7 @@ static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t r
 }
 static void harmony_on_cmd(const uint8_t *json, size_t n) { (void) json; (void) n; }
 static void harmony_on_brut(const uint8_t *d, size_t n) { (void) d; (void) n; }
+static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return false; }
 static void harmony_on_put(const char *nom, const uint8_t *j, size_t n) { (void) nom; (void) j; (void) n; }
 
 #define HARMONIE_CORE_CONTEXT

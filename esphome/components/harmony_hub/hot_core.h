@@ -123,6 +123,8 @@ static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z,
 // Requete brute « optimisee » 0..3 (control.button?press/hold/release/fire) : transmise a
 // l'application (Home Assistant pour ESPHome), qui en fait une action.
 static void harmony_on_brut(const uint8_t *d, size_t n);
+/// Fuseau de l'hote au format POSIX (TZ) ; faux s'il est inconnu.
+static bool harmony_tz_posix(char *out, size_t n);
 // "304" : la telecommande saute syncProvision/syncFirmware (resync.lua) ; utile quand son
 // statedigest local garde un ancien compte (« conflit de comptes »). Synchro manuelle seulement.
 #ifndef HOT_DIGEST_CODE
@@ -198,7 +200,8 @@ static const char *hotHeure() {
   if (t < 1700000000) return "{}";
   struct tm u;
   gmtime_r(&t, &u);
-  const char *tz = getenv("TZ");
+  char tzBuf[72];
+  const char *tz = harmony_tz_posix(tzBuf, sizeof(tzBuf)) ? tzBuf : getenv("TZ");
   bool tzOk = tz && *tz && strlen(tz) < 64;
   for (const char *c = tz; tzOk && *c; ++c)
     tzOk = isalnum(static_cast<unsigned char>(*c)) || strchr(",.:/+-", *c);
