@@ -50,14 +50,18 @@ class Tests(unittest.TestCase):
         P = ir.protocoles(lot(SONY12))
         self.assertEqual(ir.encoder("G:Sony 12 Bit:()(0x750)():3", P), (40, attendu))
 
-    def test_nec_avec_repetitions(self):
+    def test_nec_appui_bref(self):
         P = ir.protocoles(lot(NEC))
         khz, d = ir.encoder("G:Toshiba 32 Bit:(0x77E1C080)(Repeat)():3", P)
         self.assertEqual(khz, 38)
         self.assertEqual(d[:2], [8990, 4490])
         self.assertEqual(len(d) % 2, 1)                       # finit sur une marque
-        self.assertEqual(sum(d[:67]) + d[67], 107870)         # trame complétée à 107,87 ms
-        self.assertEqual(d.count(2230), 3)                    # 3 trames de répétition
+        self.assertEqual(len(d), 67)                          # une trame, finie sur sa marque
+        # (code)(Repeat):3 : pas de trame « maintenue » pour un appui bref (OK de l'Apple TV
+        # pris pour un appui long sinon) ; les Repeat explicites du début restent
+        self.assertEqual(d.count(2230), 0)
+        _, d2 = ir.encoder("G:Toshiba 32 Bit:(0x77E1C080_Repeat_Repeat)()():3", P)
+        self.assertEqual(d2.count(2230), 2)
 
     def test_codes_inconnus(self):
         P = ir.protocoles(lot(SONY12))
