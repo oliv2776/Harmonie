@@ -939,6 +939,13 @@ static void processLine(char *line) {
     Serial.print(F("{\"event\":\"HOT_PAUSE\",\"ms\":"));
     Serial.print(HotOutbox::pauseMs);
     Serial.println('}');
+  } else if (strcmp(line, "HOT_VERSION") == 0 && separator) {
+    // force la version annoncee par connect.statedigest (la telecommande ne telecharge rien
+    // si elle egale celle qu'elle garde)
+    hotVersionConfig = static_cast<uint32_t>(atol(separator));
+    Serial.print(F("{\"event\":\"HOT_VERSION\",\"version\":"));
+    Serial.print(static_cast<unsigned long>(hotVersionConfig));
+    Serial.println('}');
   } else if (strcmp(line, "PING") == 0) {
     Serial.println(F("{\"event\":\"PONG\",\"firmware\":\"harmonie-controller-0.1\"}"));
   } else if (strcmp(line, "IR_LISTEN") == 0) {
