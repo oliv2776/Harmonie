@@ -333,11 +333,13 @@ class Activites:
         if lot:
             await self._jouer_ir(ir.sequence_activite(lot, nouvelle, self._allumes_ir))
 
-    def _apple_tv(self) -> str | None:
-        """Télécommande réseau de l'intégration Apple TV de Home Assistant, si elle existe."""
+    def _apple_tv(self, domaine: str = "remote") -> str | None:
+        """Entité de l'intégration Apple TV de Home Assistant, si elle existe. Attention :
+        remote.turn_on / turn_off CONNECTENT / DÉCONNECTENT l'intégration, ils n'allument pas
+        l'Apple TV ; l'allumage et la veille passent par media_player."""
         reg = er.async_get(self.hass)
         return next((e.entity_id for e in reg.entities.values()
-                     if e.platform == "apple_tv" and e.domain == "remote" and not e.disabled_by), None)
+                     if e.platform == "apple_tv" and e.domain == domaine and not e.disabled_by), None)
 
     async def _jouer_ir(self, etapes: list[tuple], sequence: bool = True) -> None:
         """Joue des étapes (codes du lot). Une séquence d'activité à la fois (`sequence`) ;
@@ -361,8 +363,11 @@ class Activites:
                 continue
             if e[0] == "alim":
                 _, dev, allumer, actions = e
-                if atv and ir.est_apple_tv(apps.get(dev)):
-                    await self._appeler([("remote", "turn_on" if allumer else "turn_off", {"entity_id": atv})])
+                lecteur = self._apple_tv("media_player")
+                if atv and lecteur and ir.est_apple_tv(apps.get(dev)):
+                    appels = [("remote", "turn_on", {"entity_id": atv})] if allumer else []   # connexion
+                    appels.append(("media_player", "turn_on" if allumer else "turn_off", {"entity_id": lecteur}))
+                    await self._appeler(appels)
                 else:
                     await self._jouer(lot, actions, attendre)
                 continue

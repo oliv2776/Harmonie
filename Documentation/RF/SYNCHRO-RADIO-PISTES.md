@@ -305,3 +305,4 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Allumage et extinction : `remote.turn_on` / `turn_off`.
   - L'IR reste pour la télé et l'ampli.
   - Les touches ne prennent plus le verrou des séquences d'activité : avant, elles attendaient jusqu'à 6 s pendant un lancement. Elles n'attendent plus la fin de l'émission non plus.
+- v0.8.3 : dans l'intégration Apple TV de HA, `remote.turn_on` / `turn_off` connectent ou déconnectent l'intégration, ils n'allument pas l'Apple TV. Notre `turn_off` à la fin d'une activité la déconnectait (media_player et capteurs indisponibles). L'allumage et la veille passent maintenant par `media_player.turn_on` / `turn_off`, avec `remote.turn_on` avant l'allumage pour s'assurer de la connexion.
