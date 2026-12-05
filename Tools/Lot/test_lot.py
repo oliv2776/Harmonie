@@ -96,7 +96,11 @@ class Tests(unittest.TestCase):
         n = lot.appliquer(l, cfg)
         d = trouver(n, "DeviceList")["DevicesWithFeatures"][-1]
         self.assertEqual(d["Device"]["Id-"], 84028681)       # max + 1
-        self.assertEqual(d["Commands"], [{"Name": "Power", "KeyCode": "K1", "IsLearned": False}])
+        # la commande est clonée d'une commande valide du lot (ProtocolId conservé)
+        self.assertEqual(len(d["Commands"]), 1)
+        c0 = d["Commands"][0]
+        self.assertEqual((c0["Name"], c0["KeyCode"], c0["IsLearned"]), ("Power", "K1", False))
+        self.assertIn("ProtocolId", c0)
         a = trouver(n, "ActivityList")["Activities"][-1]
         self.assertEqual((a["Id-"], a["Name"], a["Icon"], a["ActivityOrder"]),
                          (54050010, "Musique", lot.ICONE_PAR_DEFAUT, 3))

@@ -15,7 +15,8 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 for nom in ("voluptuous", "homeassistant", "homeassistant.components", "homeassistant.components.http",
             "homeassistant.config_entries", "homeassistant.core", "homeassistant.helpers",
-            "homeassistant.helpers.storage"):
+            "homeassistant.helpers.storage", "homeassistant.const",
+            "homeassistant.helpers.entity_registry"):
     sys.modules[nom] = MagicMock()
 sys.modules["homeassistant.components"].frontend = MagicMock()
 

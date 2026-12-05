@@ -36,7 +36,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         fp = os.path.join(tmp, "plan.txt"); open(fp, "w").write("\n".join(ligne(a, d) for a, d in plan) + "\n")
         exe = os.path.join(tmp, "cli")
-        subprocess.run(["g++", "-std=c++11", "-O1", "-o", exe, os.path.join(RACINE, "esphome", "tests", "resources_cli.cpp")], check=True)
+        subprocess.run(["g++", "-std=c++17", "-O1", "-o", exe, os.path.join(RACINE, "esphome", "tests", "resources_cli.cpp")], check=True)
         for r in res:
             fq = os.path.join(tmp, "q.json")
             open(fq, "w").write(json.dumps({"id": 7, "uri": "proxy.resource?get", "params": {"uri": r["uri"]}}))

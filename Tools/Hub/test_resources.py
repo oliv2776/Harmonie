@@ -31,20 +31,36 @@ def deflate_sync(raw):
     return o.compress(raw) + o.flush(zlib.Z_SYNC_FLUSH)
 
 
-def decoder(lignes):
-    """Trames -> (ack, type, compteur, JSON). Leve AssertionError si le fil est incorrect."""
+FENETRE = 8   # HOT_FENETRE : paquets par fenetre (hot_wire.h)
+
+
+def reassembler(lignes):
+    """Trames -> flux zlib. Verifie checksum, fenetres 0x40|n (ack + position), index 0x60|i, marques 0x10."""
     flux = b""
     for k, l in enumerate(lignes):
         t = bytes.fromhex(l)
         assert len(t) == 32 and sum(t[:32]) & 0xFF == 0, "checksum de trame"
         assert t[1] == 0x12 and t[2] == 0x42
         h = t[3]
+        d = t[4:31]
         if k == 0:
             assert h & 0xE0 == 0x20, "premiere trame"
+        elif k % FENETRE == 0:
+            assert h & 0xE0 == 0x40, "debut de fenetre"
+            _, j = varint(d, 0)
+            pos, j = varint(d, j)
+            d = d[j:]
         else:
-            assert h & 0xE0 == 0x60 and (h & 0x0F) == ((k - 1) & 0x0F), "index de continuation"
-        assert bool(h & 0x10) == (k == len(lignes) - 1), "marque de derniere trame"
-        flux += t[4:31]
+            assert h & 0xE0 == 0x60 and (h & 0x0F) == ((k % FENETRE - 1) & 0x0F), "index de continuation"
+        fin = k == len(lignes) - 1 or k % FENETRE == FENETRE - 1
+        assert bool(h & 0x10) == fin, "marque de derniere trame (objet ou fenetre)"
+        flux += d
+    return flux
+
+
+def decoder(lignes):
+    """Trames -> (ack, type, compteur, JSON). Leve AssertionError si le fil est incorrect."""
+    flux = reassembler(lignes)
     ack, i = varint(flux, 0)
     lg, i = varint(flux, i)
     ver, i = varint(flux, i)
@@ -59,7 +75,7 @@ def decoder(lignes):
 
 def decoder_fichier(lignes):
     """Reponse a hot.1.data.resource : JSON puis, collés, les octets du fichier."""
-    flux = b"".join(bytes.fromhex(l)[4:31] for l in lignes)
+    flux = reassembler(lignes)
     i = 0
     for _ in range(6):
         _, i = varint(flux, i)
@@ -80,7 +96,7 @@ def lancer(tmp, nom, etag, raw_json, requete, morceau=700):
     open(fd, "wb").write(d); open(fq, "w").write(json.dumps(requete, separators=(",", ":")))
     exe = os.path.join(tmp, "cli")
     if not os.path.exists(exe):
-        subprocess.run(["g++", "-std=c++11", "-O1", "-o", exe, SRC], check=True)
+        subprocess.run(["g++", "-std=c++17", "-O1", "-o", exe, SRC], check=True)
     r = subprocess.run([exe, nom, etag, "h-" + etag, fd, str(len(brut)), str(zlib.adler32(brut)), fq, str(morceau)],
                        capture_output=True, text=True)
     assert r.returncode == 0, (r.returncode, r.stderr)

@@ -16,14 +16,14 @@ jobs:
         with: { node-version: "20" }
       - name: Tests Python
         run: |
-          for t in Tools/Lot/test_lot.py Tools/Lot/test_integration.py Tools/Archive/test_archiver.py Tools/Archive/test_types_index.py; do
+          for t in Tools/Lot/test_lot.py Tools/Lot/test_integration.py Tools/Lot/test_ir.py Tools/Archive/test_archiver.py Tools/Archive/test_types_index.py; do
             python3 -I "$t"
           done
           for t in Tools/Hub/test_*.py Tools/IR/test_*.py; do python3 -I "$t"; done
       - name: Syntaxe Python
         run: python3 -I -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in glob.glob('**/*.py', recursive=True)]"
       - name: Test hôte du mode hub (C++)
-        run: cd esphome/tests && g++ -std=c++11 -Wall -o /tmp/tp test_provision.cpp && /tmp/tp
+        run: cd esphome/tests && g++ -std=c++17 -Wall -o /tmp/tp test_provision.cpp && /tmp/tp
       - name: Syntaxe du panneau
         run: node --check custom_components/harmonie/frontend/harmonie-panel.js
 
