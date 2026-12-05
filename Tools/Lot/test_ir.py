@@ -82,10 +82,11 @@ class Tests(unittest.TestCase):
             {"Id-": 10, "Roles": [{"DeviceId-": 1, "PowerOnOrder": 1, "SelectedInput": {"Name": "HDMI"}}]},
             {"Id-": 11, "Roles": [{"DeviceId-": 2, "PowerOnOrder": 1, "SelectedInput": None}]}])
         allumes = set()
-        self.assertEqual(ir.sequence_activite(L, "10", allumes),
-                         [("ir", 1, "On"), ("pause", 2000), ("ir", 1, "Hdmi")])
-        self.assertEqual(ir.sequence_activite(L, "11", allumes), [("ir", 1, "Off"), ("ir", 2, "On")])
-        self.assertEqual(ir.sequence_activite(L, None, allumes), [("ir", 2, "Off")])
+        on = lambda d: ("alim", d, True, [("ir", d, "On")])
+        off = lambda d: ("alim", d, False, [("ir", d, "Off")])
+        self.assertEqual(ir.sequence_activite(L, "10", allumes), [on(1), ("pause", 2000), ("ir", 1, "Hdmi")])
+        self.assertEqual(ir.sequence_activite(L, "11", allumes), [off(1), on(2)])
+        self.assertEqual(ir.sequence_activite(L, None, allumes), [off(2)])
         self.assertEqual(allumes, set())
 
     def test_touche_activite(self):
@@ -93,6 +94,12 @@ class Tests(unittest.TestCase):
             {"ButtonKey": "VolumeUp", "ButtonAction": {"CommandName": "VolumeUp", "DeviceId-": 2}}]}])
         self.assertEqual(ir.touche_activite(L, "10", "VolumeUp"), (2, "VolumeUp"))
         self.assertIsNone(ir.touche_activite(L, "10", "Menu"))
+
+
+    def test_apple_tv(self):
+        self.assertTrue(ir.est_apple_tv({"marque": "Apple", "modele": "Apple TV", "nom": "Apple TV"}))
+        self.assertFalse(ir.est_apple_tv({"marque": "Sony", "modele": "TV", "nom": "Sony TV"}))
+        self.assertEqual(ir.COMMANDES_APPLE_TV["Select"], "select")
 
 
 if __name__ == "__main__":

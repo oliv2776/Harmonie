@@ -289,7 +289,7 @@ class Activites:
                     and re.search(r"control\.button\?(press|hold|fire)$", str(infos.get("cmd", "")))):
                 cible = ir.touche_activite(lot, self._courante, str(data["buttonKey"]))
                 if cible:
-                    self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])]))
+                    self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
                     return
             _LOGGER.info("Commande de la télécommande non reconnue : %s", etat.state)
             return
@@ -298,7 +298,7 @@ class Activites:
             self.hass.async_create_task(self._appeler([a]))
         elif appareil.get("origin_id") is not None:
             # appareil infrarouge du lot : le hub émet le code Harmony de la commande
-            self.hass.async_create_task(self._jouer_ir([("ir", appareil["origin_id"], commande)]))
+            self.hass.async_create_task(self._jouer_ir([("ir", appareil["origin_id"], commande)], sequence=False))
 
     @callback
     def _changement(self, event: Event) -> None:
@@ -333,29 +333,55 @@ class Activites:
         if lot:
             await self._jouer_ir(ir.sequence_activite(lot, nouvelle, self._allumes_ir))
 
-    async def _jouer_ir(self, etapes: list[tuple]) -> None:
-        """Émet une suite d'étapes IR (codes du lot) ; une seule suite à la fois."""
+    def _apple_tv(self) -> str | None:
+        """Télécommande réseau de l'intégration Apple TV de Home Assistant, si elle existe."""
+        reg = er.async_get(self.hass)
+        return next((e.entity_id for e in reg.entities.values()
+                     if e.platform == "apple_tv" and e.domain == "remote" and not e.disabled_by), None)
+
+    async def _jouer_ir(self, etapes: list[tuple], sequence: bool = True) -> None:
+        """Joue des étapes (codes du lot). Une séquence d'activité à la fois (`sequence`) ;
+        une touche part tout de suite, sans attendre la fin d'une séquence en cours.
+        L'Apple TV passe par le réseau quand l'intégration Apple TV est installée."""
         lot = self._lot() if self._lot else None
-        if not etapes or not lot or not self._emettre_ir:
+        if not etapes or not lot:
             return
-        async with self._verrou_ir:
-            protos, apps = ir.protocoles(lot), ir.appareils_ir(lot)
-            for e in etapes:
-                if e[0] == "pause":
-                    await asyncio.sleep(e[1] / 1000)
-                    continue
-                _, dev, nom = e
-                kc = (apps.get(dev) or {}).get("commandes", {}).get(nom)
-                sig = ir.encoder(kc, protos) if kc else None
-                if sig is None:
-                    _LOGGER.warning("Code IR introuvable : %s / %s", (apps.get(dev) or {}).get("nom", dev), nom)
-                    continue
-                try:
-                    await self._emettre_ir(*sig)
-                except Exception as err:  # noqa: BLE001 - hub absent : on continue
-                    _LOGGER.warning("Émission IR %s impossible : %s", nom, err)
-                    return
-                _LOGGER.debug("IR %s / %s", apps[dev]["nom"], nom)
+        if sequence:
+            async with self._verrou_ir:
+                await self._jouer(lot, etapes, True)
+        else:
+            await self._jouer(lot, etapes, False)
+
+    async def _jouer(self, lot: dict, etapes: list[tuple], attendre: bool) -> None:
+        protos, apps = ir.protocoles(lot), ir.appareils_ir(lot)
+        atv = self._apple_tv()
+        for e in etapes:
+            if e[0] == "pause":
+                await asyncio.sleep(e[1] / 1000)
+                continue
+            if e[0] == "alim":
+                _, dev, allumer, actions = e
+                if atv and ir.est_apple_tv(apps.get(dev)):
+                    await self._appeler([("remote", "turn_on" if allumer else "turn_off", {"entity_id": atv})])
+                else:
+                    await self._jouer(lot, actions, attendre)
+                continue
+            _, dev, nom = e
+            if atv and ir.est_apple_tv(apps.get(dev)) and nom in ir.COMMANDES_APPLE_TV:
+                await self._appeler([("remote", "send_command",
+                                      {"entity_id": atv, "command": ir.COMMANDES_APPLE_TV[nom]})])
+                continue
+            kc = (apps.get(dev) or {}).get("commandes", {}).get(nom)
+            sig = ir.encoder(kc, protos) if kc else None
+            if sig is None or not self._emettre_ir:
+                _LOGGER.warning("Code IR introuvable : %s / %s", (apps.get(dev) or {}).get("nom", dev), nom)
+                continue
+            try:
+                await self._emettre_ir(*sig)
+            except Exception as err:  # noqa: BLE001 - hub absent : on continue
+                _LOGGER.warning("Émission IR %s impossible : %s", nom, err)
+                return
+            if attendre:
                 # l'action ESPHome rend la main avant la fin de l'émission
                 await asyncio.sleep(sum(sig[1]) / 1e6 + 0.12)
 

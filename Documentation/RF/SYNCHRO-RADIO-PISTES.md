@@ -300,3 +300,8 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - Signal : `KeyCode` « G:<proto>:(début)(répété)(fin):n » + ProtocolList, envoyé au hub par l'action ESPHome `ir_brut` (khz, durees int[]).
 - Les appareils allumés sont supposés connus par HA : au démarrage, rien n'est supposé allumé. Avec un appareil à bascule (ampli PowerToggle), un mauvais état inverse l'allumage.
 - v0.8.1 : un appui sur OK de l'Apple TV ouvrait l'édition de l'écran d'accueil. Le code était envoyé avec ses 3 trames « Repeat » (NEC, touche maintenue), donc compris comme un appui long. Un groupe répété composé uniquement de « Repeat » n'est plus envoyé pour un appui. Le codage est confirmé : Cambridge 0x881EC57F inversé = 0x77E13A80, le OK Apple.
+- v0.8.2 : quand l'intégration Apple TV de HA est installée (entité remote de la plateforme apple_tv), l'Apple TV passe par le réseau.
+  - Touches : `remote.send_command` (up / select / menu…).
+  - Allumage et extinction : `remote.turn_on` / `turn_off`.
+  - L'IR reste pour la télé et l'ampli.
+  - Les touches ne prennent plus le verrou des séquences d'activité : avant, elles attendaient jusqu'à 6 s pendant un lancement. Elles n'attendent plus la fin de l'émission non plus.

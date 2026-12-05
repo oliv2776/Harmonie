@@ -132,6 +132,7 @@ def appareils_ir(lot: dict) -> dict[int, dict]:
         feats = d.get("DeviceFeatures") or []
         out[dev.get("Id-")] = {
             "nom": dev.get("Name"), "commandes": cmds,
+            "marque": dev.get("Manufacturer") or "", "modele": dev.get("ModelNumber") or dev.get("Model") or "",
             "power": next((f for f in feats if f.get("__type") == "PowerFeature"), {}),
             "input": next((f for f in feats if f.get("__type") == "InputFeature"), {}),
         }
@@ -149,13 +150,30 @@ def _actions(liste, dev_id: int) -> list[tuple]:
 
 
 def _allumer(app: dict, dev_id: int) -> list[tuple]:
+    """(« alim », appareil, True, actions IR) : un appareil piloté par le réseau (Apple TV)
+    s'allume autrement ; les actions IR ne servent qu'à défaut."""
     p = app["power"]
-    return _actions(p.get("PowerOnActions") or p.get("PowerToggleActions"), dev_id)
+    return [("alim", dev_id, True, _actions(p.get("PowerOnActions") or p.get("PowerToggleActions"), dev_id))]
 
 
 def _eteindre(app: dict, dev_id: int) -> list[tuple]:
     p = app["power"]
-    return _actions(p.get("PowerOffActions") or p.get("PowerToggleActions"), dev_id)
+    return [("alim", dev_id, False, _actions(p.get("PowerOffActions") or p.get("PowerToggleActions"), dev_id))]
+
+
+# Apple TV pilotée par le réseau (intégration Apple TV de Home Assistant, remote.send_command) :
+# plus rapide que l'IR. Noms de commandes Harmony → commandes de l'intégration.
+COMMANDES_APPLE_TV = {
+    "DirectionUp": "up", "DirectionDown": "down", "DirectionLeft": "left", "DirectionRight": "right",
+    "Select": "select", "Menu": "menu", "Back": "menu", "Home": "home", "Play": "play",
+    "Pause": "pause", "PlayPause": "play_pause", "Stop": "stop", "SkipForward": "skip_forward",
+    "SkipBack": "skip_backward", "FastForward": "skip_forward", "Rewind": "skip_backward",
+}
+
+
+def est_apple_tv(app: dict | None) -> bool:
+    return bool(app) and app.get("marque", "").lower() == "apple" and "apple tv" in (
+        app.get("modele", "") + " " + (app.get("nom") or "")).lower()
 
 
 def _roles(lot: dict, activite: str | int | None) -> list[dict]:
