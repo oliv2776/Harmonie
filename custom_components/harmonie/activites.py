@@ -344,8 +344,12 @@ class Activites:
         Lecture). La télécommande n'envoie pas d'événement « maintenu », seulement l'appui
         puis le relâché : la commande part au relâché, ou en version longue si la touche est
         encore enfoncée après DUREE_APPUI_LONG. Rend True si la touche est traitée ici."""
+        if cmd.endswith("?release"):
+            self._relaches_vus = True        # hub à jour : il transmet les relâchés
         if touche_nom not in TOUCHES_LONGUES or not self._apple_tv():
             return False
+        if not getattr(self, "_relaches_vus", False):
+            return False                     # hub ancien : appui bref envoyé à l'appui
         if not ir.est_apple_tv(ir.appareils_ir(lot).get(cible[0])):
             return False
         appui = getattr(self, "_appui_long", None)

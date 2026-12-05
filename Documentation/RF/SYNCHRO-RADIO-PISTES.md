@@ -311,3 +311,6 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - La commande part au relâché, ou en version longue si la touche est encore enfoncée au bout de 0,6 s.
   - Version longue : ButtonLongPressAction de l'ActivityButtonMap (Menu → Accueil), sinon `send_command` avec `hold_secs: 1`.
   - Contrepartie : ces touches attendent le relâché, soit la durée de l'appui.
+- v0.8.5 : en v0.8.4, plus aucun appui bref ne fonctionnait. Le hub ne publiait jamais les relâchés (filtre de harmony_on_brut), donc chaque appui devenait un appui long.
+  - Hub : le relâché d'une touche physique (sans indexInMenu, bit 0x02 de l'octet 1) est maintenant publié.
+  - HA : l'appui long n'est appliqué qu'après avoir vu au moins un relâché. Avec un hub ancien, l'appui bref part dès l'appui.

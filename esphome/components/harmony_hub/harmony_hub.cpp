@@ -103,9 +103,12 @@ static void harmony_on_cmd(const uint8_t *json, size_t n) {
   harmony_cmd_poster(t);
 }
 static void harmony_on_brut(const uint8_t *d, size_t n) {
-  // Seuls press (0) et fire (3) servent a Home Assistant. Le relache d'une touche d'ecran suit
-  // l'appui de quelques ms : publie aussi, il remplacait l'appui avant que l'API ne l'envoie.
-  if (n == 0 || d[0] == 1 || d[0] == 2) return;
+  // press (0) et fire (3) servent a Home Assistant. Le relache d'une touche d'ecran
+  // (champ indexInMenu, bit 0x02 de l'octet 1) suit l'appui de quelques ms : publie aussi, il
+  // remplacait l'appui avant que l'API ne l'envoie. Celui d'une touche physique arrive apres
+  // la duree de l'appui : il est publie, Home Assistant en deduit l'appui long.
+  if (n == 0 || d[0] == 1) return;
+  if (d[0] == 2 && (n < 2 || (d[1] & 0x02))) return;
   char t[64] = "brut:";
   size_t k = 5;
   for (size_t i = 0; i < n && k + 2 < sizeof(t); ++i) k += snprintf(t + k, sizeof(t) - k, "%02X", d[i]);
