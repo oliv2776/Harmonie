@@ -37,6 +37,9 @@ EVENEMENT_TOUCHE = "harmonie_touche"
 AUCUNE = "aucune"
 EVENEMENT = "harmonie_activite"
 PAS_LUMINOSITE = 10      # « Luminosité + / - » : pas en %
+# Touches physiques à appui long sur l'Apple TV (réseau) ; délai avant d'envoyer la version longue
+TOUCHES_LONGUES = frozenset({"Select", "Menu", "Home", "Play", "Pause"})
+DUREE_APPUI_LONG = 0.6
 
 
 def _est_capteur(hass: HomeAssistant, entity_id: str, suffixe: str = SUFFIXE_CAPTEUR) -> bool:
@@ -285,10 +288,13 @@ class Activites:
             # touche physique d'une activité du lot : carte ActivityButtonMap → code IR
             data = infos.get("data") or {}
             lot = self._lot() if self._lot else None
-            if (lot and data.get("deviceId") is None and data.get("buttonKey") is not None
-                    and re.search(r"control\.button\?(press|hold|fire)$", str(infos.get("cmd", "")))):
-                cible = ir.touche_activite(lot, self._courante, str(data["buttonKey"]))
-                if cible:
+            cmd = str(infos.get("cmd", ""))
+            if lot and data.get("deviceId") is None and data.get("buttonKey") is not None:
+                touche_nom = str(data["buttonKey"])
+                cible = ir.touche_activite(lot, self._courante, touche_nom)
+                if cible and self._touche_longue(lot, cible, touche_nom, cmd):
+                    return
+                if cible and re.search(r"control\.button\?(press|hold|fire)$", cmd):
                     self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
                     return
             _LOGGER.info("Commande de la télécommande non reconnue : %s", etat.state)
@@ -333,6 +339,43 @@ class Activites:
         if lot:
             await self._jouer_ir(ir.sequence_activite(lot, nouvelle, self._allumes_ir))
 
+    def _touche_longue(self, lot: dict, cible: tuple, touche_nom: str, cmd: str) -> bool:
+        """Appui long des touches de l'Apple TV pilotée par le réseau (OK, Menu, Accueil,
+        Lecture). La télécommande n'envoie pas d'événement « maintenu », seulement l'appui
+        puis le relâché : la commande part au relâché, ou en version longue si la touche est
+        encore enfoncée après DUREE_APPUI_LONG. Rend True si la touche est traitée ici."""
+        if touche_nom not in TOUCHES_LONGUES or not self._apple_tv():
+            return False
+        if not ir.est_apple_tv(ir.appareils_ir(lot).get(cible[0])):
+            return False
+        appui = getattr(self, "_appui_long", None)
+        if cmd.endswith("?press"):
+            if appui:
+                appui["tache"].cancel()
+            longue = ir.touche_activite(lot, self._courante, touche_nom, longue=True)
+            etape_longue = (("ir", longue[0], longue[1]) if longue and longue != cible
+                            else ("ir", cible[0], cible[1], {"hold_secs": 1}))
+            appui = {"touche": touche_nom, "fait": False}
+
+            async def _attendre() -> None:
+                await asyncio.sleep(DUREE_APPUI_LONG)
+                appui["fait"] = True
+                await self._jouer_ir([etape_longue], sequence=False)
+
+            appui["tache"] = self.hass.async_create_task(_attendre())
+            self._appui_long = appui
+            return True
+        if cmd.endswith("?release"):
+            self._appui_long = None
+            if appui and appui["touche"] == touche_nom:
+                appui["tache"].cancel()
+                if appui["fait"]:
+                    return True
+            # appui bref (ou appui perdu : ESPHome ne transmet que le dernier état)
+            self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
+            return True
+        return False
+
     def _apple_tv(self, domaine: str = "remote") -> str | None:
         """Entité de l'intégration Apple TV de Home Assistant, si elle existe. Attention :
         remote.turn_on / turn_off CONNECTENT / DÉCONNECTENT l'intégration, ils n'allument pas
@@ -371,10 +414,11 @@ class Activites:
                 else:
                     await self._jouer(lot, actions, attendre)
                 continue
-            _, dev, nom = e
+            dev, nom = e[1], e[2]
+            extra = e[3] if len(e) > 3 else {}
             if atv and ir.est_apple_tv(apps.get(dev)) and nom in ir.COMMANDES_APPLE_TV:
                 await self._appeler([("remote", "send_command",
-                                      {"entity_id": atv, "command": ir.COMMANDES_APPLE_TV[nom]})])
+                                      {"entity_id": atv, "command": ir.COMMANDES_APPLE_TV[nom], **extra})])
                 continue
             kc = (apps.get(dev) or {}).get("commandes", {}).get(nom)
             sig = ir.encoder(kc, protos) if kc else None

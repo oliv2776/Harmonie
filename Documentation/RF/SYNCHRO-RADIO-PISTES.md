@@ -306,3 +306,8 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - L'IR reste pour la télé et l'ampli.
   - Les touches ne prennent plus le verrou des séquences d'activité : avant, elles attendaient jusqu'à 6 s pendant un lancement. Elles n'attendent plus la fin de l'émission non plus.
 - v0.8.3 : dans l'intégration Apple TV de HA, `remote.turn_on` / `turn_off` connectent ou déconnectent l'intégration, ils n'allument pas l'Apple TV. Notre `turn_off` à la fin d'une activité la déconnectait (media_player et capteurs indisponibles). L'allumage et la veille passent maintenant par `media_player.turn_on` / `turn_off`, avec `remote.turn_on` avant l'allumage pour s'assurer de la connexion.
+- v0.8.4 : appui long sur l'Apple TV (réseau). Dans nos captures, la télécommande n'envoie que l'appui (octet 0 = 00) et le relâché (02) des touches physiques, jamais « maintenu » (01).
+  - Touches concernées : OK, Menu, Accueil, Lecture, Pause.
+  - La commande part au relâché, ou en version longue si la touche est encore enfoncée au bout de 0,6 s.
+  - Version longue : ButtonLongPressAction de l'ActivityButtonMap (Menu → Accueil), sinon `send_command` avec `hold_secs: 1`.
+  - Contrepartie : ces touches attendent le relâché, soit la durée de l'appui.
