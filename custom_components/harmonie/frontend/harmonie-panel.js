@@ -131,7 +131,7 @@ class HarmoniePanel extends HTMLElement {
     const root = this.shadowRoot; root.replaceChildren();
     root.append(h("style", {}, CSS));
     if (!this._cfg) { root.append(h("p", { class: "mut" }, this._err || "Chargement…")); return; }
-    const TABS = [["activites", "Activités"], ["appareils", "Appareils"], ["boutons", "Boutons"], ["reglages", "Réglages"], ["fond", "Fond d'écran"], ["lot", "Lot"]];
+    const TABS = [["activites", "Activités"], ["appareils", "Appareils"], ["boutons", "Boutons"], ["reglages", "Réglages"], ["favoris", "Favoris"], ["fond", "Fond d'écran"], ["lot", "Lot"]];
     const tabs = h("nav", { class: "tabs" }, ...TABS.map(([k, l]) =>
       h("button", { class: this._tab === k ? "on" : "", onclick: () => { this._tab = k; this._render(); } }, l)));
     const head = h("header", {}, h("h1", {}, "Harmony", this._local ? h("small", {}, "  · aperçu, données locales à ce navigateur") : null),
@@ -148,7 +148,7 @@ class HarmoniePanel extends HTMLElement {
           onclick: () => this._synchroTelecommande() }, this._remoteSync ? "Demande…" : "Synchroniser")));
     root.append(head, tabs);
     if (this._err) root.append(h("p", { class: "err", role: "alert" }, this._err));
-    root.append({ activites: () => this._activities(), appareils: () => this._devices(), boutons: () => this._buttons(),
+    root.append({ activites: () => this._activities(), favoris: () => this._favTab(), appareils: () => this._devices(), boutons: () => this._buttons(),
       reglages: () => this._settings(), fond: () => this._wallpaper(), lot: () => this._lot() }[this._tab]());
   }
 
@@ -467,18 +467,22 @@ class HarmoniePanel extends HTMLElement {
         h("button", { class: "sec", onclick: () => { delete a.screen; this._save(); } }, "Revenir aux touches d'origine")));
   }
   // Page Favoris de la télécommande : liste commune (cfg.favoris), montrée par les activités choisies
-  _favApps(a) {
+  _favMode(a) {
+    const mode = h("select", { "aria-label": "Page Favoris de " + (a.name || "l'activité") },
+      h("option", { value: "0" }, "Pas de page Favoris"), h("option", { value: "1" }, "Page Favoris"), h("option", { value: "2" }, "Page Favoris, ouverte au lancement"));
+    mode.value = String(a.fav || 0);
+    mode.addEventListener("change", () => { const v = parseInt(mode.value, 10); if (v) a.fav = v; else delete a.fav; this._save(); });
+    return mode;
+  }
+  // Onglet Favoris : la page Favoris de la télécommande (cfg.favoris), commune aux activités choisies
+  _favTab() {
     const c = this._cfg, devs = c.devices;
     if (!Array.isArray(c.favoris)) c.favoris = [];
     const info = (this._lotInfo || {}).devices || {};
     const atv = devs.find(d => d.origin_id != null && (info[String(d.origin_id)] || {}).apple_tv);
-    const mode = h("select", { "aria-label": "Page Favoris" },
-      h("option", { value: "0" }, "Non"), h("option", { value: "1" }, "Oui"), h("option", { value: "2" }, "Oui, à l'ouverture de l'activité"));
-    mode.value = String(a.fav || 0);
-    mode.addEventListener("change", () => { const v = parseInt(mode.value, 10); if (v) a.fav = v; else delete a.fav; this._save(); });
-    const tete = h("div", { class: "inl" }, h("span", {}, "Page Favoris sur la télécommande :"), mode);
-    if (!a.fav) return h("div", { class: "bloc" }, tete,
-      h("p", { class: "mut" }, "Des tuiles avec le logo de tes applis (Netflix, YouTube…) : un appui lance l'appli sur l'Apple TV."));
+    const acts = h("div", { class: "bloc" }, h("h3", {}, "Activités qui montrent la page Favoris"),
+      h("ol", { class: "lst" }, ...c.activities.map(a => h("li", { class: "grow r-favact" }, h("span", {}, a.name || "(sans nom)"), this._favMode(a)))),
+      h("p", { class: "mut" }, "Seules les activités avec l'Apple TV peuvent l'afficher (les favoris appartiennent à l'Apple TV sur la télécommande)."));
     const logo54 = async (f, nom) => {
       try {
         const r = await this._hass.callWS({ type: "harmonie/logo_app", nom });
@@ -494,7 +498,7 @@ class HarmoniePanel extends HTMLElement {
       sel.value = f.device;
       sel.addEventListener("change", () => { f.device = sel.value; const d = devs.find(x => x.id === sel.value); f.command = (d && this._cmdNames(d)[0]) || ""; this._save(); });
       const d = devs.find(x => x.id === f.device), lid = "fav-" + i;
-      const cmd = h("input", { value: f.command || "", maxlength: 80, list: lid, "aria-label": "Commande" });
+      const cmd = h("input", { value: f.command || "", maxlength: 80, list: lid, "aria-label": "Action", placeholder: "App : nom de l'appli" });
       cmd.addEventListener("change", () => { f.command = cmd.value.trim(); this._save(); });
       const fimg = h("input", { type: "file", accept: "image/*", style: "display:none", "aria-label": "Image du favori" });
       fimg.addEventListener("change", async () => {
@@ -523,11 +527,19 @@ class HarmoniePanel extends HTMLElement {
       await logo54(f, n);
       c.favoris.push(f); this._save();
     });
-    return h("div", { class: "bloc" }, tete,
-      h("p", { class: "mut" }, "Liste commune à toutes les activités qui affichent la page Favoris (les favoris appartiennent à l'Apple TV sur la télécommande). Un appui joue la commande choisie. Une modification demande « Charger dans le hub » puis « Synchroniser »."),
-      h("ol", { class: "lst" }, ...lignes),
-      h("div", { class: "inl" }, atv && c.favoris.length < 16 ? ajApp : null,
-        c.favoris.length < 16 ? h("button", { class: "sec", onclick: () => { const d = atv || devs[0]; if (!d) return; const cm = this._cmdNames(d)[0] || ""; c.favoris.push({ label: "Favori", device: d.id, command: cm }); this._save(); } }, "Ajouter un favori") : null));
+    const tete = c.favoris.length ? h("div", { class: "grow r-fav mut" }, h("span", {}, "Image"), h("span", {}, "Nom affiché"), h("span", {}, "Appareil"), h("span", {}, "Action (appli ou commande)"), h("span", {})) : null;
+    const perso = () => {
+      const d = atv || devs[0]; if (!d) return;
+      c.favoris.push({ label: "Mon favori", device: d.id, command: d === atv ? "App : " : (this._cmdNames(d)[0] || "") });
+      this._save();
+    };
+    return h("section", { class: "card wide favtab" },
+      h("h2", {}, "Page Favoris de la télécommande"),
+      h("p", { class: "mut" }, "Des tuiles avec une image et un nom. Un appui joue l'action choisie : lancer une appli de l'Apple TV (« App : nom de l'appli »), ou n'importe quelle commande d'un appareil. Clique sur l'image pour mettre la tienne, ou sur 🔍 pour le logo officiel. Ensuite : « Charger dans le hub », puis « Synchroniser »."),
+      tete, h("ol", { class: "lst" }, ...lignes),
+      c.favoris.length < 16 ? h("div", { class: "inl" }, atv ? ajApp : null,
+        h("button", { class: "sec", onclick: perso }, "Ajouter un favori perso")) : h("p", { class: "mut" }, "16 favoris au plus."),
+      acts);
   }
   _keysEditor(a) {
     const keys = a.keys = (a.keys && typeof a.keys === "object") ? a.keys : {};
@@ -623,7 +635,8 @@ class HarmoniePanel extends HTMLElement {
     return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("div", { class: "inl" }, this._actIcon(a, 56), chg, up, rm, fimg), this._pickIcon ? this._iconGrid(a.icon, g => { a.icon = g; delete a.image; this._pickIcon = false; this._save(); }) : null,
       h("h3", {}, "Séquence d'allumage"), ...seqInfo, steps, pick,
       h("h3", {}, "Touches d'écran"), this._screenEditor(a, info),
-      h("h3", {}, "Page Favoris (applis)"), this._favApps(a),
+      h("h3", {}, "Page Favoris"), h("div", { class: "inl" }, this._favMode(a),
+        h("button", { class: "sec", onclick: () => { this._tab = "favoris"; this._render(); } }, "Modifier les favoris…")),
       h("h3", {}, "Touches physiques"), this._keysEditor(a),
       h("h3", {}, "Chaînes favorites"), this._favEditor(a.favorites = a.favorites || [], () => this._save()),
       h("h3", {}, "Changement d'activité"),
@@ -1033,6 +1046,8 @@ li.icogrille{display:flex;flex-wrap:wrap;gap:6px;padding:10px;background:#222;bo
 .icot.logo img{width:36px;height:36px;border-radius:8px}
 .logos{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-bottom:8px;margin-bottom:4px;border-bottom:1px solid #444}
 .logos .mut{color:#bbb}.logos input{background:#333;color:#eee;border:1px solid #555;border-radius:6px;padding:6px 8px;font:inherit;width:140px}
+.card.wide.favtab{max-width:1100px;width:100%}
+.r-favact{grid-template-columns:minmax(120px,1fr) minmax(200px,1.4fr)}
 .r-fav{grid-template-columns:62px minmax(80px,1fr) minmax(100px,1fr) minmax(140px,1.4fr) max-content}
 .favlogo{width:58px;height:58px;padding:0;border:1px solid var(--divider-color,#ccc);border-radius:12px;background:#222;color:#eee;cursor:pointer;display:flex;align-items:center;justify-content:center;font:inherit;font-size:11px}
 .favlogo img{width:54px;height:54px;border-radius:12px}

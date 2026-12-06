@@ -414,3 +414,7 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Panneau, section « Page Favoris (applis) » : on ajoute une appli de l'Apple TV, et son logo est cherché sur l'App Store (54 × 54).
   - **Reflash nécessaire. À vérifier** : la synchro aboutit, la page Favoris apparaît avec ses logos, et un appui lance l'appli.
     - Si la synchro bloque : remettre « Page Favoris : Non » sur les activités, recharger puis resynchroniser.
+- v0.9.10 : les favoris ont leur propre onglet « Favoris » dans le panneau.
+  - On y trouve la liste (image, nom affiché, appareil, action), « Ajouter une appli de l'Apple TV… », « Ajouter un favori perso » et le choix des activités qui montrent la page.
+  - La page d'une activité ne garde que le choix « Page Favoris » et un lien vers l'onglet.
+  - Favori perso : un nom et une image libres, et n'importe quelle action. Pour une appli, l'action est « App : <nom> », qui doit être le nom exact dans la liste des sources de l'Apple TV.
