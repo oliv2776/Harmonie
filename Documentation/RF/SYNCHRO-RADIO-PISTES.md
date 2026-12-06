@@ -491,3 +491,17 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   signal déformé. Correctif : `rmt_symbols: 256` (le signal entier tient dans la RMT).
 - PS4 : capteur « Bluetooth (journal) » (liaison, PIN/SSP, appairage, ouverture HID, protocole)
   pour voir où ça casse ; nom et classe (clavier) réécrits après l'enregistrement HID.
+
+### v0.9.22 — vraies causes (2026-12-06, 21h30)
+
+- Bluetooth jamais démarré : log `controleur : ESP_ERR_INVALID_STATE`. `btInUse()` dans
+  bt_console.cpp n'était pas lié (objet d'archive jamais référencé) → la version faible
+  d'Arduino restait, et initArduino libérait la mémoire du Bluetooth classique. Correctif :
+  `btClassicInUse()` définie dans harmony_hub.cpp (vérifié dans le .map : c'est elle qui est gardée).
+  Le « périphérique sans nom » vu par la PS4 n'était donc pas le hub.
+- IR : sans lien avec le Bluetooth. Journal HA : dernier `harmony_hub_ir_brut` à 18h40 ; depuis,
+  « Regarder Apple TV » a une séquence personnalisée de 3 étapes « Power » (Apple TV, ampli, TV) —
+  commande absente de ces appareils → « Code IR introuvable », et la séquence de la télécommande
+  n'est plus jouée. Origine probable : `migrate()` du panneau, qui crée des étapes « Power » pour
+  une activité sans `steps`. Correctifs : migrate met « Allumer » pour un appareil du lot ;
+  sequence_perso traite « Power » absent comme « Allumer ». `rmt_symbols: 256` reste (sans effet nuisible).

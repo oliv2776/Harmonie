@@ -63,7 +63,8 @@ function migrate(c) {
   if (c.wallpaper && c.wallpaper.image && !c.wallpapers.some(w => w.image === c.wallpaper.image)) c.wallpapers.unshift(c.wallpaper), c.wallpapers.length = Math.min(c.wallpapers.length, MAX_WP);
   c.devices.forEach(d => { d.commands = (d.commands || []).map(x => typeof x === "string" ? { name: x, keycode: "" } : x); d.inputs = d.inputs || []; d.power = d.power || {}; });
   c.activities.forEach(a => {
-    if (!a.steps) a.steps = (a.devices || []).map(id => ({ device: id, command: "Power" }));
+    if (!a.steps) a.steps = (a.devices || []).map(id => { const d = c.devices.find(x => x.id === id) || {};
+      return { device: id, command: d.type !== "ha" && d.origin_id != null ? "Allumer" : "Power" }; });
     if (!a.type) a.type = 5;
     a.favorites = Array.isArray(a.favorites) ? a.favorites : [];
     delete a.devices;

@@ -258,6 +258,12 @@ static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return
 #include "unifying_core.h"
 #include "hot_core.h"
 #include "bt_console.h"
+#ifdef HARMONIE_BT
+// Sans cette definition, le coeur Arduino (initArduino) libere la memoire du controleur
+// Bluetooth classique au demarrage : esp_bt_controller_init echoue (ESP_ERR_INVALID_STATE).
+// Ici (et pas dans un .cpp a part) : ce fichier est toujours lie, la version faible est remplacee.
+extern "C" bool btClassicInUse(void) { return true; }
+#endif
 
 static void stopRf() {
   hubPairMode = false;

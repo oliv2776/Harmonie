@@ -353,7 +353,8 @@ def sequence_perso(lot: dict, etapes: list[tuple], allumes: set) -> list[tuple]:
                 out.append(("ha", appel))
         elif dev_id not in apps:
             continue
-        elif cmd == ALLUMER:
+        elif cmd == ALLUMER or (cmd == "Power" and "Power" not in apps[dev_id].get("commandes", {})):
+            # « Power » sans commande de ce nom : étape par défaut d'anciens panneaux → allumer
             if dev_id in allumes:
                 continue
             out += _allumer(apps[dev_id], dev_id)

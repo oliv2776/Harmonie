@@ -19,7 +19,7 @@
 #include <cstdio>
 #include "freertos/FreeRTOS.h"
 
-// btInUse() (bt_console.cpp) : sans elle, le coeur Arduino libere la memoire du controleur.
+// btClassicInUse() (harmony_hub.cpp) : sans elle, le coeur Arduino libere la memoire du controleur.
 
 static const char *const BT_TAG = "harmonie_bt";
 
