@@ -460,3 +460,23 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Les modifications venues de la télécommande (put) sont copiées dans le tas à la réception et libérées après l'envoi à HA (3 places), au lieu de 16 Ko statiques.
   - Capteurs ESPHome debug ajoutés : « Mémoire libre » et « Plus grand bloc libre ». C'est la mesure qui décidera du Bluetooth.
   - À vérifier : un changement de réglage sur la télécommande remonte toujours dans HA.
+
+## 2026-12-06 — v0.9.20 : Bluetooth vers les consoles, sur le hub lui-même
+
+- Demande : PS4, Wii, Switch (pas le PC), sur le même ESP32 que le hub.
+- Option `bluetooth: true` sous `harmony_hub` : active le Bluetooth classique d'ESP-IDF 5.5.6
+  (BR/EDR seul, HID device, SSP, coexistence Wi-Fi). Sans l'option, rien ne change dans le firmware.
+- `bt_console.h` : le hub se présente comme un clavier HID « Harmonie » (rapport 1 clavier,
+  rapport 2 touches média). Actions ESPHome `bt_appairer(secondes)`, `bt_touche(touche, duree_ms)`,
+  `bt_oublier`. Capteur « Console Bluetooth connectée ». Démarrage du Bluetooth 8 s après le boot.
+  Reconnexion automatique à la console déjà appairée (cable virtuel).
+- `btInUse()` dans `bt_console.cpp` (sinon le cœur Arduino libère la mémoire du contrôleur ;
+  dans le .h il était défini deux fois → erreur d'édition de liens).
+- Compilation : Flash 67 % (1,23 Mo / 1,8 Mo, OTA possible) ; DRAM statique 89 % (le contrôleur
+  BT réserve sa zone). À vérifier sur le matériel : capteurs Mémoire libre / Plus grand bloc libre.
+- HA : services `harmonie.bt_touche`, `harmonie.bt_appairer`, `harmonie.bt_oublier` (relais vers
+  les actions `*_bt_*`). Commandes d'appareil `bt:<touche>` → `harmonie.bt_touche`.
+- Panneau : « Ajouter un appareil » → onglet « Console Bluetooth » (PS4 ; Switch et Wii plus tard).
+- Risques à surveiller : le Bluetooth saute sur toute la bande 2,4 GHz comme le nRF24 — vérifier
+  que la synchro radio et les touches de la télécommande restent fiables avec une console connectée.
+- Suite : Switch (manette Pro émulée), Wii (Wiimote, L2CAP brut).

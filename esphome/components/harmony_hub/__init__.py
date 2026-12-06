@@ -35,6 +35,8 @@ CONF_TEST_IR = "test_ir"
 CONF_ACCOUNT_ID = "account_id"
 CONF_REMOTE_ID = "remote_id"
 CONF_EMAIL = "email"
+CONF_BLUETOOTH = "bluetooth"
+CONF_BT_CONNECTED = "bt_connected"
 
 # Identite annoncee a la telecommande (getProvisionInfo) : elle doit etre celle que la
 # telecommande a deja enregistree, sinon elle efface ses donnees ou refuse la synchro radio.
@@ -52,6 +54,11 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_ACCOUNT_ID): _texte_simple,
         cv.Optional(CONF_REMOTE_ID): _texte_simple,
         cv.Optional(CONF_EMAIL): _texte_simple,
+        # Bluetooth classique vers les consoles (clavier HID pour l'instant : PS4)
+        cv.Optional(CONF_BLUETOOTH, default=False): cv.boolean,
+        cv.Optional(CONF_BT_CONNECTED, default={"name": "Console Bluetooth connectée"}): binary_sensor.binary_sensor_schema(
+            device_class="connectivity", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
+        ),
         cv.Optional(CONF_CONNECTED, default={"name": "Télécommande connectée"}): binary_sensor.binary_sensor_schema(
             device_class="connectivity", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
         ),
@@ -103,6 +110,24 @@ async def to_code(config):
     cg.add_define("USE_API_HOMEASSISTANT_SERVICES")
     cg.add_library("SPI", None)
     cg.add_library("Preferences", None)  # mémorisation du mode hub (NVS)
+
+    if config[CONF_BLUETOOTH]:
+        from esphome.components.esp32 import add_idf_sdkconfig_option, request_bluetooth
+        request_bluetooth()           # composant « bt » d'ESP-IDF (exclu par défaut)
+        try:
+            from esphome.components.esp32 import request_software_coexistence
+            request_software_coexistence()     # Wi-Fi et Bluetooth sur la même antenne
+        except ImportError:
+            pass
+        cg.add_define("HARMONIE_BT")
+        for k, v in (("CONFIG_BT_ENABLED", True), ("CONFIG_BT_BLUEDROID_ENABLED", True),
+                     ("CONFIG_BT_CLASSIC_ENABLED", True), ("CONFIG_BT_BLE_ENABLED", False),
+                     ("CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY", True), ("CONFIG_BTDM_CTRL_MODE_BTDM", False),
+                     ("CONFIG_BTDM_CTRL_MODE_BLE_ONLY", False), ("CONFIG_BT_HID_ENABLED", True),
+                     ("CONFIG_BT_HID_DEVICE_ENABLED", True), ("CONFIG_BT_SSP_ENABLED", True)):
+            add_idf_sdkconfig_option(k, v)
+        sens = await binary_sensor.new_binary_sensor(config[CONF_BT_CONNECTED])
+        cg.add(var.set_bt_connected_sensor(sens))
 
     if CONF_TRANSMITTER in config:
         tx = await cg.get_variable(config[CONF_TRANSMITTER])

@@ -47,6 +47,11 @@ class HarmonyHub : public Component {
   // demande a la telecommande de se synchroniser (comme depuis son menu)
   void synchroniser_telecommande();
   void aide_terminee();
+  // Bluetooth classique vers les consoles (option bluetooth: true)
+  void bt_appairer(int secondes);
+  bool bt_touche(const std::string &nom, int duree_ms);
+  void bt_oublier();
+  void set_bt_connected_sensor(binary_sensor::BinarySensor *s) { bt_connected_ = s; }
 
   // appelees depuis la tache radio (via file d'attente, jamais directement)
   struct IrMsg {
@@ -58,6 +63,8 @@ class HarmonyHub : public Component {
 
  protected:
   void send_ir_(const IrMsg &m);
+  binary_sensor::BinarySensor *bt_connected_{nullptr};
+  bool bt_demarre_{false};
   uint8_t ce_pin_{4}, csn_pin_{5};
   remote_transmitter::RemoteTransmitterComponent *tx_{nullptr};
   bool forward_ir_{true};

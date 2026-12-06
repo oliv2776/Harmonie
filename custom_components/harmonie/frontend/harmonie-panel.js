@@ -811,14 +811,49 @@ class HarmoniePanel extends HTMLElement {
       commands: C.map(c => ({ name: c, keycode: "ha:" + dom + "." + svc[c] })), inputs: [],
       power: { type: off ? "discrete" : "", on: on ? [on] : [], off: off ? [off] : [], toggle: C.includes("Basculer") ? ["Basculer"] : [] } };
   }
+  // Console pilotée par le Bluetooth du hub (option « bluetooth: true ») : le hub se présente
+  // comme un clavier ; chaque commande « bt:<touche> » passe par le service harmonie.bt_touche.
+  _addBtDevice() {
+    const st = (this._hass || {}).states || {};
+    const capteur = Object.keys(st).find(e => /^binary_sensor\..*console_bluetooth_connect/.test(e));
+    const B = this._bt = this._bt || { console: "PS4", msg: "" };
+    const CONSOLES = { PS4: "PlayStation 4", Switch: "Nintendo Switch (bientôt)", Wii: "Wii (bientôt)" };
+    const T = [["Haut", "haut"], ["Bas", "bas"], ["Gauche", "gauche"], ["Droite", "droite"], ["OK", "ok"], ["Retour", "retour"],
+      ["Accueil", "accueil"], ["Lecture/Pause", "lecture_pause"], ["Stop", "stop"], ["Suivant", "suivant"], ["Précédent", "precedent"],
+      ["Avance rapide", "avance"], ["Retour rapide", "recul"], ["Menu", "menu"], ["Volume +", "volume_plus"], ["Volume -", "volume_moins"], ["Muet", "muet"]];
+    const appairer = async () => {
+      try { await this._hass.callService("harmonie", "bt_appairer", { secondes: 120 });
+        B.msg = "Le hub est visible 2 minutes : sur la console, Paramètres → Périphériques → Périphériques Bluetooth, choisis « Harmonie »."; }
+      catch (e) { B.msg = "Échec : " + (e.message || e); }
+      this._render();
+    };
+    const ajouter = () => {
+      this._cfg.devices.push({ id: uid(), name: CONSOLES[B.console].replace(/ \(.*\)/, ""), maker: "Bluetooth", model: B.console, type: "ha", icon: "pad",
+        ha_entity: capteur, commands: T.map(([n, k]) => ({ name: n, keycode: "bt:" + k })), inputs: [], power: { type: "", on: [], off: [], toggle: [] } });
+      this._adding = false; this._bt = null; this._save();
+    };
+    if (!capteur) return h("div", { class: "pick" }, h("p", { class: "warn" },
+      "Le Bluetooth du hub n'est pas activé. Dans le YAML ESPHome du hub, ajoute « bluetooth: true » sous harmony_hub et les actions bt_appairer, bt_touche et bt_oublier (voir esphome/harmony-hub.yaml du dépôt), puis reflashe."),
+      h("button", { class: "danger", onclick: () => { this._adding = false; this._render(); } }, "Annuler"));
+    const conn = st[capteur].state === "on";
+    return h("div", { class: "pick" },
+      h("small", {}, "Console"), h("div", { class: "chips" }, ...Object.entries(CONSOLES).map(([k, l]) =>
+        h("button", { class: "chip" + (B.console === k ? " on" : ""), disabled: k !== "PS4", onclick: () => { B.console = k; this._render(); } }, l))),
+      h("p", { class: "mut" }, conn ? "Console connectée au hub." : "Aucune console connectée. Appaire-la une fois : le hub s'y reconnecte ensuite tout seul."),
+      h("button", { onclick: appairer }, "Rendre le hub visible (2 min)"),
+      B.msg ? h("p", { class: "mut" }, B.msg) : null,
+      h("p", { class: "mut" }, "La manette reste nécessaire pour allumer la console : le hub navigue dans les menus et pilote la lecture vidéo."),
+      h("div", { class: "wnav" }, h("button", { class: "danger", onclick: () => { this._adding = false; this._bt = null; this._render(); } }, "Annuler"),
+        h("button", { class: "pri", onclick: ajouter }, "Ajouter la console")));
+  }
   // Fenêtre modale : fond assombri, Échap ou clic à côté pour fermer.
   _addDialog() {
     const close = () => { this._adding = false; this._ar = null; this._haf = null; this._render(); };
     const tab = (k, l) => h("button", { class: "chip" + (this._addTab === k ? " on" : ""), onclick: () => { this._addTab = k; this._render(); } }, l);
-    const body = this._addTab === "ha" ? this._addHaDevice() : this._addDevice();
+    const body = this._addTab === "ha" ? this._addHaDevice() : this._addTab === "bt" ? this._addBtDevice() : this._addDevice();
     const dlg = h("div", { class: "dlg", role: "dialog", "aria-modal": "true", "aria-label": "Ajouter un appareil" },
       h("div", { class: "dhd" }, h("h2", {}, "Ajouter un appareil"), h("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕")),
-      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)")), body);
+      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)"), tab("bt", "Console Bluetooth")), body);
     const ovl = h("div", { class: "ovl", onclick: e => { if (e.target === ovl) close(); } }, dlg);
     this._installEsc();
     return ovl;
