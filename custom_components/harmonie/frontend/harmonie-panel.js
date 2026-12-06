@@ -422,9 +422,7 @@ class HarmoniePanel extends HTMLElement {
         h("button", { class: "icot txt" + (b.icon == null ? " on" : ""), title: "Icône de la commande dans le lot", onclick: () => choisir(null) }, "Auto"),
         h("button", { class: "icot txt" + (b.icon === 0 ? " on" : ""), title: "Texte seul", onclick: () => choisir(0) }, "Aucune"),
         ...icones.filter(f => !f.lot).sort((x, y) => x.id - y.id).map(f => h("button", { class: "icot" + (b.icon === f.id ? " on" : ""), title: f.nom, "aria-label": f.nom,
-          onclick: () => choisir(f.id) }, h("img", { src: ICO_CMD + f.id + ".png", alt: "" }))),
-        ...icones.filter(f => f.lot).map(f => h("button", { class: "icot txt" + (b.icon === f.id ? " on" : ""), title: "Icône incertaine (absente de ce firmware)",
-          onclick: () => choisir(f.id) }, f.nom))) : null;
+          onclick: () => choisir(f.id) }, h("img", { src: ICO_CMD + f.id + ".png", alt: "" })))) : null;
       return [h("li", { class: "grow r-ecran" }, lab, sel, h("div", {}, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n })))), ico,
         h("div", { class: "btns" }, h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
           h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.screen.splice(i, 1); this._icoOuvert = null; this._save(); } }, "✕"))), grille];

@@ -375,3 +375,8 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - v0.9.6 : choix de l'icône en images dans le panneau.
   - Les 107 PNG de luadraws/appscommon/asset/commands sont copiés dans custom_components/harmonie/frontend/commandes/ et servis par /harmonie_static/commandes/<id>.png.
   - Un clic sur l'icône d'une touche d'écran ouvre une grille sur fond sombre, comme la télécommande. On y trouve Auto, Aucune, les 107 pictogrammes (nom au survol), puis les FunctionId- du lot sans pictogramme connu.
+- v0.9.7 : la grille ne montre plus les numéros du lot sans pictogramme (Netflix 208, YouTube 213, Apps 211…). La télécommande n'affiche que du texte pour ces numéros, comme « Aucune ».
+  - Piste pour de vrais logos (non testée) : newCommandButton construit le chemin `"appscommon/asset/commands/" .. tostring(FunctionId-) .. ".png"`.
+    - Un FunctionId- en chaîne (« ../../../../../data/resources/x ») viserait un PNG stocké par la télécommande.
+    - Il faudrait aussi qu'elle télécharge ce PNG. Images d'activité : ImageKey + BaseImageUri, demandées au hub via addToResourceRequests.
+    - Risque : le hal ou la synchro peuvent refuser un FunctionId- non entier. À tester sur un lot de secours.
