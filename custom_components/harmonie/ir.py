@@ -341,4 +341,12 @@ def infos(lot: dict) -> dict:
     devs = {str(i): {"inputs": [x.get("InputName") for x in app["input"].get("Inputs") or [] if x.get("InputName")],
                      "apple_tv": est_apple_tv(app)}
             for i, app in appareils_ir(lot).items()}
-    return {"activities": acts, "devices": devs}
+    fonctions = {}
+    for m in (_ressource(lot, "/MapList") or {}).get("ButtonMaps", []):
+        for bt in m.get("Buttons") or []:
+            x = bt.get("ButtonAction") or {}
+            if isinstance(x.get("FunctionId-"), int) and x.get("CommandName"):
+                fonctions.setdefault(x["FunctionId-"], x["CommandName"])
+    return {"activities": acts, "devices": devs,
+            # icônes possibles des touches d'écran : FunctionId- → nom de commande
+            "icones": [{"id": k, "nom": v} for k, v in sorted(fonctions.items(), key=lambda kv: kv[1].lower())]}

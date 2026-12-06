@@ -105,7 +105,7 @@ class Tests(unittest.TestCase):
                                "MenuItem": {"IndexInMenu": i, "MenuName": "Activity.54050008"}, "TextOnRemote": cmd,
                                "ButtonDoublePressAction": None, "ButtonLongPressAction": None}
         trouver(l, "MapList")["ButtonMaps"].append({"__type": "ActivityButtonMap", "ActivityId-": 54050008, "Buttons": [
-            {"__type": "HardRemoteButton", "ButtonKey": "VolumeUp", "ButtonAction": {"CommandName": "Power", "DeviceId-": 84028673}},
+            {"__type": "HardRemoteButton", "ButtonKey": "VolumeUp", "ButtonAction": {"CommandName": "Power", "DeviceId-": 84028673, "FunctionId-": 5}},
             soft(1, "Appris"), soft(0, "Power")]})
         return l
 
@@ -128,6 +128,13 @@ class Tests(unittest.TestCase):
         self.assertEqual([(b["MenuItem"]["IndexInMenu"], b["TextOnRemote"], b["ButtonAction"]["CommandName"]) for b in douces],
                          [(0, "Netflix", "Power"), (1, "Marche", "Power")])
         self.assertEqual(sum(b["__type"] == "HardRemoteButton" for b in carte["Buttons"]), 1)
+        # icône : celle de la commande (FunctionId- vu dans le lot), aucune pour une appli,
+        # ou celle choisie dans le panneau
+        self.assertEqual([b["ButtonAction"].get("FunctionId-") for b in douces], [None, 5])
+        a["screen"][0]["icon"] = 208
+        carte = next(m for m in trouver(lot.appliquer(l, harmonie._clean(cfg)), "MapList")["ButtonMaps"]
+                     if m.get("ActivityId-") == 54050008)
+        self.assertEqual([b["ButtonAction"].get("FunctionId-") for b in carte["Buttons"] if b["__type"] == "SoftRemoteButton"], [208, 5])
 
     def test_sequence_personnalisee(self):
         ir = sys.modules["harmonie.ir"]

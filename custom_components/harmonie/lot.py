@@ -603,14 +603,29 @@ def _ecran_activite(cfg: dict, a: dict) -> list[tuple[dict, str, str]]:
     est celui que Home Assistant suit (activites.bouton_ecran_panneau)."""
     if isinstance(a.get("screen"), list):
         devs = {d.get("id"): d for d in cfg.get("devices", [])}
-        return [(devs[b["device"]], b["command"], b.get("label") or b["command"])
+        return [(devs[b["device"]], b["command"], b.get("label") or b["command"], b.get("icon"))
                 for b in a["screen"] if b.get("device") in devs]
     return [(d, cmd, cmd) for d, cmd in boutons_activite(cfg, a)]
 
 
+def fonctions_lot(ml: dict | None) -> dict[str, int]:
+    """Nom de commande → FunctionId- vu dans les cartes du lot. La télécommande choisit
+    l'icône d'une touche d'écran d'après ce numéro (195 = Home → maison, 208 = Netflix…) ;
+    sans numéro, la touche n'a que son texte."""
+    out: dict[str, int] = {}
+    for m in (ml or {}).get("ButtonMaps") or []:
+        for b in m.get("Buttons") or []:
+            a = b.get("ButtonAction") or {}
+            if isinstance(a.get("FunctionId-"), int) and a.get("CommandName"):
+                out.setdefault(a["CommandName"], a["FunctionId-"])
+    return out
+
+
 def _poser_boutons_ecran(ml: dict, carte: dict, douce: dict, aid: int,
-                         ecran: list[tuple[dict, str, str]], id_appareil: dict) -> None:
-    for n, (d, cmd, libelle) in enumerate(ecran):
+                         ecran: list[tuple], id_appareil: dict) -> None:
+    fonctions = fonctions_lot(ml)
+    for n, (d, cmd, libelle, *reste) in enumerate(ecran):
+        icone = reste[0] if reste else None
         noms = [c.get("name") for c in d.get("commands", []) if c.get("name")]
         b = copy.deepcopy(douce)
         # « App : … », « Allumer »… ne sont pas des commandes de l'appareil : la carte garde
@@ -619,6 +634,9 @@ def _poser_boutons_ecran(ml: dict, carte: dict, douce: dict, aid: int,
         b["ButtonAction"]["DeviceId-"] = id_appareil.get(d.get("id"))
         b["MenuItem"] = {"IndexInMenu": n, "MenuName": f"Activity.{aid}"}
         b["TextOnRemote"] = libelle
+        # icône : choisie dans le panneau (0 = aucune), sinon celle de la commande ; jamais
+        # celle du modèle copié (toutes les touches avaient la maison de « Home »)
+        b["ButtonAction"]["FunctionId-"] = (icone or None) if isinstance(icone, int) else fonctions.get(cmd)
         for k in ("ButtonDoublePressAction", "ButtonLongPressAction"):
             if k in b:
                 b[k] = None
@@ -796,6 +814,7 @@ def _cartes_appareils(lot: dict, presents: set, nouveaux_ha: list[tuple[int, dic
                 b["ButtonAction"]["DeviceId-"] = ident
                 b["MenuItem"] = {"IndexInMenu": n, "MenuName": f"Device.{ident}"}
                 b["TextOnRemote"] = c["name"]
+                b["ButtonAction"]["FunctionId-"] = None     # pas l'icône du modèle copié
                 carte["Buttons"].append(b)
                 if _taille(ml) > LIMITE_RESSOURCE:
                     carte["Buttons"].pop()

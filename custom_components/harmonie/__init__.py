@@ -149,10 +149,16 @@ def _clean(cfg: dict) -> dict:
             ecran = a.get("screen")
             if isinstance(ecran, list):
                 # touches d'écran choisies dans le panneau (écrites dans la carte à la synchro)
-                acts[-1]["screen"] = [{"label": _txt(b.get("label"))[:24] or _txt(b.get("command"))[:24],
-                                       "device": _txt(b["device"]), "command": _txt(b.get("command"))}
-                                      for b in ecran[:MAX_ECRAN] if isinstance(b, dict)
-                                      and _txt(b.get("device")) in ids and _txt(b.get("command"))]
+                acts[-1]["screen"] = []
+                for b in ecran[:MAX_ECRAN]:
+                    if not (isinstance(b, dict) and _txt(b.get("device")) in ids and _txt(b.get("command"))):
+                        continue
+                    e = {"label": _txt(b.get("label"))[:24] or _txt(b.get("command"))[:24],
+                         "device": _txt(b["device"]), "command": _txt(b.get("command"))}
+                    ic = b.get("icon")
+                    if isinstance(ic, int) and not isinstance(ic, bool) and 0 <= ic <= 100000:
+                        e["icon"] = ic          # FunctionId- de l'icône (0 = aucune)
+                    acts[-1]["screen"].append(e)
             img = a.get("image")
             if (isinstance(img, dict) and all(isinstance(img.get(k), str) and B64.match(img[k])
                                               and 0 < len(img[k]) <= MAX_ICONE_B64 for k in ("png", "small"))):

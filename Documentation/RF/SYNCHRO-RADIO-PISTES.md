@@ -345,3 +345,10 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Séquence, touches d'écran et touches physiques sont présentées en grilles : libellé, appareil, commande, boutons.
   - Corrigé : la classe .kc existait déjà (max-width 150 px), et la règle .favs li centrait le contenu. Les nouvelles sections utilisent .bloc / .lst / .grow / .kg.
   - Vérifié sur un aperçu Chrome sans interface, avec un faux `hass`.
+- v0.9.3 : icône des touches d'écran.
+  - La télécommande choisit l'icône d'après ButtonAction.FunctionId- : 195 = Home (maison), 208 = Netflix, 211 = Apps, 244 = Movie…
+    - ButtonImageKey, ButtonImagePath et ImageId sont toujours null dans le lot réel (sauvegardes/lot-vrai-avant-test-20261204.json).
+  - Les touches créées copiaient le FunctionId- 195 du modèle : toutes avaient la maison (photo du 2026-12-06).
+  - Touches d'écran d'activité : FunctionId- = celui de la commande dans le lot, sinon null (texte seul), ou celui choisi dans le panneau (« icon », 0 = aucune).
+  - Touches d'écran des appareils HA : FunctionId- = null.
+  - infos_lot donne la liste des icônes possibles (FunctionId- → commande).

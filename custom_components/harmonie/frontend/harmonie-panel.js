@@ -398,11 +398,16 @@ class HarmoniePanel extends HTMLElement {
       const cmd = h("input", { value: b.command || "", maxlength: 80, list: lid, "aria-label": "Commande" });
       cmd.addEventListener("change", () => { b.command = cmd.value.trim(); if (!b.label) b.label = b.command.replace(/^App : /, ""); this._save(); });
       const mv = dx => { const j = i + dx; if (j < 0 || j >= a.screen.length) return; [a.screen[i], a.screen[j]] = [a.screen[j], a.screen[i]]; this._save(); };
-      return h("li", { class: "grow r-ecran" }, lab, sel, h("div", {}, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n })))),
+      // icône affichée par la télécommande (FunctionId- d'une commande connue du lot)
+      const ico = h("select", { "aria-label": "Icône" }, h("option", { value: "" }, "Auto"), h("option", { value: "0" }, "Aucune"),
+        ...((this._lotInfo || {}).icones || []).map(f => h("option", { value: String(f.id) }, f.nom)));
+      ico.value = b.icon == null ? "" : String(b.icon);
+      ico.addEventListener("change", () => { if (ico.value === "") delete b.icon; else b.icon = parseInt(ico.value, 10); this._save(); });
+      return h("li", { class: "grow r-ecran" }, lab, sel, h("div", {}, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n })))), ico,
         h("div", { class: "btns" }, h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
           h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.screen.splice(i, 1); this._save(); } }, "✕")));
     });
-    const tete = a.screen.length ? h("div", { class: "grow r-ecran mut" }, h("span", {}, "Libellé"), h("span", {}, "Appareil"), h("span", {}, "Commande"), h("span", {})) : null;
+    const tete = a.screen.length ? h("div", { class: "grow r-ecran mut" }, h("span", {}, "Libellé"), h("span", {}, "Appareil"), h("span", {}, "Commande"), h("span", {}, "Icône"), h("span", {})) : null;
     return h("div", { class: "bloc" }, note, tete, h("ol", { class: "lst" }, ...lignes),
       h("div", { class: "inl" },
         a.screen.length < 30 ? h("button", { class: "sec", onclick: () => { const d = devs[0]; if (!d) return; const c = this._cmdNames(d)[0] || ""; a.screen.push({ label: c, device: d.id, command: c }); this._save(); } }, "Ajouter une touche d'écran") : null,
@@ -892,7 +897,7 @@ const CSS = `
 .lst{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
 .lst>li.grow,div.grow{display:grid;gap:8px;align-items:center}
 .grow>*{min-width:0}.grow input,.grow select{width:100%;flex:none;box-sizing:border-box;min-width:0}
-.r-ecran{grid-template-columns:minmax(80px,1fr) minmax(110px,1fr) minmax(150px,1.6fr) max-content}
+.r-ecran{grid-template-columns:minmax(80px,1fr) minmax(100px,1fr) minmax(140px,1.4fr) minmax(90px,.9fr) max-content}
 .r-etape{grid-template-columns:minmax(100px,1fr) minmax(150px,1.6fr) max-content max-content}
 .r-etape>.full{grid-column:1/-1}
 .kg{grid-template-columns:96px minmax(120px,1fr) minmax(120px,1fr)}
