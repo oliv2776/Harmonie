@@ -639,6 +639,9 @@ REMONTEE_LOGO = "../../../../../../../../data/resources/"
 MAX_LOGOS = 12      # 2 ressources par logo dans le hub (HARMONIE_RES_MAX)
 
 
+SUFFIXE_LOGO = "?logo"
+
+
 def cle_logo(png_b64: str) -> str:
     return "l" + hashlib.sha256(png_b64.encode()).hexdigest()[:8] + ".png"
 
@@ -671,15 +674,21 @@ def _servir_logos(out: dict, st: dict, logos: list[str]) -> None:
     place = us["MaxCount"] if isinstance(us.get("MaxCount"), int) and us["MaxCount"] > 0 else 5
     for lg in logos:
         cle = cle_logo(lg)
-        if cle not in valeurs and len(valeurs) >= place:
+        # Valeur « l<hex>.png?logo » : la télécommande nomme le fichier par « .*/(.*).png » (donc
+        # toujours l<hex>.png, chemin de la touche inchangé) et le hub ignore ce qui suit « ? ».
+        # Mais le menu Fonds d'écran ne liste que les valeurs égales à « <vignette sans _small> » :
+        # le logo n'y apparaît plus.
+        valeurs = [v for v in valeurs if v != cle]
+        val = cle + SUFFIXE_LOGO
+        if val not in valeurs and len(valeurs) >= place:
             break
         for k in (cle, cle.replace(".png", "_small.png")):
             uri = seau + k
             if not any(r.get("uri") == uri for r in out["responses"]):
                 out["responses"].append({"uri": uri, "body-type": "image/png", "resource": lg,
                                          "etag": etag_contenu(lg)})
-        if cle not in valeurs:
-            valeurs.append(cle)
+        if val not in valeurs:
+            valeurs.append(val)
     us["Values"] = valeurs
 
 

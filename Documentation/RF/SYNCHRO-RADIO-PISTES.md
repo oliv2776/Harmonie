@@ -424,3 +424,10 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - v0.9.12 : la page d'une activité n'a plus de section favoris (ni « Page Favoris », ni « Chaînes favorites ») : tout se règle dans l'onglet Favoris. Les données (a.favorites, a.fav) ne changent pas.
 - v0.9.12 vérifiée le 2026-12-06 : un appui sur un favori lance bien l'appli sur l'Apple TV.
 - v0.9.13 : l'onglet Boutons est retiré du panneau, mais ses données restent dans la config. L'ordre des onglets se change par glisser-déposer. Il est gardé dans le localStorage du navigateur (« harmonie-onglets »), donc il faut le refaire sur chaque appareil.
+- v0.9.13 vérifiée le 2026-12-06 : le glisser-déposer des onglets marche.
+- v0.9.14 : les logos des touches d'écran (YouTube, Canal +) apparaissaient dans le menu Fonds d'écran de la télécommande, parce qu'ils sont livrés par UserImages.
+  - Le menu (juniper/settings/background.lua) liste les fichiers `X_small.png` de resources/ dont `X.png` figure dans UserImages.Values.
+  - Le proxy (luaworks proxy/sync.lua, bytecode) nomme le fichier téléchargé par `.*/(.*).png`.
+  - Correctif : la valeur devient `l<hex>.png?logo`. Fichier toujours l<hex>.png, nom de ressource du hub inchangé (coupé au « ? »), mais plus de correspondance dans le menu.
+  - Écarté : ne pas servir _small, car un 404 arrête la synchro.
+  - À vérifier sur le matériel : la synchro se termine, les logos restent sur les touches, et le menu Fonds d'écran ne les montre plus.

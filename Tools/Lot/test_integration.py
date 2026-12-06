@@ -155,7 +155,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(douces[1]["ButtonAction"]["FunctionId-"], 5)
         st = trouver(out, "Settings")
         us = next(x for x in st["Settings"] if x["Name"] == "UserImages")
-        self.assertIn(cle, us["Values"])
+        self.assertIn(cle + lot.SUFFIXE_LOGO, us["Values"])      # caché du menu Fonds d'écran
+        self.assertNotIn(cle, us["Values"])
         self.assertNotIn("", us["Values"])
         uris = [r["uri"] for r in out["responses"] if r.get("body-type") == "image/png"]
         self.assertIn(st["UserImageBucketUri"] + cle, uris)
