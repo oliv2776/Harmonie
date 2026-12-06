@@ -20,7 +20,7 @@ from homeassistant.helpers.storage import Store
 
 _LOGGER = logging.getLogger(__name__)
 
-from . import hubpush
+from . import hubpush, ir
 from .activites import Activites
 from . import lot as lotmod
 from .lot import REGLAGES_IGNORES
@@ -73,6 +73,7 @@ def _light_data(d):
 
 
 MAX_FAVORITES = 50
+MAX_ECRAN = 30          # touches d'écran par activité
 
 
 def _touches(v, ids: set) -> dict:
@@ -125,6 +126,9 @@ def _clean(cfg: dict) -> dict:
             for s in (a.get("steps") or [])[:20]:
                 if isinstance(s, dict) and _txt(s.get("device")) in ids:
                     step = {"device": _txt(s["device"]), "command": _txt(s.get("command")) or "Power"}
+                    delai = s.get("delay")
+                    if isinstance(delai, int) and not isinstance(delai, bool) and 0 < delai <= 30000:
+                        step["delay"] = delai          # ms d'attente après l'étape
                     data = _light_data(s.get("data"))
                     if data:
                         step["data"] = data
@@ -142,6 +146,13 @@ def _clean(cfg: dict) -> dict:
                          # appareils HA laissés allumés quand on passe à une autre activité
                          "keep_on": a.get("keep_on") is True,
                          "keys": _touches(a.get("keys"), ids)})
+            ecran = a.get("screen")
+            if isinstance(ecran, list):
+                # touches d'écran choisies dans le panneau (écrites dans la carte à la synchro)
+                acts[-1]["screen"] = [{"label": _txt(b.get("label"))[:24] or _txt(b.get("command"))[:24],
+                                       "device": _txt(b["device"]), "command": _txt(b.get("command"))}
+                                      for b in ecran[:MAX_ECRAN] if isinstance(b, dict)
+                                      and _txt(b.get("device")) in ids and _txt(b.get("command"))]
             img = a.get("image")
             if (isinstance(img, dict) and all(isinstance(img.get(k), str) and B64.match(img[k])
                                               and 0 < len(img[k]) <= MAX_ICONE_B64 for k in ("png", "small"))):
@@ -267,6 +278,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def ws_get(hass, connection, msg):
         st = hass.data[DOMAIN]
         connection.send_result(msg["id"], {**st["data"], "images_perso": lotmod.images_perso(st["data"], st.get("lot"))})
+
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/infos_lot"})
+    @callback
+    def ws_infos_lot(hass, connection, msg):
+        """Séquences et touches d'écran du lot (lecture seule), applis de l'Apple TV."""
+        from homeassistant.helpers import entity_registry as er
+        st = hass.data[DOMAIN]
+        res = ir.infos(st["lot"]) if st.get("lot") else {"activities": {}, "devices": {}}
+        reg = er.async_get(hass)
+        lecteur = next((e.entity_id for e in reg.entities.values()
+                        if e.platform == "apple_tv" and e.domain == "media_player" and not e.disabled_by), None)
+        etat = hass.states.get(lecteur) if lecteur else None
+        res["apple_tv_apps"] = list((etat.attributes.get("source_list") if etat else None) or [])
+        connection.send_result(msg["id"], res)
 
     @websocket_api.require_admin
     @websocket_api.websocket_command({vol.Required("type"): "harmonie/save_config",
@@ -457,6 +482,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     websocket_api.async_register_command(hass, ws_pousser)
     websocket_api.async_register_command(hass, ws_synchroniser)
     websocket_api.async_register_command(hass, ws_get)
+    websocket_api.async_register_command(hass, ws_infos_lot)
     websocket_api.async_register_command(hass, ws_save)
     websocket_api.async_register_command(hass, ws_import_lot)
     websocket_api.async_register_command(hass, ws_export_lot)

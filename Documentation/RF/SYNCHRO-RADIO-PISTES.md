@@ -325,3 +325,19 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Événement harmonie_geste {touche, clics, long, activite_id, activite} pour les automatisations.
   - Sans réglage, la touche garde le comportement par défaut de la v0.8.6 (appui long de l'Apple TV, répétition des flèches et du volume).
   - Tant qu'aucun relâché n'a été reçu (hub ancien), c'est l'ancien chemin qui s'applique : l'appui part dès l'appui.
+- v0.9.1 : touches d'écran, séquence d'allumage modifiable, applis de l'Apple TV.
+  - Touches d'écran des activités venues de Harmony :
+    - Elles ne faisaient rien en mode hub. La télécommande envoie indexInMenu sans deviceId, et HA ne cherchait que dans les activités qu'il avait créées.
+    - Elles sont maintenant retrouvées dans la carte ActivityButtonMap du lot (SoftRemoteButton, MenuItem.IndexInMenu) : ir.bouton_ecran.
+  - Écran choisi dans le panneau : liste « screen » de l'activité (libellé, appareil, commande).
+    - Écrit à la synchro dans la carte de l'activité : ses SoftRemoteButton sont remplacés, les touches physiques restent.
+    - Si la commande n'existe pas sur l'appareil (« App : … »), la carte garde une vraie commande de l'appareil. HA joue celle du panneau, retrouvée par son indexInMenu.
+    - Sans « screen », la carte du lot n'est pas modifiée (test d'aller-retour).
+  - Séquence personnalisée : dès qu'une étape de l'activité vise un appareil du lot, HA joue les étapes du panneau au lieu des rôles du lot (ir.sequence_perso).
+    - D'abord les extinctions : appareils HA de l'activité quittée, et appareils du lot allumés qui ne figurent pas dans la séquence.
+    - Commandes possibles : Allumer, Éteindre, « Entrée : X », « App : X » ou une commande IR, avec une attente (« delay », en ms) après chaque étape.
+    - « Allumer » est sauté, sans attente, si l'appareil est déjà allumé.
+    - Le lot n'est pas modifié : aucune synchro nécessaire pour la séquence.
+  - Applis de l'Apple TV : la commande « App : <nom> » appelle media_player.select_source. La liste vient de source_list.
+    - Utilisable dans une séquence, sur une touche d'écran ou sur une touche physique.
+  - Nouveau websocket harmonie/infos_lot, en lecture seule : séquence et écran de chaque activité du lot, entrées des appareils, applis de l'Apple TV.

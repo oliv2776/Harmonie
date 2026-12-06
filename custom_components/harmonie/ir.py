@@ -236,3 +236,109 @@ def touche_activite(lot: dict, activite: str | int | None, touche: str, longue: 
             if act.get("CommandName") and act.get("DeviceId-") is not None:
                 return act["DeviceId-"], act["CommandName"]
     return None
+
+
+# ------------------------------------------------------------------ touches d'écran
+
+def boutons_ecran(lot: dict, activite: str | int | None) -> list[dict]:
+    """Touches d'écran d'une activité du lot (SoftRemoteButton de son ActivityButtonMap),
+    dans l'ordre de IndexInMenu : [{"index", "device" (Id-), "command", "label"}]."""
+    out = []
+    if activite is None:
+        return out
+    for m in (_ressource(lot, "/MapList") or {}).get("ButtonMaps", []):
+        if m.get("__type") != "ActivityButtonMap" or str(m.get("ActivityId-")) != str(activite):
+            continue
+        for b in m.get("Buttons") or []:
+            mi = b.get("MenuItem") or {}
+            act = b.get("ButtonAction") or {}
+            if "SoftRemoteButton" in str(b.get("__type")) and isinstance(mi.get("IndexInMenu"), int):
+                out.append({"index": mi["IndexInMenu"], "device": act.get("DeviceId-"),
+                            "command": act.get("CommandName"), "label": b.get("TextOnRemote") or act.get("CommandName")})
+    return sorted(out, key=lambda x: x["index"])
+
+
+def bouton_ecran(lot: dict, activite: str | int | None, index: int) -> tuple | None:
+    """Touche d'écran n° `index` d'une activité du lot → (Id- de l'appareil, commande)."""
+    b = next((x for x in boutons_ecran(lot, activite) if x["index"] == index), None)
+    return (b["device"], b["command"]) if b and b["device"] is not None and b["command"] else None
+
+
+# ------------------------------------------------------------------ séquence personnalisée
+#
+# Étapes du panneau pour un appareil du lot : commande « Allumer », « Éteindre »,
+# « Entrée : <nom> », « App : <nom> » (Apple TV), ou nom d'une commande IR ; « delay » (ms) après.
+
+ALLUMER, ETEINDRE, ENTREE, APP = "Allumer", "Éteindre", "Entrée : ", "App : "
+
+
+def sequence_lot(lot: dict, activite: str | int | None) -> list[dict]:
+    """Séquence de la télécommande (rôles du lot) traduite en étapes du panneau."""
+    apps = appareils_ir(lot)
+    roles = sorted(_roles(lot, activite), key=lambda r: r.get("PowerOnOrder") or 0)
+    etapes, delai = [], 0
+    for r in roles:
+        d = r["DeviceId-"]
+        if d in apps:
+            etapes.append({"device": f"d{d}", "command": ALLUMER})
+            delai = max(delai, int(apps[d]["power"].get("PowerOnDelay") or 0))
+    if etapes and delai:
+        etapes[-1]["delay"] = min(delai, 10000)
+    for r in roles:
+        nom = (r.get("SelectedInput") or {}).get("Name")
+        if nom and r["DeviceId-"] in apps:
+            etapes.append({"device": f"d{r['DeviceId-']}", "command": ENTREE + nom})
+    return etapes
+
+
+def sequence_perso(lot: dict, etapes: list[tuple], allumes: set) -> list[tuple]:
+    """Étapes à jouer pour une séquence personnalisée. `etapes` : (Id- du lot ou None, commande,
+    délai ms, appel HA ou None). Les appareils du lot allumés qui ne figurent pas dans la
+    séquence sont éteints d'abord ; « Allumer » est sauté pour un appareil déjà allumé."""
+    apps = appareils_ir(lot)
+    voulus = {e[0] for e in etapes if e[0] is not None}
+    out: list[tuple] = []
+    for dev_id in sorted(allumes - voulus, key=str):
+        if dev_id in apps:
+            out += _eteindre(apps[dev_id], dev_id)
+        allumes.discard(dev_id)
+    for dev_id, cmd, delai, appel in etapes:
+        if dev_id is None:
+            if appel:
+                out.append(("ha", appel))
+        elif dev_id not in apps:
+            continue
+        elif cmd == ALLUMER:
+            if dev_id in allumes:
+                continue
+            out += _allumer(apps[dev_id], dev_id)
+            allumes.add(dev_id)
+        elif cmd == ETEINDRE:
+            out += _eteindre(apps[dev_id], dev_id)
+            allumes.discard(dev_id)
+        elif cmd.startswith(ENTREE):
+            nom = cmd[len(ENTREE):]
+            entree = next((i for i in apps[dev_id]["input"].get("Inputs") or [] if i.get("InputName") == nom), None)
+            out += _actions((entree or {}).get("Actions"), dev_id) if entree else [("ir", dev_id, nom)]
+        elif cmd.startswith(APP):
+            out.append(("app", dev_id, cmd[len(APP):]))
+        else:
+            out.append(("ir", dev_id, cmd))
+        if delai:
+            out.append(("pause", min(int(delai), 30000)))
+    return out
+
+
+def infos(lot: dict) -> dict:
+    """Ce que le panneau montre du lot : par activité (Id-) sa séquence et ses touches d'écran ;
+    par appareil (Id-) ses entrées et si c'est une Apple TV."""
+    acts = {}
+    for a in (_ressource(lot, "/ActivityList") or {}).get("Activities", []):
+        i = a.get("Id-")
+        acts[str(i)] = {"sequence": sequence_lot(lot, i),
+                        "ecran": [{"label": b["label"], "device": f"d{b['device']}", "command": b["command"]}
+                                  for b in boutons_ecran(lot, i)]}
+    devs = {str(i): {"inputs": [x.get("InputName") for x in app["input"].get("Inputs") or [] if x.get("InputName")],
+                     "apple_tv": est_apple_tv(app)}
+            for i, app in appareils_ir(lot).items()}
+    return {"activities": acts, "devices": devs}

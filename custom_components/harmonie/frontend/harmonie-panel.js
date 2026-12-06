@@ -88,6 +88,8 @@ class HarmoniePanel extends HTMLElement {
       this._cfg = this._cfg || { devices: [], activities: [], pending: false };
     }
     migrate(this._cfg); this._snap = JSON.stringify(this._cfg); this._render(); this._loadIcons();
+    // séquences et touches d'écran du lot, applis de l'Apple TV (lecture seule)
+    if (!this._local) this._hass.callWS({ type: "harmonie/infos_lot" }).then(r => { this._lotInfo = r; this._render(); }).catch(() => {});
   }
   async _save(noHist) {
     const now = JSON.stringify(this._cfg);
@@ -365,6 +367,46 @@ class HarmoniePanel extends HTMLElement {
     if (i < 0 || j < 0 || j >= l.length) return;
     [l[i], l[j]] = [l[j], l[i]]; this._save();
   }
+  _cmdNames(d) {
+    // commandes proposées pour un appareil : spéciales (appareil du lot) puis les siennes
+    if (!d) return [];
+    const info = (this._lotInfo || {}).devices || {}, li = d.origin_id != null ? info[String(d.origin_id)] : null, out = [];
+    if (d.type !== "ha" && d.origin_id != null) {
+      out.push("Allumer", "Éteindre", ...((li && li.inputs) || []).map(n => "Entrée : " + n));
+      if (li && li.apple_tv) out.push(...((this._lotInfo || {}).apple_tv_apps || []).map(n => "App : " + n));
+    }
+    return out.concat(d.commands.map(c => c.name));
+  }
+  _screenEditor(a, info) {
+    const orig = a.origin_id != null ? ((info.activities[String(a.origin_id)] || {}).ecran || []) : null;
+    const devs = this._cfg.devices, nomDev = id => (devs.find(x => x.id === id) || {}).name || "?";
+    const note = h("p", { class: "mut" }, "Les touches affichées sur l'écran de la télécommande pendant l'activité. Une modification demande une synchronisation.");
+    if (!Array.isArray(a.screen)) {
+      const auto = orig ? orig : [];
+      return h("div", { class: "favs" }, note,
+        orig ? h("ol", { class: "mut" }, ...(auto.length ? auto.map(b => h("li", {}, b.label + " (" + nomDev(b.device) + " → " + b.command + ")")) : [h("li", {}, "(aucune)")]))
+             : h("p", { class: "mut" }, "Générées automatiquement à partir des appareils Home Assistant de la séquence."),
+        h("button", { class: "sec", disabled: orig && !this._lotInfo, onclick: () => { a.screen = auto.map(b => ({ label: b.label, device: b.device, command: b.command })); this._save(); } }, "Personnaliser les touches d'écran"));
+    }
+    const lignes = a.screen.map((b, i) => {
+      const lab = h("input", { value: b.label || "", maxlength: 24, placeholder: "Libellé", "aria-label": "Libellé", style: "width:120px" });
+      lab.addEventListener("change", () => { b.label = lab.value.trim(); this._save(); });
+      const sel = h("select", { "aria-label": "Appareil" }, ...devs.map(d => h("option", { value: d.id }, d.name)));
+      sel.value = b.device;
+      sel.addEventListener("change", () => { b.device = sel.value; const d = devs.find(x => x.id === sel.value); b.command = (d && this._cmdNames(d)[0]) || ""; this._save(); });
+      const d = devs.find(x => x.id === b.device), lid = "scr-" + i;
+      const cmd = h("input", { value: b.command || "", maxlength: 80, list: lid, "aria-label": "Commande" });
+      cmd.addEventListener("change", () => { b.command = cmd.value.trim(); if (!b.label) b.label = b.command.replace(/^App : /, ""); this._save(); });
+      const mv = dx => { const j = i + dx; if (j < 0 || j >= a.screen.length) return; [a.screen[i], a.screen[j]] = [a.screen[j], a.screen[i]]; this._save(); };
+      return h("li", { class: "inl" }, lab, sel, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n }))),
+        h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
+        h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.screen.splice(i, 1); this._save(); } }, "✕"));
+    });
+    return h("div", { class: "favs" }, note, h("ol", { class: "favs" }, ...lignes),
+      h("div", { class: "inl" },
+        a.screen.length < 30 ? h("button", { class: "sec", onclick: () => { const d = devs[0]; if (!d) return; const c = this._cmdNames(d)[0] || ""; a.screen.push({ label: c, device: d.id, command: c }); this._save(); } }, "Ajouter une touche d'écran") : null,
+        h("button", { class: "sec", onclick: () => { delete a.screen; this._save(); } }, "Revenir aux touches d'origine")));
+  }
   _keysEditor(a) {
     const keys = a.keys = (a.keys && typeof a.keys === "object") ? a.keys : {};
     const nom = k => (TOUCHES.find(t => t[0] === k) || [k, k])[1];
@@ -376,7 +418,7 @@ class HarmoniePanel extends HTMLElement {
       const d = cur && cur.device ? devs.find(x => x.id === cur.device) : null;
       const lid = "kc-" + k + "-" + g;
       const cmd = d ? h("input", { value: cur.command || "", "aria-label": "Commande", maxlength: 80, list: lid, placeholder: "Commande" }) : null;
-      const dl = d ? h("datalist", { id: lid }, ...d.commands.map(c => h("option", { value: c.name }))) : null;
+      const dl = d ? h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n }))) : null;
       sel.addEventListener("change", () => {
         if (!sel.value) delete keys[k][g];
         else if (sel.value === "__event") keys[k][g] = { event: true };
@@ -409,19 +451,35 @@ class HarmoniePanel extends HTMLElement {
     const name = h("input", { value: a.name, "aria-label": "Nom de l'activité", maxlength: 80 });
     name.addEventListener("change", () => { a.name = name.value; this._save(); });
     const chg = h("button", { class: "danger", onclick: () => { this._pickIcon = !this._pickIcon; this._render(); } }, this._pickIcon ? "Fermer les icônes" : "Changer l'icône");
+    const info = this._lotInfo || { activities: {}, devices: {}, apple_tv_apps: [] };
+    const estLot = d => d && d.type !== "ha" && d.origin_id != null;
+    const perso = a.steps.some(st => estLot(this._cfg.devices.find(x => x.id === st.device)));
+    const seqLot = a.origin_id != null ? ((info.activities[String(a.origin_id)] || {}).sequence || []) : [];
+    const nomDev = id => (this._cfg.devices.find(x => x.id === id) || {}).name || "(appareil inconnu)";
     const steps = h("ol", {}, ...a.steps.map((s, i) => {
       const d = this._cfg.devices.find(x => x.id === s.device);
       const cmd = h("input", { value: s.command, "aria-label": "Commande", maxlength: 80, list: "cmds-" + i });
       cmd.addEventListener("change", () => { s.command = cmd.value; this._save(); });
-      const dl = h("datalist", { id: "cmds-" + i }, ...(d ? d.commands : []).map(c => h("option", { value: c.name })));
+      const dl = h("datalist", { id: "cmds-" + i }, ...this._cmdNames(d).map(n => h("option", { value: n })));
+      const del = h("input", { type: "number", min: 0, max: 30, step: 0.5, value: s.delay ? s.delay / 1000 : "", placeholder: "0", "aria-label": "Attente après l'étape (s)", style: "width:64px" });
+      del.addEventListener("change", () => { const v = Math.round(parseFloat(del.value || "0") * 1000); if (v > 0) s.delay = Math.min(v, 30000); else delete s.delay; this._save(); });
       const mv = (dx) => { const j = i + dx; if (j < 0 || j >= a.steps.length) return; [a.steps[i], a.steps[j]] = [a.steps[j], a.steps[i]]; this._save(); };
-      return h("li", {}, h("span", { class: "stp" }, d ? d.name : "(appareil supprimé)"), cmd, dl,
+      return h("li", {}, h("span", { class: "stp" }, d ? d.name : "(appareil supprimé)"), cmd, dl, h("span", { class: "mut" }, "puis attendre"), del, h("span", { class: "mut" }, "s"),
         h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
         h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.steps.splice(i, 1); this._save(); } }, "✕"), this._lightCtl(d, s.command, s, () => this._save()));
     }));
     const pick = h("select", { "aria-label": "Ajouter une étape" }, h("option", { value: "" }, "Ajouter une étape (appareil)…"),
       ...this._cfg.devices.map(d => h("option", { value: d.id }, d.name)));
-    pick.addEventListener("change", () => { if (pick.value) { const d = this._cfg.devices.find(x => x.id === pick.value), pw = d.power || {}; a.steps.push({ device: pick.value, command: (pw.type === "discrete" && pw.on && pw.on[0]) || (pw.toggle && pw.toggle[0]) || "Power" }); this._save(); } });
+    pick.addEventListener("change", () => { if (pick.value) { const d = this._cfg.devices.find(x => x.id === pick.value), pw = d.power || {}; a.steps.push({ device: pick.value, command: estLot(d) ? "Allumer" : (pw.type === "discrete" && pw.on && pw.on[0]) || (pw.toggle && pw.toggle[0]) || "Power" }); this._save(); } });
+    const seqInfo = [];
+    if (a.origin_id != null && !perso) {
+      seqInfo.push(h("p", { class: "mut" }, "Séquence de la télécommande (Harmony), jouée par Home Assistant" + (a.steps.length ? ", puis les étapes Home Assistant ci-dessous" : "") + " :"),
+        h("ol", { class: "mut" }, ...(seqLot.length ? seqLot.map(st => h("li", {}, nomDev(st.device) + " → " + st.command + (st.delay ? " (attendre " + st.delay / 1000 + " s)" : ""))) : [h("li", {}, "(aucune)")])),
+        h("button", { class: "sec", disabled: !this._lotInfo, onclick: () => { a.steps = seqLot.map(st => ({ ...st })).concat(a.steps); this._save(); } }, "Personnaliser cette séquence"));
+    } else if (a.origin_id != null) {
+      seqInfo.push(h("p", { class: "mut" }, "Séquence personnalisée : les appareils allumés qui n'y figurent pas sont éteints, puis les étapes sont jouées dans l'ordre. Commandes spéciales : Allumer, Éteindre, Entrée : …, App : … (Apple TV)."),
+        h("button", { class: "sec", onclick: () => { a.steps = a.steps.filter(st => !estLot(this._cfg.devices.find(x => x.id === st.device))); this._save(); } }, "Revenir à la séquence de la télécommande"));
+    }
     // image perso (comme celles faites avec l'app sur le Mac) : 70 × 70 et 40 × 40, quelques Ko
     const fimg = h("input", { type: "file", accept: "image/*", "aria-label": "Image perso de l'activité", style: "display:none" });
     fimg.addEventListener("change", async () => {
@@ -436,7 +494,8 @@ class HarmoniePanel extends HTMLElement {
     const up = h("button", { class: "sec", onclick: () => fimg.click() }, a.image ? "Changer l'image perso" : "Image perso…");
     const rm = a.image ? h("button", { class: "sec", onclick: () => { delete a.image; this._save(); } }, "Retirer l'image") : null;
     return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("div", { class: "inl" }, this._actIcon(a, 56), chg, up, rm, fimg), this._pickIcon ? this._iconGrid(a.icon, g => { a.icon = g; delete a.image; this._pickIcon = false; this._save(); }) : null,
-      h("h3", {}, "Séquence d'allumage"), steps, pick,
+      h("h3", {}, "Séquence d'allumage"), ...seqInfo, steps, pick,
+      h("h3", {}, "Touches d'écran"), this._screenEditor(a, info),
       h("h3", {}, "Touches physiques"), this._keysEditor(a),
       h("h3", {}, "Chaînes favorites"), this._favEditor(a.favorites = a.favorites || [], () => this._save()),
       h("h3", {}, "Changement d'activité"),

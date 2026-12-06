@@ -580,22 +580,52 @@ def _cartes_activites(lot: dict, cfg: dict, presentes: set, nouvelles: list[tupl
                 if _taille(ml) > LIMITE_RESSOURCE:
                     carte["Buttons"].pop()
                     break
-        for n, (d, cmd) in enumerate(boutons_activite(cfg, a)):
-            b = copy.deepcopy(douce)
-            b["ButtonAction"]["CommandName"] = cmd
-            b["ButtonAction"]["DeviceId-"] = id_appareil.get(d.get("id"))
-            b["MenuItem"] = {"IndexInMenu": n, "MenuName": f"Activity.{aid}"}
-            b["TextOnRemote"] = cmd
-            for k in ("ButtonDoublePressAction", "ButtonLongPressAction"):
-                if k in b:
-                    b[k] = None
-            carte["Buttons"].append(b)
-            if _taille(ml) > LIMITE_RESSOURCE:      # même limite que pour les appareils
-                carte["Buttons"].pop()
-                break
+        _poser_boutons_ecran(ml, carte, douce, aid, _ecran_activite(cfg, a), id_appareil)
         if carte["Buttons"]:
             cartes.append(carte)
     ml["ButtonMaps"] = cartes
+    # activités venues de Harmony dont l'écran a été choisi dans le panneau : leurs touches
+    # d'écran sont remplacées ; sans « screen », leur carte reste telle quelle
+    for a in cfg.get("activities", []):
+        if not isinstance(a.get("screen"), list) or not isinstance(a.get("origin_id"), int):
+            continue
+        carte = next((m for m in cartes if "ActivityButtonMap" in str(m.get("__type"))
+                      and m.get("ActivityId-") == a["origin_id"]), None)
+        if carte is None or a["origin_id"] not in presentes:
+            continue
+        carte["Buttons"] = [b for b in carte.get("Buttons") or [] if "SoftRemoteButton" not in str(b.get("__type"))]
+        _poser_boutons_ecran(ml, carte, douce, a["origin_id"], _ecran_activite(cfg, a), id_appareil)
+
+
+def _ecran_activite(cfg: dict, a: dict) -> list[tuple[dict, str, str]]:
+    """Touches d'écran d'une activité : (appareil, commande, libellé). Celles choisies dans le
+    panneau (« screen ») ; sinon, pour une activité créée dans HA, boutons_activite. L'ordre
+    est celui que Home Assistant suit (activites.bouton_ecran_panneau)."""
+    if isinstance(a.get("screen"), list):
+        devs = {d.get("id"): d for d in cfg.get("devices", [])}
+        return [(devs[b["device"]], b["command"], b.get("label") or b["command"])
+                for b in a["screen"] if b.get("device") in devs]
+    return [(d, cmd, cmd) for d, cmd in boutons_activite(cfg, a)]
+
+
+def _poser_boutons_ecran(ml: dict, carte: dict, douce: dict, aid: int,
+                         ecran: list[tuple[dict, str, str]], id_appareil: dict) -> None:
+    for n, (d, cmd, libelle) in enumerate(ecran):
+        noms = [c.get("name") for c in d.get("commands", []) if c.get("name")]
+        b = copy.deepcopy(douce)
+        # « App : … », « Allumer »… ne sont pas des commandes de l'appareil : la carte garde
+        # une vraie commande, Home Assistant joue celle du panneau (repérée par IndexInMenu)
+        b["ButtonAction"]["CommandName"] = cmd if cmd in noms or not noms else noms[0]
+        b["ButtonAction"]["DeviceId-"] = id_appareil.get(d.get("id"))
+        b["MenuItem"] = {"IndexInMenu": n, "MenuName": f"Activity.{aid}"}
+        b["TextOnRemote"] = libelle
+        for k in ("ButtonDoublePressAction", "ButtonLongPressAction"):
+            if k in b:
+                b[k] = None
+        carte["Buttons"].append(b)
+        if _taille(ml) > LIMITE_RESSOURCE:      # même limite que pour les appareils
+            carte["Buttons"].pop()
+            break
 
 
 # -------------------------------------------------------------------- favoris

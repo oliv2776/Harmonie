@@ -99,6 +99,54 @@ class Tests(unittest.TestCase):
         self.assertEqual((p["multi"], p["double"], p["triple"]), (True, ("lot", 7, "Home", {}), act.RIEN))
         self.assertEqual(p["court"], ("lot", 7, "Menu", {}))
 
+    def _lot_ecran(self):
+        l = exemple()
+        soft = lambda i, cmd: {"__type": "SoftRemoteButton", "ButtonAction": {"CommandName": cmd, "DeviceId-": 84028673},
+                               "MenuItem": {"IndexInMenu": i, "MenuName": "Activity.54050008"}, "TextOnRemote": cmd,
+                               "ButtonDoublePressAction": None, "ButtonLongPressAction": None}
+        trouver(l, "MapList")["ButtonMaps"].append({"__type": "ActivityButtonMap", "ActivityId-": 54050008, "Buttons": [
+            {"__type": "HardRemoteButton", "ButtonKey": "VolumeUp", "ButtonAction": {"CommandName": "Power", "DeviceId-": 84028673}},
+            soft(1, "Appris"), soft(0, "Power")]})
+        return l
+
+    def test_touches_ecran_activite_harmony(self):
+        act = sys.modules["harmonie.activites"]
+        l = self._lot_ecran()
+        cfg = harmonie._clean(lot.vers_config(l))
+        a = next(x for x in cfg["activities"] if x["origin_id"] == 54050008)
+        d, c = act.bouton_ecran_panneau(cfg, a, 1, l)            # carte du lot, par IndexInMenu
+        self.assertEqual((d["origin_id"], c), (84028673, "Appris"))
+        self.assertEqual(lot.appliquer(l, cfg), l)               # sans « screen » : lot inchangé
+        # écran choisi dans le panneau : touches d'écran remplacées, touche physique gardée
+        a["screen"] = [{"label": "Netflix", "device": "d84028673", "command": "App : Netflix"},
+                       {"label": "Marche", "device": "d84028673", "command": "Power"}]
+        cfg = harmonie._clean(cfg)
+        a = next(x for x in cfg["activities"] if x["origin_id"] == 54050008)
+        self.assertEqual(act.bouton_ecran_panneau(cfg, a, 0, l)[1], "App : Netflix")
+        carte = next(m for m in trouver(lot.appliquer(l, cfg), "MapList")["ButtonMaps"] if m.get("ActivityId-") == 54050008)
+        douces = [b for b in carte["Buttons"] if b["__type"] == "SoftRemoteButton"]
+        self.assertEqual([(b["MenuItem"]["IndexInMenu"], b["TextOnRemote"], b["ButtonAction"]["CommandName"]) for b in douces],
+                         [(0, "Netflix", "Power"), (1, "Marche", "Power")])
+        self.assertEqual(sum(b["__type"] == "HardRemoteButton" for b in carte["Buttons"]), 1)
+
+    def test_sequence_personnalisee(self):
+        ir = sys.modules["harmonie.ir"]
+        dev = lambda i: {"Device": {"Id-": i, "Name": f"d{i}"}, "Commands": [
+            {"Name": n, "KeyCode": "G:x:(0x1)():1"} for n in ("On", "Off", "Hdmi")], "DeviceFeatures": [
+            {"__type": "PowerFeature", "PowerOnActions": [{"__type": "IRPressAction", "IRCommandName": "On"}],
+             "PowerOffActions": [{"__type": "IRPressAction", "IRCommandName": "Off"}]},
+            {"__type": "InputFeature", "Inputs": [{"InputName": "HDMI 1", "Actions": [
+                {"__type": "IRPressAction", "IRCommandName": "Hdmi"}]}]}]}
+        L = {"responses": [{"uri": "x/DeviceList", "resource": {"DevicesWithFeatures": [dev(1), dev(2)]}}]}
+        allumes = {2}
+        etapes = [(1, "Allumer", 1500, None), (None, "Allumer", 0, ("light", "turn_on", {"entity_id": "light.x"})),
+                  (1, "Entrée : HDMI 1", 0, None), (1, "App : Netflix", 0, None)]
+        self.assertEqual(ir.sequence_perso(L, etapes, allumes), [
+            ("alim", 2, False, [("ir", 2, "Off")]), ("alim", 1, True, [("ir", 1, "On")]), ("pause", 1500),
+            ("ha", ("light", "turn_on", {"entity_id": "light.x"})), ("ir", 1, "Hdmi"), ("app", 1, "Netflix")])
+        self.assertEqual(allumes, {1})
+        self.assertEqual(ir.sequence_perso(L, etapes[:1], allumes), [])   # déjà allumé : ni code ni attente
+
     def test_touches_physiques_validees(self):
         cfg = harmonie._clean({"devices": [{"id": "d1", "name": "Apple TV"}], "activities": [{
             "id": "a1", "name": "TV", "keys": {

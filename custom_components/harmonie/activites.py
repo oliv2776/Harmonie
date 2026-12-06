@@ -133,7 +133,8 @@ def decoder_brut(hexa: str) -> dict | None:
     return {"cmd": "control.button?" + TYPES_BRUTS[b[0]], "data": data}
 
 
-def touche(cfg: dict, ids: dict, valeur: str, activite: str | None = None) -> tuple[dict | None, str | None, dict]:
+def touche(cfg: dict, ids: dict, valeur: str, activite: str | None = None,
+           lot: dict | None = None) -> tuple[dict | None, str | None, dict]:
     """Valeur du capteur « Commande reçue » → (appareil du panneau, nom de commande, détails).
 
     `activite` : id du panneau de l'activité en cours. La télécommande envoie
@@ -171,10 +172,7 @@ def touche(cfg: dict, ids: dict, valeur: str, activite: str | None = None) -> tu
         if act is None:
             return None, None, infos
         if isinstance(index, int):
-            boutons = boutons_activite(cfg, act)
-            if 0 <= index < len(boutons):
-                return boutons[index][0], boutons[index][1], infos
-            return None, None, infos
+            return (*bouton_ecran_panneau(cfg, act, index, lot), infos)
         d, c = touches_activite(cfg, act).get(str(data.get("buttonKey")), (None, None))
         return d, c, infos
     id_panneau = ids.get("d" + str(data.get("deviceId")))
@@ -185,8 +183,37 @@ def touche(cfg: dict, ids: dict, valeur: str, activite: str | None = None) -> tu
     return appareil, commandes[index] if 0 <= index < len(commandes) else None, infos
 
 
+def bouton_ecran_panneau(cfg: dict, act: dict, index: int, lot: dict | None = None) -> tuple[dict | None, str | None]:
+    """Touche d'écran n° `index` d'une activité → (appareil du panneau, commande).
+
+    Ordre : écran choisi dans le panneau (« screen », écrit dans la carte au moment de la
+    synchro), sinon touches générées pour une activité créée dans HA, sinon la carte du lot
+    (activité venue de Harmony)."""
+    from .lot import boutons_activite
+    ecran = act.get("screen")
+    if isinstance(ecran, list):
+        if 0 <= index < len(ecran):
+            b = ecran[index]
+            d = next((x for x in cfg.get("devices", []) if x.get("id") == b.get("device")), None)
+            return (d, b.get("command")) if d else (None, None)
+        return None, None
+    if act.get("origin_id") is None or lot is None:
+        boutons = boutons_activite(cfg, act)
+        return boutons[index] if 0 <= index < len(boutons) else (None, None)
+    cible = ir.bouton_ecran(lot, act["origin_id"], index)
+    if not cible:
+        return None, None
+    d = next((x for x in cfg.get("devices", []) if x.get("origin_id") == cible[0]), None)
+    return (d, cible[1]) if d else (None, None)
+
+
+def plan_arret(cfg: dict, ancienne: str | None, nouvelle: str | None, laisses: set | None = None) -> list:
+    """Extinctions seules de plan() (appareils HA de l'activité quittée)."""
+    return plan(cfg, ancienne, nouvelle, laisses, marche=False)
+
+
 def plan(cfg: dict, ancienne: str | None, nouvelle: str | None,
-         laisses: set | None = None) -> list[tuple[str, str, dict]]:
+         laisses: set | None = None, marche: bool = True) -> list[tuple[str, str, dict]]:
     """Appels de services pour passer de l'activité `ancienne` à `nouvelle` (ids du panneau,
     None = aucune) : extinctions d'abord, puis étapes de la nouvelle activité.
 
@@ -222,7 +249,7 @@ def plan(cfg: dict, ancienne: str | None, nouvelle: str | None,
         a = appel_service(d, off) if off else None
         if a:
             appels.append(a)
-    for s in (ap or {}).get("steps", []):
+    for s in (ap or {}).get("steps", []) if marche else []:
         d = appareils.get(s["device"])
         a = appel_service(d, s.get("command", ""), s.get("data")) if d else None
         if a:
@@ -277,7 +304,8 @@ class Activites:
             return
         ids = self._ids()
         appareil, commande, infos = touche(self._config(), ids, etat.state,
-                                           ids.get(self._courante) if self._courante else None)
+                                           ids.get(self._courante) if self._courante else None,
+                                           self._lot() if self._lot else None)
         # doublon appui + relâché d'une même touche d'écran (voir touche()) : une seule action
         index = (infos.get("data") or {}).get("indexInMenu")
         if isinstance(index, int) and commande is not None:
@@ -351,10 +379,41 @@ class Activites:
             self.hass.bus.async_fire(EVENEMENT, {"activite_id": nouvelle, "nom": self._nom(ap), "action": "demarrage"})
         if not hasattr(self, "_laisses"):
             self._laisses: set = set()
-        await self._appeler(plan(self._config(), av, ap, self._laisses))
         lot = self._lot() if self._lot else None
+        cfg = self._config()
+        act = next((a for a in cfg.get("activities", []) if a.get("id") == ap), None) if ap else None
+        etapes_lot = self._etapes_perso(cfg, act)
+        if lot and etapes_lot is not None:
+            # séquence choisie dans le panneau : extinctions HA, puis les étapes dans l'ordre
+            await self._appeler(plan_arret(cfg, av, ap, self._laisses))
+            await self._jouer_ir(ir.sequence_perso(lot, etapes_lot, self._allumes_ir))
+            return
+        await self._appeler(plan(cfg, av, ap, self._laisses))
         if lot:
             await self._jouer_ir(ir.sequence_activite(lot, nouvelle, self._allumes_ir))
+
+    @staticmethod
+    def _etapes_perso(cfg: dict, act: dict | None) -> list[tuple] | None:
+        """Étapes de l'activité si elle a une séquence personnalisée (au moins une étape sur un
+        appareil du lot) : (Id- du lot ou None, commande, délai, appel HA). Sinon None : la
+        séquence de la télécommande (rôles du lot) s'applique."""
+        if not act:
+            return None
+        devs = {d["id"]: d for d in cfg.get("devices", [])}
+        etapes = act.get("steps") or []
+        if not any((devs.get(s.get("device")) or {}).get("type") != "ha"
+                   and (devs.get(s.get("device")) or {}).get("origin_id") is not None for s in etapes):
+            return None
+        out = []
+        for s in etapes:
+            d = devs.get(s.get("device"))
+            if d is None:
+                continue
+            if d.get("type") == "ha":
+                out.append((None, s.get("command", ""), s.get("delay") or 0, appel_service(d, s.get("command", ""), s.get("data"))))
+            elif d.get("origin_id") is not None:
+                out.append((d["origin_id"], s.get("command", ""), s.get("delay") or 0, None))
+        return out
 
     def _activite_panneau(self) -> dict | None:
         id_panneau = self._ids().get(self._courante) if self._courante else None
@@ -449,6 +508,17 @@ class Activites:
         for e in etapes:
             if e[0] == "pause":
                 await asyncio.sleep(e[1] / 1000)
+                continue
+            if e[0] == "ha":
+                await self._appeler([e[1]])
+                continue
+            if e[0] == "app" or (e[0] == "ir" and str(e[2]).startswith(ir.APP)):
+                appli = e[2][len(ir.APP):] if e[0] == "ir" else e[2]
+                lecteur = self._apple_tv("media_player")
+                if lecteur:
+                    await self._appeler([("media_player", "select_source", {"entity_id": lecteur, "source": appli})])
+                else:
+                    _LOGGER.warning("Appli %s : intégration Apple TV absente", appli)
                 continue
             if e[0] == "alim":
                 _, dev, allumer, actions = e
