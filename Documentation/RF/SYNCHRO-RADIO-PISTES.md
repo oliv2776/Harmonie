@@ -516,3 +516,14 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   Id- = « Id » de l'entrée dans InputFeature), donc télécommande, séquence HA et Aide.
   Séquence perso : l'étape « Entrée : … » de l'appareil est créée / changée / retirée.
 - Entrée changée sur la télécommande (ActivityList) : `inputs` suit, pour ne pas l'écraser.
+
+## 2026-12-06, 22h — v0.9.24 : retour à v0.9.19 (avant le Bluetooth)
+
+- Demande : « ça ne va pas du tout, on revient à la version avant ». Code (intégration, panneau,
+  composant ESPHome, tests) remis à l'identique de v0.9.19 ; seul ajout gardé : `refresh: 0s`
+  dans le YAML (le cache d'un jour d'ESPHome avait fait flasher d'anciennes versions).
+- Abandonné avec le retour : Bluetooth (v0.9.20-22), « Power » absent → allumer (v0.9.22),
+  sélecteur d'entrées (v0.9.23). Reste dans l'historique git si on y revient.
+- Données HA : l'activité « Regarder Apple TV » garde ses 3 étapes « Power » (séquence perso
+  sans code) → à remettre sur « la séquence de la télécommande » dans le panneau.
+- YAML du hub : retirer `bluetooth: true` et les actions bt_* (le composant v0.9.19 refuse la clé).

@@ -119,16 +119,6 @@ class Tests(unittest.TestCase):
         self.assertEqual(ir.sequence_aide_appareil(L, 1, "Input", "HDMI"), [("ir", 1, "Hdmi")])
         self.assertEqual(ir.sequence_aide_appareil(L, 9, "Power", "On"), [])
 
-    def test_perso_power_absent(self):
-        dev = {"Device": {"Id-": 1, "Name": "d1"},
-               "Commands": [{"Name": n, "KeyCode": "G:Sony 12 Bit:()(0x1)():3"} for n in ("On", "Off")],
-               "DeviceFeatures": [{"__type": "PowerFeature", "PowerOnDelay": 0,
-                                   "PowerOnActions": [{"__type": "IRPressAction", "IRCommandName": "On", "Order": 0}],
-                                   "PowerOffActions": [{"__type": "IRPressAction", "IRCommandName": "Off", "Order": 0}]}]}
-        L = lot(SONY12, devices=[dev])
-        # « Power » n'existe pas sur l'appareil : on l'allume (au lieu d'un code introuvable)
-        self.assertEqual(ir.sequence_perso(L, [(1, "Power", 0, None)], set()), [("alim", 1, True, [("ir", 1, "On")])])
-
     def test_apple_tv(self):
         self.assertTrue(ir.est_apple_tv({"marque": "Apple", "modele": "Apple TV", "nom": "Apple TV"}))
         self.assertFalse(ir.est_apple_tv({"marque": "Sony", "modele": "TV", "nom": "Sony TV"}))

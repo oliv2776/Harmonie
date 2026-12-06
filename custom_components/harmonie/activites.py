@@ -60,9 +60,6 @@ def _valeur(etat) -> str | None:
     return etat.state
 
 
-DOMAINE_HARMONIE = "harmonie"
-
-
 def appel_service(appareil: dict, commande: str, donnees: dict | None = None) -> tuple[str, str, dict] | None:
     """Commande d'un appareil Home Assistant → (domaine, service, données) ; None si inconnue.
 
@@ -77,8 +74,6 @@ def appel_service(appareil: dict, commande: str, donnees: dict | None = None) ->
         code = "ha:light.turn_on"
     else:
         code = next((c.get("keycode", "") for c in appareil.get("commands", []) if c.get("name") == commande), "")
-    if code.startswith("bt:") and code[3:]:     # console Bluetooth : touche relayée par le hub
-        return DOMAINE_HARMONIE, "bt_touche", {"touche": code[3:]}
     if not code.startswith("ha:") or "." not in code[3:]:
         return None
     domaine, service = code[3:].split(".", 1)

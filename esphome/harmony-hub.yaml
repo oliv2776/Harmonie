@@ -51,21 +51,6 @@ api:
     - action: aide_terminee
       then:
         - lambda: 'id(hub)->aide_terminee();'
-    # Bluetooth (option bluetooth: true) : appairage depuis la console, touches
-    - action: bt_appairer
-      variables:
-        secondes: int
-      then:
-        - lambda: 'id(hub)->bt_appairer(secondes);'
-    - action: bt_touche
-      variables:
-        touche: string
-        duree_ms: int
-      then:
-        - lambda: 'id(hub)->bt_touche(touche, duree_ms);'
-    - action: bt_oublier
-      then:
-        - lambda: 'id(hub)->bt_oublier();'
     - action: ressources_effacer
       then:
         - lambda: 'id(hub)->ressources_effacer();'
@@ -99,9 +84,6 @@ remote_transmitter:
   id: ir_tx
   pin: GPIO26
   carrier_duty_percent: 50%
-  # tout le signal tient dans la memoire RMT : pas de rechargement par interruption pendant
-  # l'emission (retarde par le Bluetooth -> signal deforme, appareils qui ne reagissent plus)
-  rmt_symbols: 256
 
 harmony_hub:
   id: hub
@@ -109,7 +91,6 @@ harmony_hub:
   csn_pin: 5
   transmitter: ir_tx
   forward_ir: true      # rejoue aussi sur la LED IR les ordres IR de la telecommande
-  bluetooth: true       # Bluetooth classique vers les consoles (PS4 : clavier)
   # Identite du compte : celle que la telecommande a deja enregistree (lue par USB avec
   # Harmony Full, ou dans la reponse getProvisionInfo). Sans elle, pas de synchro radio.
   account_id: !secret harmonie_account_id

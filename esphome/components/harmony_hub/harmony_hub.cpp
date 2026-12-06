@@ -257,13 +257,6 @@ static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return
 #define HARMONIE_CORE_CONTEXT
 #include "unifying_core.h"
 #include "hot_core.h"
-#include "bt_console.h"
-#ifdef HARMONIE_BT
-// Sans cette definition, le coeur Arduino (initArduino) libere la memoire du controleur
-// Bluetooth classique au demarrage : esp_bt_controller_init echoue (ESP_ERR_INVALID_STATE).
-// Ici (et pas dans un .cpp a part) : ce fichier est toujours lie, la version faible est remplacee.
-extern "C" bool btClassicInUse(void) { return true; }
-#endif
 
 static void stopRf() {
   hubPairMode = false;
@@ -454,40 +447,7 @@ void HarmonyHub::set_activity_delay_ms(uint32_t ms) {
   ESP_LOGI(TAG, "Ecran d'activite : %u ms", static_cast<unsigned>(hotActTransitionMs));
 }
 
-void HarmonyHub::bt_appairer(int secondes) {
-#ifdef HARMONIE_BT
-  harmonie_bt_appairer(secondes > 0 ? secondes : 120);
-#else
-  ESP_LOGW(TAG, "Bluetooth absent : ajouter « bluetooth: true » sous harmony_hub");
-#endif
-}
-bool HarmonyHub::bt_touche(const std::string &nom, int duree_ms) {
-#ifdef HARMONIE_BT
-  return harmonie_bt_touche(nom.c_str(), duree_ms > 0 ? duree_ms : 60);
-#else
-  return false;
-#endif
-}
-void HarmonyHub::bt_oublier() {
-#ifdef HARMONIE_BT
-  harmonie_bt_oublier();
-#endif
-}
-
 void HarmonyHub::loop() {
-#ifdef HARMONIE_BT
-  // demarre apres le Wi-Fi (quelques secondes) : la coexistence s'installe sur une radio stable
-  if (!bt_demarre_ && millis() > 8000) {
-    bt_demarre_ = true;
-    harmonie_bt_demarrer();
-  }
-  if (bt_connected_ && (!bt_connected_->has_state() || bt_connected_->state != harmonie_bt_connecte()))
-    bt_connected_->publish_state(harmonie_bt_connecte());
-  {
-    char t[112];
-    if (bt_journal_ && harmonie_bt_journal(bt_journal_vu_, t, sizeof(t))) bt_journal_->publish_state(t);
-  }
-#endif
   // Activite demandee par la telecommande (tache radio) -> capteur « Activite en cours ».
   // Le compteur est relu apres la copie : si la tache radio l'a change entre-temps, on
   // recommencera au prochain passage.

@@ -63,8 +63,7 @@ function migrate(c) {
   if (c.wallpaper && c.wallpaper.image && !c.wallpapers.some(w => w.image === c.wallpaper.image)) c.wallpapers.unshift(c.wallpaper), c.wallpapers.length = Math.min(c.wallpapers.length, MAX_WP);
   c.devices.forEach(d => { d.commands = (d.commands || []).map(x => typeof x === "string" ? { name: x, keycode: "" } : x); d.inputs = d.inputs || []; d.power = d.power || {}; });
   c.activities.forEach(a => {
-    if (!a.steps) a.steps = (a.devices || []).map(id => { const d = c.devices.find(x => x.id === id) || {};
-      return { device: id, command: d.type !== "ha" && d.origin_id != null ? "Allumer" : "Power" }; });
+    if (!a.steps) a.steps = (a.devices || []).map(id => ({ device: id, command: "Power" }));
     if (!a.type) a.type = 5;
     a.favorites = Array.isArray(a.favorites) ? a.favorites : [];
     delete a.devices;
@@ -635,10 +634,7 @@ class HarmoniePanel extends HTMLElement {
     const info = this._lotInfo || { activities: {}, devices: {}, apple_tv_apps: [] };
     const estLot = d => d && d.type !== "ha" && d.origin_id != null;
     const perso = a.steps.some(st => estLot(this._cfg.devices.find(x => x.id === st.device)));
-    const ENT = "Entrée : ";
-    const seqLot = (a.origin_id != null ? ((info.activities[String(a.origin_id)] || {}).sequence || []) : [])
-      .map(st => st.command.startsWith(ENT) && a.inputs && st.device in a.inputs ? { ...st, command: ENT + a.inputs[st.device] } : st)
-      .filter(st => st.command !== ENT);
+    const seqLot = a.origin_id != null ? ((info.activities[String(a.origin_id)] || {}).sequence || []) : [];
     const nomDev = id => (this._cfg.devices.find(x => x.id === id) || {}).name || "(appareil inconnu)";
     const steps = h("ol", {}, ...a.steps.map((s, i) => {
       const d = this._cfg.devices.find(x => x.id === s.device);
@@ -667,37 +663,6 @@ class HarmoniePanel extends HTMLElement {
     } else if (a.origin_id != null) {
       seqInfo.push(h("p", { class: "mut" }, "Séquence personnalisée : les appareils allumés qui n'y figurent pas sont éteints, puis les étapes sont jouées dans l'ordre. Commandes spéciales : Allumer, Éteindre, Entrée : …, App : … (Apple TV)."),
         h("button", { class: "sec", onclick: () => { a.steps = a.steps.filter(st => !estLot(this._cfg.devices.find(x => x.id === st.device))); this._save(); } }, "Revenir à la séquence de la télécommande"));
-    }
-    // Entrée de chaque appareil du lot de l'activité (télé, ampli…) : rôles de la télécommande,
-    // ou étape « Entrée : … » d'une séquence personnalisée
-    if (a.origin_id != null || perso) {
-      const brut = a.origin_id != null ? ((info.activities[String(a.origin_id)] || {}).sequence || []) : [];
-      const devIds = [...new Set([...brut, ...a.steps].map(st => st.device))].filter(id => {
-        const d = this._cfg.devices.find(x => x.id === id), li = d && estLot(d) ? info.devices[String(d.origin_id)] : null;
-        return li && (li.inputs || []).length && (perso || brut.some(st => st.device === id));
-      });
-      const lignes = devIds.map(id => {
-        const d = this._cfg.devices.find(x => x.id === id), li = info.devices[String(d.origin_id)];
-        const iStep = a.steps.findIndex(st => st.device === id && st.command.startsWith(ENT));
-        const avant = (brut.find(st => st.device === id && st.command.startsWith(ENT)) || {}).command;
-        const cur = perso ? (iStep >= 0 ? a.steps[iStep].command.slice(ENT.length) : "")
-          : (a.inputs && id in a.inputs ? a.inputs[id] : (avant ? avant.slice(ENT.length) : ""));
-        const sel = h("select", { "aria-label": "Entrée de " + d.name }, h("option", { value: "" }, "Aucune"),
-          ...li.inputs.map(n => h("option", { value: n, selected: n === cur }, n)));
-        sel.addEventListener("change", () => {
-          const v = sel.value;
-          if (perso) {
-            if (!v) { if (iStep >= 0) a.steps.splice(iStep, 1); }
-            else if (iStep >= 0) a.steps[iStep].command = ENT + v;
-            else a.steps.push({ device: id, command: ENT + v });
-          } else { a.inputs = a.inputs || {}; a.inputs[id] = v; }
-          this._save();
-        });
-        return h("label", { class: "chk" }, d.name, sel);
-      });
-      if (lignes.length) seqInfo.push(h("h3", {}, "Entrées"),
-        h("p", { class: "mut" }, "Entrée choisie sur chaque appareil quand l'activité démarre (et pour l'Aide de la télécommande). Synchronise la télécommande ensuite."),
-        ...lignes);
     }
     // image perso (comme celles faites avec l'app sur le Mac) : 70 × 70 et 40 × 40, quelques Ko
     const fimg = h("input", { type: "file", accept: "image/*", "aria-label": "Image perso de l'activité", style: "display:none" });
@@ -846,49 +811,14 @@ class HarmoniePanel extends HTMLElement {
       commands: C.map(c => ({ name: c, keycode: "ha:" + dom + "." + svc[c] })), inputs: [],
       power: { type: off ? "discrete" : "", on: on ? [on] : [], off: off ? [off] : [], toggle: C.includes("Basculer") ? ["Basculer"] : [] } };
   }
-  // Console pilotée par le Bluetooth du hub (option « bluetooth: true ») : le hub se présente
-  // comme un clavier ; chaque commande « bt:<touche> » passe par le service harmonie.bt_touche.
-  _addBtDevice() {
-    const st = (this._hass || {}).states || {};
-    const capteur = Object.keys(st).find(e => /^binary_sensor\..*console_bluetooth_connect/.test(e));
-    const B = this._bt = this._bt || { console: "PS4", msg: "" };
-    const CONSOLES = { PS4: "PlayStation 4", Switch: "Nintendo Switch (bientôt)", Wii: "Wii (bientôt)" };
-    const T = [["Haut", "haut"], ["Bas", "bas"], ["Gauche", "gauche"], ["Droite", "droite"], ["OK", "ok"], ["Retour", "retour"],
-      ["Accueil", "accueil"], ["Lecture/Pause", "lecture_pause"], ["Stop", "stop"], ["Suivant", "suivant"], ["Précédent", "precedent"],
-      ["Avance rapide", "avance"], ["Retour rapide", "recul"], ["Menu", "menu"], ["Volume +", "volume_plus"], ["Volume -", "volume_moins"], ["Muet", "muet"]];
-    const appairer = async () => {
-      try { await this._hass.callService("harmonie", "bt_appairer", { secondes: 120 });
-        B.msg = "Le hub est visible 2 minutes : sur la console, Paramètres → Périphériques → Périphériques Bluetooth, choisis « Harmonie »."; }
-      catch (e) { B.msg = "Échec : " + (e.message || e); }
-      this._render();
-    };
-    const ajouter = () => {
-      this._cfg.devices.push({ id: uid(), name: CONSOLES[B.console].replace(/ \(.*\)/, ""), maker: "Bluetooth", model: B.console, type: "ha", icon: "pad",
-        ha_entity: capteur, commands: T.map(([n, k]) => ({ name: n, keycode: "bt:" + k })), inputs: [], power: { type: "", on: [], off: [], toggle: [] } });
-      this._adding = false; this._bt = null; this._save();
-    };
-    if (!capteur) return h("div", { class: "pick" }, h("p", { class: "warn" },
-      "Le Bluetooth du hub n'est pas activé. Dans le YAML ESPHome du hub, ajoute « bluetooth: true » sous harmony_hub et les actions bt_appairer, bt_touche et bt_oublier (voir esphome/harmony-hub.yaml du dépôt), puis reflashe."),
-      h("button", { class: "danger", onclick: () => { this._adding = false; this._render(); } }, "Annuler"));
-    const conn = st[capteur].state === "on";
-    return h("div", { class: "pick" },
-      h("small", {}, "Console"), h("div", { class: "chips" }, ...Object.entries(CONSOLES).map(([k, l]) =>
-        h("button", { class: "chip" + (B.console === k ? " on" : ""), disabled: k !== "PS4", onclick: () => { B.console = k; this._render(); } }, l))),
-      h("p", { class: "mut" }, conn ? "Console connectée au hub." : "Aucune console connectée. Appaire-la une fois : le hub s'y reconnecte ensuite tout seul."),
-      h("button", { onclick: appairer }, "Rendre le hub visible (2 min)"),
-      B.msg ? h("p", { class: "mut" }, B.msg) : null,
-      h("p", { class: "mut" }, "La manette reste nécessaire pour allumer la console : le hub navigue dans les menus et pilote la lecture vidéo."),
-      h("div", { class: "wnav" }, h("button", { class: "danger", onclick: () => { this._adding = false; this._bt = null; this._render(); } }, "Annuler"),
-        h("button", { class: "pri", onclick: ajouter }, "Ajouter la console")));
-  }
   // Fenêtre modale : fond assombri, Échap ou clic à côté pour fermer.
   _addDialog() {
     const close = () => { this._adding = false; this._ar = null; this._haf = null; this._render(); };
     const tab = (k, l) => h("button", { class: "chip" + (this._addTab === k ? " on" : ""), onclick: () => { this._addTab = k; this._render(); } }, l);
-    const body = this._addTab === "ha" ? this._addHaDevice() : this._addTab === "bt" ? this._addBtDevice() : this._addDevice();
+    const body = this._addTab === "ha" ? this._addHaDevice() : this._addDevice();
     const dlg = h("div", { class: "dlg", role: "dialog", "aria-modal": "true", "aria-label": "Ajouter un appareil" },
       h("div", { class: "dhd" }, h("h2", {}, "Ajouter un appareil"), h("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕")),
-      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)"), tab("bt", "Console Bluetooth")), body);
+      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)")), body);
     const ovl = h("div", { class: "ovl", onclick: e => { if (e.target === ovl) close(); } }, dlg);
     this._installEsc();
     return ovl;

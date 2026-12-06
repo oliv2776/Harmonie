@@ -16,7 +16,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 for nom in ("voluptuous", "homeassistant", "homeassistant.components", "homeassistant.components.http",
             "homeassistant.config_entries", "homeassistant.core", "homeassistant.helpers",
-            "homeassistant.helpers.storage", "homeassistant.const", "homeassistant.exceptions",
+            "homeassistant.helpers.storage", "homeassistant.const",
             "homeassistant.helpers.entity_registry"):
     sys.modules[nom] = MagicMock()
 sys.modules["homeassistant.components"].frontend = MagicMock()
@@ -171,13 +171,6 @@ class Tests(unittest.TestCase):
         a = next(x for x in cfg["activities"] if x["origin_id"] == 54050008)
         a["screen"][0]["logo"] = "pas du base64 !"
         self.assertNotIn("logo", harmonie._clean(cfg)["activities"][[x.get("origin_id") for x in cfg["activities"]].index(54050008)]["screen"][0])
-
-    def test_console_bluetooth(self):
-        act = sys.modules["harmonie.activites"]
-        d = {"type": "ha", "ha_entity": "binary_sensor.hub_console_bluetooth_connectee",
-             "commands": [{"name": "Haut", "keycode": "bt:haut"}, {"name": "Vide", "keycode": "bt:"}]}
-        self.assertEqual(act.appel_service(d, "Haut"), ("harmonie", "bt_touche", {"touche": "haut"}))
-        self.assertIsNone(act.appel_service(d, "Vide"))
 
     def test_modifs_telecommande_activites(self):
         import copy as cp
