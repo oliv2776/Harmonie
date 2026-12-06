@@ -32,6 +32,35 @@ from test_lot import exemple, trouver  # noqa: E402
 
 
 class Tests(unittest.TestCase):
+    def test_touche_maintenue_repetee_jusqu_au_relache(self):
+        import asyncio
+        act = sys.modules["harmonie.activites"]
+
+        async def scenario(duree):
+            envois = []
+            a = act.Activites.__new__(act.Activites)
+            a.hass = types.SimpleNamespace(loop=asyncio.get_running_loop(),
+                                           async_create_task=asyncio.ensure_future)
+
+            async def jouer(etapes, sequence=True):
+                envois.append(etapes[0])
+            a._jouer_ir = jouer
+            cible = (5, "DirectionRight")
+            self.assertFalse(a._touche_repetee(cible, "DirectionRight", "control.button?press"))
+            a._relaches_vus = True
+            self.assertFalse(a._touche_repetee(cible, "Select", "control.button?press"))
+            self.assertTrue(a._touche_repetee(cible, "DirectionRight", "control.button?press"))
+            await asyncio.sleep(duree)
+            self.assertTrue(a._touche_repetee(cible, "DirectionRight", "control.button?release"))
+            n = len(envois)
+            await asyncio.sleep(0.4)
+            self.assertEqual(len(envois), n)                  # plus rien après le relâché
+            return n
+
+        self.assertEqual(asyncio.run(scenario(0.2)), 1)       # appui bref : un envoi
+        n = asyncio.run(scenario(1.25))                       # 0,5 s puis toutes les 0,15 s
+        self.assertTrue(5 <= n <= 7, n)
+
     def test_aller_retour_a_travers_la_validation(self):
         l = exemple()
         cfg = harmonie._clean(lot.vers_config(l))

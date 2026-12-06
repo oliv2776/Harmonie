@@ -314,3 +314,7 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - v0.8.5 : en v0.8.4, plus aucun appui bref ne fonctionnait. Le hub ne publiait jamais les relâchés (filtre de harmony_on_brut), donc chaque appui devenait un appui long.
   - Hub : le relâché d'une touche physique (sans indexInMenu, bit 0x02 de l'octet 1) est maintenant publié.
   - HA : l'appui long n'est appliqué qu'après avoir vu au moins un relâché. Avec un hub ancien, l'appui bref part dès l'appui.
+- v0.8.6 : répétition des touches maintenues.
+  - Constat (2026-12-06, 13:46) : sur un appui long de la flèche droite, le hub ne publie que l'appui (00…06) et le relâché (02610600…), à 2,8 s d'écart. Les trames « maintenu » (type 01) restent filtrées dans le hub.
+  - HA : pour les flèches, le volume et les chaînes, la commande part à l'appui, puis se répète toutes les 0,15 s après 0,5 s, jusqu'au relâché. Arrêt forcé au bout de 15 s si le relâché se perd. Actif seulement après avoir reçu au moins un relâché.
+  - Test : Tools/Lot/test_integration.py (test_touche_maintenue_repetee_jusqu_au_relache).

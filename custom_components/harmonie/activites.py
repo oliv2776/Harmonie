@@ -40,6 +40,16 @@ PAS_LUMINOSITE = 10      # « Luminosité + / - » : pas en %
 # Touches physiques à appui long sur l'Apple TV (réseau) ; délai avant d'envoyer la version longue
 TOUCHES_LONGUES = frozenset({"Select", "Menu", "Home", "Play", "Pause"})
 DUREE_APPUI_LONG = 0.6
+# Touche maintenue : la télécommande envoie l'appui puis, à la fin, le relâché (les trames
+# « maintenu » intermédiaires restent dans le hub). Entre les deux, la commande est répétée
+# comme sur une vraie télécommande : une fois tout de suite, puis après DELAI_REPETITION
+# toutes les PERIODE_REPETITION, jusqu'au relâché (au plus DUREE_MAX_REPETITION si le relâché
+# se perd).
+TOUCHES_REPETEES = frozenset({"DirectionUp", "DirectionDown", "DirectionLeft", "DirectionRight",
+                              "VolumeUp", "VolumeDown", "ChannelUp", "ChannelDown"})
+DELAI_REPETITION = 0.5
+PERIODE_REPETITION = 0.15
+DUREE_MAX_REPETITION = 15.0
 
 
 def _est_capteur(hass: HomeAssistant, entity_id: str, suffixe: str = SUFFIXE_CAPTEUR) -> bool:
@@ -294,6 +304,8 @@ class Activites:
                 cible = ir.touche_activite(lot, self._courante, touche_nom)
                 if cible and self._touche_longue(lot, cible, touche_nom, cmd):
                     return
+                if cible and self._touche_repetee(cible, touche_nom, cmd):
+                    return
                 if cible and re.search(r"control\.button\?(press|hold|fire)$", cmd):
                     self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
                     return
@@ -377,6 +389,42 @@ class Activites:
                     return True
             # appui bref (ou appui perdu : ESPHome ne transmet que le dernier état)
             self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
+            return True
+        return False
+
+    def _touche_repetee(self, cible: tuple, touche_nom: str, cmd: str) -> bool:
+        """Flèches, volume, chaînes : la commande part à l'appui puis se répète tant que la
+        touche reste enfoncée (défilement sur l'Apple TV, volume de l'ampli). Seulement si le
+        hub transmet les relâchés, sinon la répétition ne s'arrêterait qu'au bout du délai
+        maximal. Rend True si la touche est traitée ici."""
+        if touche_nom not in TOUCHES_REPETEES or not getattr(self, "_relaches_vus", False):
+            return False
+        en_cours = getattr(self, "_repetition", None)
+        if cmd.endswith("?press"):
+            if en_cours:
+                en_cours["tache"].cancel()
+            etape = ("ir", cible[0], cible[1])
+            rep = {"touche": touche_nom}
+
+            async def _repeter() -> None:
+                await self._jouer_ir([etape], sequence=False)
+                await asyncio.sleep(DELAI_REPETITION)
+                fin = self.hass.loop.time() + DUREE_MAX_REPETITION
+                while self.hass.loop.time() < fin:
+                    debut = self.hass.loop.time()
+                    await self._jouer_ir([etape], sequence=False)
+                    await asyncio.sleep(max(0.0, PERIODE_REPETITION - (self.hass.loop.time() - debut)))
+
+            rep["tache"] = self.hass.async_create_task(_repeter())
+            self._repetition = rep
+            return True
+        if cmd.endswith("?release"):
+            if en_cours and en_cours["touche"] == touche_nom:
+                en_cours["tache"].cancel()
+                self._repetition = None
+            elif en_cours is None:
+                # appui perdu (ESPHome ne transmet que le dernier état) : un seul envoi
+                self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
             return True
         return False
 
