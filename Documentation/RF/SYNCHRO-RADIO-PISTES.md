@@ -435,3 +435,6 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Hypothèse : le Settings de la télécommande est figé. Si elle fait un `put` de Settings, le hub recopie son etag (resource_core.h, distantPlusRecent). Le `get` suivant répond alors 304, et la version de HA n'arrive plus.
   - À confirmer : la touche Canal + a-t-elle son logo ?
 - v0.9.15 : compteur de logos de touches dans le panneau (« 2 / 4 utilisés »), calculé par lot.places_logos : MaxCount moins les valeurs UserImages qui ne sont pas des logos.
+- v0.9.14 confirmée le 2026-12-06 : les logos ont disparu du menu Fonds d'écran, et la touche Canal + garde son logo. L'hypothèse d'un Settings figé est donc écartée : il fallait sans doute une synchro de plus.
+- v0.9.16 : jauge « Hub : n / 48 » dans l'en-tête du panneau, calculée par lot.occupation via a_servir. Elle passe à l'orange à 70 % et au rouge à 90 %, et son infobulle donne la taille en Ko.
+  - La télécommande ne publie pas sa mémoire libre : seul /proc/meminfo est lu, pour le menu debug et softwareupdate, et rien n'est envoyé au hub. La jauge montre donc la vraie limite, la table HARMONIE_RES_MAX du hub.

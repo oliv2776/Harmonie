@@ -692,13 +692,28 @@ def _servir_logos(out: dict, st: dict, logos: list[str]) -> None:
     us["Values"] = valeurs
 
 
-def places_logos(cfg: dict, lot: dict | None) -> dict:
+MAX_RESSOURCES_HUB = 48     # HARMONIE_RES_MAX du hub (resource_core.h), hubpush.MAX_RESSOURCES
+
+
+def occupation(cfg: dict, lot: dict | None) -> dict:
+    """Ce que la configuration occupe : places de logos et table de ressources du hub (la
+    vraie limite ; la télécommande ne publie pas sa mémoire libre)."""
+    if not lot:
+        return {"logos": {"utilises": len(_logos(cfg)), "max": 0}, "hub": None}
+    out = appliquer(lot, cfg)
+    res = a_servir(out, lot)
+    return {"logos": places_logos(cfg, lot, out),
+            "hub": {"ressources": len(res), "max": MAX_RESSOURCES_HUB,
+                    "octets": sum(len(json.dumps(r["resource"])) for r in res)}}
+
+
+def places_logos(cfg: dict, lot: dict | None, out: dict | None = None) -> dict:
     """Logos de touches d'écran : combien la config en demande et combien la télécommande en
     reçoit (places UserImages = MaxCount moins le fond d'écran et les images du lot)."""
     logos = _logos(cfg)
     if not lot:
         return {"utilises": len(logos), "max": 0}
-    out = appliquer(lot, cfg)
+    out = out or appliquer(lot, cfg)
     _, st = _ressource(out, "/Settings")
     us = next((s for s in (st or {}).get("Settings") or [] if s.get("Name") == "UserImages"), None)
     if us is None:

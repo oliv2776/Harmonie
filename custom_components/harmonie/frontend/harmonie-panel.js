@@ -103,6 +103,18 @@ class HarmoniePanel extends HTMLElement {
     }
     this._snap = JSON.stringify(this._cfg); this._render();
   }
+  _jauge() {
+    const o = this._cfg && this._cfg.hub;
+    if (!o) return null;
+    const pc = Math.min(100, Math.round(o.ressources / o.max * 100));
+    const niveau = pc >= 90 ? "plein" : pc >= 70 ? "haut" : "";
+    return h("div", { class: "jauge " + niveau, role: "meter", "aria-valuemin": "0", "aria-valuemax": String(o.max), "aria-valuenow": String(o.ressources),
+      "aria-label": "Place dans le hub",
+      title: `Le hub garde au plus ${o.max} ressources (réglages, listes, images). Un logo de touche en prend 2, un favori 1. `
+        + `Taille totale : ${Math.round(o.octets / 1024)} Ko. La télécommande ne donne pas sa mémoire libre, mais elle a de la marge.` },
+      h("span", { class: "jauge-t" }, `Hub : ${o.ressources} / ${o.max}`),
+      h("span", { class: "jauge-b" }, h("span", { style: `width:${pc}%` })));
+  }
   _history(dir) {
     this._undo = this._undo || []; this._redo = this._redo || [];
     const from = dir < 0 ? this._undo : this._redo, to = dir < 0 ? this._redo : this._undo;
@@ -114,7 +126,7 @@ class HarmoniePanel extends HTMLElement {
     this._syncing = true; this._err = ""; this._syncMsg = ""; this._render();
     try {
       const r = await this._hass.callWS({ type: "harmonie/synchroniser" });
-      this._cfg = migrate(r.config); this._snap = JSON.stringify(this._cfg);
+      this._cfg = migrate({ images_perso: this._cfg.images_perso, logos: this._cfg.logos, hub: this._cfg.hub, ...r.config }); this._snap = JSON.stringify(this._cfg);
       this._syncMsg = r.ressources + " ressources chargées dans le hub. Lance « Synchroniser » pour les enregistrer dans la télécommande.";
     } catch (e) { this._err = "Chargement impossible : " + (e.message || e.code || e); }
     this._syncing = false; this._render();
@@ -161,6 +173,7 @@ class HarmoniePanel extends HTMLElement {
         h("button", { class: "sec", disabled: !(this._redo || []).length, title: "Refaire", onclick: () => this._history(1) }, "↷ Refaire"),
         this._cfg.pending ? h("span", { class: "warn" }, "Modifications non envoyées à la télécommande") : null,
         this._syncMsg ? h("span", { class: "mut", role: "status" }, this._syncMsg) : null,
+        this._jauge(),
         h("button", { class: "sec", disabled: this._local || this._syncing,
           title: "Génère la configuration et la charge dans le hub (la télécommande n'est pas modifiée)",
           onclick: () => this._synchroniser() }, this._syncing ? "Chargement…" : "Charger dans le hub"),
@@ -960,7 +973,7 @@ class HarmoniePanel extends HTMLElement {
         if (f.size > 3_500_000) throw new Error("fichier trop gros (3,5 Mo maximum)");
         const lot = JSON.parse(await f.text());
         const r = await this._hass.callWS({ type: "harmonie/import_lot", lot });
-        this._cfg = migrate(r.config); this._snap = JSON.stringify(this._cfg);
+        this._cfg = migrate({ images_perso: this._cfg.images_perso, logos: this._cfg.logos, hub: this._cfg.hub, ...r.config }); this._snap = JSON.stringify(this._cfg);
         const i = r.inventaire; L.inv = i;
         L.msg = `Lot importé : ${i.appareils} appareil(s), ${i.activites} activité(s), ${i.reglages} réglage(s).`;
       } catch (e) { L.err = "Import impossible : " + (e.message || e.code || e); }
@@ -1092,6 +1105,10 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;fl
 .right{display:flex;gap:12px;align-items:center}.warn{font-size:13px;background:#FFF7ED;color:#7A3E06;border:1px solid #F3D9AE;border-radius:99px;padding:6px 12px}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--divider-color);margin:12px 0 18px;flex-wrap:wrap}
 .tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:12px 16px;font:500 14px inherit;color:var(--secondary-text-color);cursor:pointer;min-height:44px}
+.jauge{display:flex;flex-direction:column;gap:3px;min-width:110px;font-size:12px;color:var(--secondary-text-color)}
+.jauge-b{display:block;height:6px;border-radius:3px;background:var(--divider-color);overflow:hidden}
+.jauge-b span{display:block;height:100%;background:var(--primary-color)}
+.jauge.haut .jauge-b span{background:#D97706}.jauge.plein .jauge-b span{background:#DC2626}
 .tabs button.tire{opacity:.4}.tabs button.cible{background:var(--secondary-background-color,#eee)}
 .tabs .on{border-color:var(--primary-color);color:var(--primary-color);font-weight:700}
 button{font:inherit}.pri{background:var(--primary-color);color:#fff;border:0;border-radius:10px;height:44px;padding:0 18px;font-weight:600;cursor:pointer}
