@@ -96,29 +96,6 @@ class Tests(unittest.TestCase):
         self.assertIsNone(ir.touche_activite(L, "10", "Menu"))
 
 
-    def test_aide(self):
-        def dev(i, on=True):
-            p = {"__type": "PowerFeature", "PowerOnDelay": 1000,
-                 "PowerOffActions": [{"__type": "IRPressAction", "IRCommandName": "Off", "Order": 0}]}
-            if on:
-                p["PowerOnActions"] = [{"__type": "IRPressAction", "IRCommandName": "On", "Order": 0}]
-            else:
-                p["PowerToggleActions"] = [{"__type": "IRPressAction", "IRCommandName": "Power", "Order": 0}]
-            return {"Device": {"Id-": i, "Name": f"d{i}"},
-                    "Commands": [{"Name": n, "KeyCode": "G:Sony 12 Bit:()(0x1)():3"} for n in ("On", "Off", "Power", "Hdmi")],
-                    "DeviceFeatures": [p, {"__type": "InputFeature", "Inputs": [
-                        {"InputName": "HDMI", "Actions": [{"__type": "IRPressAction", "IRCommandName": "Hdmi", "Order": 0}]}]}]}
-        L = lot(SONY12, devices=[dev(1), dev(2, on=False)], activities=[
-            {"Id-": 10, "Roles": [{"DeviceId-": 1, "PowerOnOrder": 1, "SelectedInput": {"Name": "HDMI"}},
-                                  {"DeviceId-": 2, "PowerOnOrder": 2, "SelectedInput": None}]}])
-        # discrets seulement : l'appareil à bascule (2) n'est pas rallumé, il pourrait s'éteindre
-        self.assertEqual(ir.sequence_aide(L, "10"),
-                         [("alim", 1, True, [("ir", 1, "On")]), ("pause", 1000), ("ir", 1, "Hdmi")])
-        # « non, pas allumé » : bascule permise
-        self.assertEqual(ir.sequence_aide_appareil(L, 2, "Power", "On"), [("alim", 2, True, [("ir", 2, "Power")])])
-        self.assertEqual(ir.sequence_aide_appareil(L, 1, "Input", "HDMI"), [("ir", 1, "Hdmi")])
-        self.assertEqual(ir.sequence_aide_appareil(L, 9, "Power", "On"), [])
-
     def test_apple_tv(self):
         self.assertTrue(ir.est_apple_tv({"marque": "Apple", "modele": "Apple TV", "nom": "Apple TV"}))
         self.assertFalse(ir.est_apple_tv({"marque": "Sony", "modele": "TV", "nom": "Sony TV"}))

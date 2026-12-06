@@ -93,28 +93,6 @@ static void harmony_cmd_poster(const char *t) {
   snprintf(m.t, sizeof(m.t), "%s", t);
   xQueueSend(g_cmd_queue, &m, 0);   // file pleine : on jette, jamais de blocage radio
 }
-/// Valeur texte (ou nombre) qui suit `cle` dans le JSON : sans guillemets, barres obliques
-/// inverses ni guillemets internes (assez pour un identifiant ou un nom d'entree).
-static void harmony_champ(const uint8_t *json, size_t n, const char *cle, char *out, size_t cap) {
-  out[0] = '\0';
-  const size_t lc = strlen(cle);
-  const char *p = static_cast<const char *>(memmem(json, n, cle, lc));
-  if (!p) return;
-  const char *fin = reinterpret_cast<const char *>(json) + n;
-  p += lc;
-  while (p < fin && *p == ' ') ++p;
-  const bool texte = p < fin && *p == '"';
-  if (texte) ++p;
-  size_t k = 0;
-  while (p < fin && k < cap - 1) {
-    const char c = *p++;
-    if (texte ? c == '"' : (c == ',' || c == '}')) break;
-    if (c == '\\' || c == '"' || static_cast<unsigned char>(c) < 32) continue;
-    out[k++] = c;
-  }
-  out[k] = '\0';
-}
-
 static void harmony_on_cmd(const uint8_t *json, size_t n) {
   // Favori de la page Favoris : harmony.engine?changeChannel {channel:"<n>"} ; forme courte
   // (le JSON complet, avec timestamp et ule, peut dépasser le tampon de 200 caractères)
@@ -133,24 +111,6 @@ static void harmony_on_cmd(const uint8_t *json, size_t n) {
     }
     char t[96];
     snprintf(t, sizeof(t), "{\"cmd\":\"harmony.engine?changeChannel\",\"data\":{\"channel\":\"%s\"}}", num);
-    harmony_cmd_poster(t);
-    return;
-  }
-  // Aide : forme courte, comme pour les favoris
-  static const char CLE_AIDE[] = "engine?helpDiscretes";
-  if (memmem(json, n, CLE_AIDE, sizeof(CLE_AIDE) - 1)) {
-    harmony_cmd_poster("{\"cmd\":\"harmony.engine?helpDiscretes\"}");
-    return;
-  }
-  static const char CLE_AIDE_APP[] = "engine?helpSync";
-  if (memmem(json, n, CLE_AIDE_APP, sizeof(CLE_AIDE_APP) - 1)) {
-    char dev[16], etat[12], val[64];
-    harmony_champ(json, n, "\"deviceId\":", dev, sizeof(dev));
-    harmony_champ(json, n, "\"state\":", etat, sizeof(etat));
-    harmony_champ(json, n, "\"value\":", val, sizeof(val));
-    char t[200];
-    snprintf(t, sizeof(t), "{\"cmd\":\"harmony.engine?helpSync\",\"data\":{\"deviceId\":\"%s\",\"state\":\"%s\",\"value\":\"%s\"}}",
-             dev, etat, val);
     harmony_cmd_poster(t);
     return;
   }
@@ -177,40 +137,20 @@ static void harmony_on_brut(const uint8_t *d, size_t n) {
 
 // Reglages modifies sur la telecommande (put Settings, tache radio) -> evenement Home
 // Assistant « esphome.harmonie_reglages » envoye par loop(). Le dernier envoi l'emporte.
-// Meme chemin pour les autres modifications faites sur la telecommande : liste des activites
-// (ordre, icone, ecran de demarrage, entree) dans le grand tampon, favoris (ContentUser
-// « user », ContentDevice) dans deux petits : elle les envoie a la suite. DeviceList et MapList
-// (65 a 80 Ko) ne tiennent pas : signales seulement.
-// Copies allouees a la reception et liberees apres l'envoi : ces modifications sont rares,
-// inutile de garder 16 Ko reserves en permanence. Trois places (Settings ou ActivityList, puis
-// les deux ressources de favoris envoyees a la suite).
-static constexpr size_t PUT_MAX = 12288;
-struct PutEnAttente { char nom[24]; char *json; };
-static PutEnAttente g_puts[3];
+static char g_reglages[12288];
+static volatile bool g_reglages_pret = false;
 static portMUX_TYPE g_reglages_mux = portMUX_INITIALIZER_UNLOCKED;
 static void harmony_on_put(const char *nom, const uint8_t *json, size_t n) {
-  if (n >= PUT_MAX) {
-    ESP_LOGW(TAG, "Modification de %s sur la telecommande trop longue (%u octets) : non transmise",
-             nom, static_cast<unsigned>(n));
+  if (strcmp(nom, "Settings") != 0) return;
+  if (n >= sizeof(g_reglages)) {
+    ESP_LOGW(TAG, "Reglages de la telecommande trop longs (%u octets) : non transmis", static_cast<unsigned>(n));
     return;
   }
-  char *copie = static_cast<char *>(malloc(n + 1));
-  if (copie == nullptr) {
-    ESP_LOGW(TAG, "Modification de %s : memoire insuffisante (%u octets)", nom, static_cast<unsigned>(n));
-    return;
-  }
-  memcpy(copie, json, n);
-  copie[n] = '\0';
-  char *remplace = nullptr;
   portENTER_CRITICAL(&g_reglages_mux);
-  int k = 0;
-  while (k < 3 && g_puts[k].json != nullptr && strcmp(g_puts[k].nom, nom) != 0) ++k;
-  if (k == 3) k = 0;                                   // file pleine : la plus ancienne cede
-  remplace = g_puts[k].json;                          // meme ressource : la derniere l'emporte
-  g_puts[k].json = copie;
-  snprintf(g_puts[k].nom, sizeof(g_puts[k].nom), "%s", nom);
+  memcpy(g_reglages, json, n);
+  g_reglages[n] = '\0';
+  g_reglages_pret = true;
   portEXIT_CRITICAL(&g_reglages_mux);
-  free(remplace);
 }
 
 // Fuseau d'ESPHome (composant time, fourni par Home Assistant) remis en texte POSIX pour
@@ -398,11 +338,6 @@ void HarmonyHub::send_ir_(const IrMsg &m) {
   call.perform();
 }
 
-void HarmonyHub::aide_terminee() {
-  hotAideTerminee();
-  ESP_LOGI(TAG, "aide : codes rejoues par Home Assistant, la telecommande passe aux questions");
-}
-
 void HarmonyHub::synchroniser_telecommande() {
   hotSyncDemander();
   ESP_LOGI(TAG, "synchro de la telecommande demandee (envoyee a son prochain echange radio)");
@@ -464,37 +399,27 @@ void HarmonyHub::loop() {
       activity_->publish_state(active ? id : "aucune");
     }
   }
-  for (int k = 0; k < 3; ++k) {
-    if (g_puts[k].json == nullptr) continue;
+  if (g_reglages_pret) {
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-    if (!esphome::api::global_api_server || !esphome::api::global_api_server->is_connected()) break;
-    char *brut;
-    std::string nom;
-    portENTER_CRITICAL(&g_reglages_mux);
-    brut = g_puts[k].json;
-    g_puts[k].json = nullptr;
-    nom.assign(g_puts[k].nom);
-    portEXIT_CRITICAL(&g_reglages_mux);
-    ESP_LOGI(TAG, "Modification %s de la telecommande transmise a Home Assistant (%u octets)",
-             nom.c_str(), static_cast<unsigned>(strlen(brut)));
-    esphome::api::HomeassistantActionRequest req;
-    req.service = esphome::ProgmemStringRef(esphome::StringRef("esphome.harmonie_reglages"));
-    req.is_event = true;
-    req.data.init(2);
-    auto &kv = req.data.emplace_back();
-    kv.key = esphome::ProgmemStringRef(esphome::StringRef("json"));
-    kv.value = esphome::ProgmemStringRef(esphome::StringRef(brut));
-    auto &kn = req.data.emplace_back();
-    kn.key = esphome::ProgmemStringRef(esphome::StringRef("nom"));
-    kn.value = esphome::ProgmemStringRef(esphome::StringRef(nom));
-    esphome::api::global_api_server->send_homeassistant_action(req);   // encode tout de suite
-    free(brut);
+    if (esphome::api::global_api_server && esphome::api::global_api_server->is_connected()) {
+      static std::string copie;
+      portENTER_CRITICAL(&g_reglages_mux);
+      copie.assign(g_reglages);
+      g_reglages_pret = false;
+      portEXIT_CRITICAL(&g_reglages_mux);
+      ESP_LOGI(TAG, "Reglages de la telecommande transmis a Home Assistant (%u octets)",
+               static_cast<unsigned>(copie.size()));
+      esphome::api::HomeassistantActionRequest req;
+      req.service = esphome::ProgmemStringRef(esphome::StringRef("esphome.harmonie_reglages"));
+      req.is_event = true;
+      req.data.init(1);
+      auto &kv = req.data.emplace_back();
+      kv.key = esphome::ProgmemStringRef(esphome::StringRef("json"));
+      kv.value = esphome::ProgmemStringRef(esphome::StringRef(copie));
+      esphome::api::global_api_server->send_homeassistant_action(req);
+    }
 #else
-    portENTER_CRITICAL(&g_reglages_mux);
-    char *brut = g_puts[k].json;
-    g_puts[k].json = nullptr;
-    portEXIT_CRITICAL(&g_reglages_mux);
-    free(brut);
+    g_reglages_pret = false;
 #endif
   }
   CmdMsg c;

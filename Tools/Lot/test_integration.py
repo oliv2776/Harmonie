@@ -5,7 +5,6 @@ Home Assistant n'est pas installé : ses modules sont remplacés par des maquett
 Lancer : python3 -I Tools/Lot/test_integration.py
 """
 import importlib.util
-import json
 import os
 import sys
 import types
@@ -171,54 +170,6 @@ class Tests(unittest.TestCase):
         a = next(x for x in cfg["activities"] if x["origin_id"] == 54050008)
         a["screen"][0]["logo"] = "pas du base64 !"
         self.assertNotIn("logo", harmonie._clean(cfg)["activities"][[x.get("origin_id") for x in cfg["activities"]].index(54050008)]["screen"][0])
-
-    def test_modifs_telecommande_activites(self):
-        import copy as cp
-        l = exemple()
-        a0 = trouver(l, "ActivityList")["Activities"][0]
-        a0["Roles"] = [{"__type": "ControlsDeviceActivityRole", "DeviceId-": 84028673, "Id-": 9,
-                        "SelectedInput": {"Name": "HDMI 1"}}]
-        cfg = harmonie._clean(lot.vers_config(l))
-        ids = {"54050008": "a54050008", "54050009": "a54050009"}
-        envoye = lot.appliquer(l, cfg)
-        avant = cp.deepcopy(l)
-        # rien de changé : rien de repris
-        recu = cp.deepcopy(trouver(envoye, "ActivityList")["Activities"])
-        self.assertEqual(lot.integrer_activites(l, cfg, recu, ids)[2], [])
-        # ordre inversé, page Favoris au démarrage, autre entrée, image intégrée
-        for x in recu:
-            x["ActivityOrder"] = 3 - x["ActivityOrder"]
-        r0 = next(x for x in recu if x["Id-"] == 54050008)
-        r0["StartScreen"] = "Favorites"
-        r0["Roles"][0]["SelectedInput"]["Name"] = "HDMI 2"
-        r0["ImageKey"] = "Activity/watchtv.png"
-        cfg2, l2, ch = lot.integrer_activites(l, cfg, recu, ids)
-        self.assertEqual([a["id"] for a in cfg2["activities"]], ["a54050009", "a54050008"])
-        a = next(x for x in cfg2["activities"] if x["id"] == "a54050008")
-        self.assertEqual(a["fav"], 2)
-        b = next(x for x in trouver(l2, "ActivityList")["Activities"] if x["Id-"] == 54050008)
-        self.assertEqual(b["Roles"][0]["SelectedInput"]["Name"], "HDMI 2")
-        self.assertEqual(b["ImageKey"], "Activity/watchtv.png")
-        self.assertEqual(len(ch), 4, ch)
-        # ce que HA renverra ensuite est ce que la télécommande a déjà
-        apres = {x["Id-"]: x for x in trouver(lot.appliquer(l2, cfg2), "ActivityList")["Activities"]}
-        self.assertEqual(apres[54050008]["Roles"][0]["SelectedInput"]["Name"], "HDMI 2")
-        self.assertEqual(apres[54050008]["ImageKey"], "Activity/watchtv.png")
-        self.assertLess(apres[54050009]["ActivityOrder"], apres[54050008]["ActivityOrder"])
-        self.assertEqual(lot.integrer_activites(l2, cfg2, recu, ids)[2], [])     # stable
-        self.assertEqual(l, avant)                                          # entrée non modifiée
-
-    def test_modifs_telecommande_favoris(self):
-        cfg = {"favoris": [{"label": "A"}, {"label": "B"}, {"label": "C"}]}
-        st = lambda n: str(lot.uuid.uuid5(lot._NS_FAVORIS, f"84028673:{n}")).upper()
-        cu = {"uri": "content://1.0/user", "resource": json.dumps({"id": "default", "preferences": {"84028673": {
-            "{X}": {"stations": [{"id": st(2)}, {"id": st(0)}]}}}})}
-        cfg2, ch = lot.integrer_favoris(cfg, cu)
-        self.assertEqual([f["label"] for f in cfg2["favoris"]], ["C", "A"])
-        cd = {"resource": {"id": "84028673", "services": {"{X}": {"dialPositions": [{"station": st(1), "name": "Bis"}]}}}}
-        cfg3, ch = lot.integrer_favoris(cfg, cd)
-        self.assertEqual(cfg3["favoris"][1]["label"], "Bis")
-        self.assertEqual(lot.integrer_favoris(cfg, {"x": 1})[1], [])
 
     def test_favoris_apps(self):
         act = sys.modules["harmonie.activites"]

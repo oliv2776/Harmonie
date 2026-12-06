@@ -363,17 +363,12 @@ static uint32_t hotProgresVu = 0, hotProgresDernier = 0;
 
 /// Ids des appareils (Roles[].DeviceId-) de l'activite `id`, lus dans l'ActivityList que le hub
 /// sert a la telecommande (deflate brut en memoire, decompresse le temps de la lecture).
-// Decompresseur zlib unique (~11 Ko) : statique, car sur la pile il la ferait deborder.
-// Partage entre la reception (hotTraiterObjet) et la lecture de l'ActivityList
-// (hotAppareilsActivite) : meme tache radio, et chaque usage finit avant que l'autre commence.
-static tinfl_decompressor hotDec;
-
 static uint8_t hotAppareilsActivite(const char *id, uint32_t *out, uint8_t cap) {
   const ResEntry *r = resTrouver("ActivityList");
   if (r == nullptr || !r->pret || r->rawLen == 0) return 0;
   uint8_t *j = static_cast<uint8_t *>(malloc(r->rawLen + 1));
   if (j == nullptr) return 0;
-  tinfl_decompressor &dec = hotDec;
+  static tinfl_decompressor dec;
   tinfl_init(&dec);
   size_t entree = r->defLen, n = r->rawLen;
   // flux deflate non final (vide avec Z_SYNC_FLUSH) : NEEDS_MORE_INPUT une fois tout sorti
@@ -461,37 +456,10 @@ static bool hotSyncAvancer() {
   return true;
 }
 
-// Bouton Aide de la telecommande (luadraws/juniper/help.lua) : elle envoie
-// harmony.engine?helpDiscretes, puis attend la notification du meme nom avec errorCode 200 et
-// un resultat contenant « activityId= » avant d'afficher ses questions. Home Assistant rejoue
-// les codes d'allumage et d'entree, puis appelle l'action aide_terminee ; a defaut, la
-// notification part apres HARMONIE_AIDE_MAX_MS pour ne pas laisser l'ecran bloque.
-static volatile bool hotAideAttente = false;
-static volatile bool hotAidePrete = false;
-static uint32_t hotAideDepuis = 0;
-#ifndef HARMONIE_AIDE_MAX_MS
-#define HARMONIE_AIDE_MAX_MS 20000
-#endif
-static void hotAideDemandee() { hotAideDepuis = millis(); hotAidePrete = false; hotAideAttente = true; }
-static void hotAideTerminee() { if (hotAideAttente) hotAidePrete = true; }
-static bool hotAideAvancer() {
-  if (!hotAideAttente || aqNb > 0 || hotOut.actif()) return false;
-  if (!hotAidePrete && millis() - hotAideDepuis < HARMONIE_AIDE_MAX_MS) return false;
-  hotAideAttente = false;
-  char d[160];
-  snprintf(d, sizeof(d),
-           "{\"errorCode\":\"200\",\"errorString\":\"OK\",\"result\":\"activityId=%s:errorCode=200:errorString=OK\"}",
-           hotActId);
-  hotEmettreNotif("harmony.engine?helpDiscretes", d);
-  Serial.println(F("{\"event\":\"HUB_AIDE_FIN\"}"));
-  return true;
-}
-
 /// Fin de transition d'activite : envoie startActivityFinished quand la sortie est libre.
 static void hotNotifAvancer() {
   hotActiviteAvancer();
   if (hotSyncAvancer()) return;
-  if (hotAideAvancer()) return;
   // Progression du demarrage (harmony.engine?startActivity, une notification par appareil de
   // l'activite, comme le hub d'origine) : la telecommande affiche le nom de chaque appareil.
   if (hotProgresVu != hotActCompteur) {
@@ -586,9 +554,9 @@ static void hotTraiterObjet() {
     hotEmettreCharge(type, compteur, rep, nj + 1);
     return;
   }
-  // decompresseur statique partage (hotDec) : tinfl_decompress_mem_to_mem le placerait sur la
+  // decompresseur statique : tinfl_decompress_mem_to_mem le placerait sur la
   // pile (~11 Ko) et ferait deborder la pile de loopTask (8 Ko)
-  tinfl_decompressor &dec = hotDec;
+  static tinfl_decompressor dec;
   tinfl_init(&dec);
   size_t entree = lg, n = sizeof(hotJson) - 1;
   const tinfl_status st = tinfl_decompress(&dec, hotBuf + i, &entree, hotJson, hotJson, &n,
@@ -679,16 +647,7 @@ static void hotTraiterObjet() {
     static const char CLE_ACT[] = "activityengine?runactivity";
     static const char CLE_HEURE[] = "engine?getTime";
     static const char CLE_CHAINE[] = "engine?changeChannel";
-    static const char CLE_AIDE[] = "engine?helpDiscretes";
-    static const char CLE_AIDE_APP[] = "engine?helpSync";
-    if (memmem(hotJson, nj, CLE_AIDE, sizeof(CLE_AIDE) - 1)) {
-      // Aide : Home Assistant rejoue l'activite (harmony_on_cmd), la fin part en notification
-      hotAideDemandee();
-      donnees = "{\"errorCode\":\"200\",\"errorString\":\"OK\"}";
-    } else if (memmem(hotJson, nj, CLE_AIDE_APP, sizeof(CLE_AIDE_APP) - 1)) {
-      // Aide, appareil par appareil (« non, il n'est pas allume ») : Home Assistant corrige
-      donnees = "{\"errorCode\":\"200\",\"errorString\":\"OK\"}";
-    } else if (memmem(hotJson, nj, CLE_CHAINE, sizeof(CLE_CHAINE) - 1)) {
+    if (memmem(hotJson, nj, CLE_CHAINE, sizeof(CLE_CHAINE) - 1)) {
       // favori choisi (page Favoris) : Home Assistant joue l'action (harmony_on_cmd) ;
       // sans errorCode 200 la telecommande ne confirme pas (changeChannelCallback)
       donnees = "{\"errorCode\":\"200\",\"errorString\":\"OK\"}";

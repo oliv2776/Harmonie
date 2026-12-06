@@ -527,3 +527,15 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - Données HA : l'activité « Regarder Apple TV » garde ses 3 étapes « Power » (séquence perso
   sans code) → à remettre sur « la séquence de la télécommande » dans le panneau.
 - YAML du hub : retirer `bluetooth: true` et les actions bt_* (le composant v0.9.19 refuse la clé).
+
+## 2026-12-06, 22h20 — v0.9.25 : retour à v0.9.17 (avant l'Aide)
+
+- Après le retour à v0.9.19 : la télécommande affiche « Hub injoignable ». Hub sur le Wi-Fi,
+  radio démarrée (état « lié », canal 65), mais rien reçu de la télécommande. Redémarrage de la
+  télécommande (Off 15 s) sans effet. « Réappairer » pressé depuis HA à 22h17 : le hub a
+  redémarré et « Télécommande connectée » est passé à on quelques secondes, puis toujours
+  « Hub injoignable » sur la télécommande, même après redémarrage du hub par l'utilisateur.
+- Avant ces essais, le hub était resté ~15 min en boucle de plantages puis en mode sans échec
+  d'ESPHome (firmware Bluetooth v0.9.22-23 qui démarrait vraiment le Bluetooth).
+- Demande : revenir avant l'Aide. Code remis à l'identique de v0.9.17 ; YAML : refresh 0s.
+  Retirer l'action `aide_terminee` du YAML (la méthode n'existe plus).
