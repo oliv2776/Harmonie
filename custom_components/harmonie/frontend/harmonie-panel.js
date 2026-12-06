@@ -480,7 +480,9 @@ class HarmoniePanel extends HTMLElement {
     if (!Array.isArray(c.favoris)) c.favoris = [];
     const info = (this._lotInfo || {}).devices || {};
     const atv = devs.find(d => d.origin_id != null && (info[String(d.origin_id)] || {}).apple_tv);
-    const acts = h("div", { class: "bloc" }, h("h3", {}, "Activités qui montrent la page Favoris"),
+    const aucune = !c.activities.some(a => a.fav);
+    const acts = h("div", { class: "bloc" }, h("h3", {}, "1. Activités qui montrent la page Favoris"),
+      aucune ? h("p", { class: "warn", role: "alert" }, "Aucune activité ne montre la page Favoris : la télécommande n'en recevra aucun. Choisis au moins une activité avec l'Apple TV.") : null,
       h("ol", { class: "lst" }, ...c.activities.map(a => h("li", { class: "grow r-favact" }, h("span", {}, a.name || "(sans nom)"), this._favMode(a)))),
       h("p", { class: "mut" }, "Seules les activités avec l'Apple TV peuvent l'afficher (les favoris appartiennent à l'Apple TV sur la télécommande)."));
     const logo54 = async (f, nom) => {
@@ -536,10 +538,10 @@ class HarmoniePanel extends HTMLElement {
     return h("section", { class: "card wide favtab" },
       h("h2", {}, "Page Favoris de la télécommande"),
       h("p", { class: "mut" }, "Des tuiles avec une image et un nom. Un appui joue l'action choisie : lancer une appli de l'Apple TV (« App : nom de l'appli »), ou n'importe quelle commande d'un appareil. Clique sur l'image pour mettre la tienne, ou sur 🔍 pour le logo officiel. Ensuite : « Charger dans le hub », puis « Synchroniser »."),
+      acts, h("h3", {}, "2. Les favoris"),
       tete, h("ol", { class: "lst" }, ...lignes),
       c.favoris.length < 16 ? h("div", { class: "inl" }, atv ? ajApp : null,
-        h("button", { class: "sec", onclick: perso }, "Ajouter un favori perso")) : h("p", { class: "mut" }, "16 favoris au plus."),
-      acts);
+        h("button", { class: "sec", onclick: perso }, "Ajouter un favori perso")) : h("p", { class: "mut" }, "16 favoris au plus."));
   }
   _keysEditor(a) {
     const keys = a.keys = (a.keys && typeof a.keys === "object") ? a.keys : {};
