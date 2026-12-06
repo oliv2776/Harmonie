@@ -456,10 +456,37 @@ static bool hotSyncAvancer() {
   return true;
 }
 
+// Bouton Aide de la telecommande (luadraws/juniper/help.lua) : elle envoie
+// harmony.engine?helpDiscretes, puis attend la notification du meme nom avec errorCode 200 et
+// un resultat contenant « activityId= » avant d'afficher ses questions. Home Assistant rejoue
+// les codes d'allumage et d'entree, puis appelle l'action aide_terminee ; a defaut, la
+// notification part apres HARMONIE_AIDE_MAX_MS pour ne pas laisser l'ecran bloque.
+static volatile bool hotAideAttente = false;
+static volatile bool hotAidePrete = false;
+static uint32_t hotAideDepuis = 0;
+#ifndef HARMONIE_AIDE_MAX_MS
+#define HARMONIE_AIDE_MAX_MS 20000
+#endif
+static void hotAideDemandee() { hotAideDepuis = millis(); hotAidePrete = false; hotAideAttente = true; }
+static void hotAideTerminee() { if (hotAideAttente) hotAidePrete = true; }
+static bool hotAideAvancer() {
+  if (!hotAideAttente || aqNb > 0 || hotOut.actif()) return false;
+  if (!hotAidePrete && millis() - hotAideDepuis < HARMONIE_AIDE_MAX_MS) return false;
+  hotAideAttente = false;
+  char d[160];
+  snprintf(d, sizeof(d),
+           "{\"errorCode\":\"200\",\"errorString\":\"OK\",\"result\":\"activityId=%s:errorCode=200:errorString=OK\"}",
+           hotActId);
+  hotEmettreNotif("harmony.engine?helpDiscretes", d);
+  Serial.println(F("{\"event\":\"HUB_AIDE_FIN\"}"));
+  return true;
+}
+
 /// Fin de transition d'activite : envoie startActivityFinished quand la sortie est libre.
 static void hotNotifAvancer() {
   hotActiviteAvancer();
   if (hotSyncAvancer()) return;
+  if (hotAideAvancer()) return;
   // Progression du demarrage (harmony.engine?startActivity, une notification par appareil de
   // l'activite, comme le hub d'origine) : la telecommande affiche le nom de chaque appareil.
   if (hotProgresVu != hotActCompteur) {
@@ -647,7 +674,16 @@ static void hotTraiterObjet() {
     static const char CLE_ACT[] = "activityengine?runactivity";
     static const char CLE_HEURE[] = "engine?getTime";
     static const char CLE_CHAINE[] = "engine?changeChannel";
-    if (memmem(hotJson, nj, CLE_CHAINE, sizeof(CLE_CHAINE) - 1)) {
+    static const char CLE_AIDE[] = "engine?helpDiscretes";
+    static const char CLE_AIDE_APP[] = "engine?helpSync";
+    if (memmem(hotJson, nj, CLE_AIDE, sizeof(CLE_AIDE) - 1)) {
+      // Aide : Home Assistant rejoue l'activite (harmony_on_cmd), la fin part en notification
+      hotAideDemandee();
+      donnees = "{\"errorCode\":\"200\",\"errorString\":\"OK\"}";
+    } else if (memmem(hotJson, nj, CLE_AIDE_APP, sizeof(CLE_AIDE_APP) - 1)) {
+      // Aide, appareil par appareil (« non, il n'est pas allume ») : Home Assistant corrige
+      donnees = "{\"errorCode\":\"200\",\"errorString\":\"OK\"}";
+    } else if (memmem(hotJson, nj, CLE_CHAINE, sizeof(CLE_CHAINE) - 1)) {
       // favori choisi (page Favoris) : Home Assistant joue l'action (harmony_on_cmd) ;
       // sans errorCode 200 la telecommande ne confirme pas (changeChannelCallback)
       donnees = "{\"errorCode\":\"200\",\"errorString\":\"OK\"}";

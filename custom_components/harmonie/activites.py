@@ -311,6 +311,9 @@ class Activites:
             return
         if event.data.get("old_state") is None:      # (re)chargement de l'entité, pas un appui
             return
+        if "engine?help" in etat.state:
+            self._aide(etat.state.partition("|")[2])
+            return
         ids = self._ids()
         appareil, commande, infos = touche(self._config(), ids, etat.state,
                                            ids.get(self._courante) if self._courante else None,
@@ -359,6 +362,46 @@ class Activites:
         elif appareil.get("origin_id") is not None:
             # appareil infrarouge du lot : le hub émet le code Harmony de la commande
             self.hass.async_create_task(self._jouer_ir([("ir", appareil["origin_id"], commande)], sequence=False))
+
+    def _aide(self, charge: str) -> None:
+        """Bouton Aide de la télécommande, relayé par le hub."""
+        try:
+            j = json.loads(charge)
+        except ValueError:
+            return
+        cmd, data = str(j.get("cmd", "")), j.get("data") or {}
+        lot = self._lot() if self._lot else None
+        if cmd.endswith("helpDiscretes"):
+            self.hass.async_create_task(self._aide_activite(lot))
+        elif cmd.endswith("helpSync") and lot:
+            try:
+                dev = int(data.get("deviceId"))
+            except (TypeError, ValueError):
+                return
+            etat, valeur = str(data.get("state", "")), str(data.get("value", ""))
+            _LOGGER.info("Aide : %s %s → %s", dev, etat, valeur)
+            if etat == "Power":
+                (self._allumes_ir.add if valeur != "Off" else self._allumes_ir.discard)(dev)
+            self.hass.async_create_task(self._jouer_ir(ir.sequence_aide_appareil(lot, dev, etat, valeur)))
+
+    async def _aide_activite(self, lot: dict | None) -> None:
+        """Renvoie les codes discrets de l'activité en cours, puis prévient le hub (la télécommande
+        attend cette fin pour poser ses questions)."""
+        _LOGGER.info("Aide demandée sur la télécommande (activité %s)", self._courante)
+        try:
+            cfg = self._config()
+            ap = self._ids().get(self._courante) if self._courante else None
+            if ap:
+                await self._appeler(plan(cfg, None, ap, set()))
+            if lot and self._courante:
+                await self._jouer_ir(ir.sequence_aide(lot, self._courante))
+        finally:
+            noms = [n for n in self.hass.services.async_services().get("esphome", {}) if n.endswith("_aide_terminee")]
+            if noms:
+                try:
+                    await self.hass.services.async_call("esphome", noms[0], {}, blocking=True)
+                except Exception as err:  # noqa: BLE001 - le hub enverra la fin de lui-même
+                    _LOGGER.warning("Aide : fin non transmise au hub : %s", err)
 
     @callback
     def _changement(self, event: Event) -> None:

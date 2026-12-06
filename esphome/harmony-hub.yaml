@@ -47,6 +47,10 @@ api:
     - action: synchroniser_telecommande
       then:
         - lambda: 'id(hub)->synchroniser_telecommande();'
+    # bouton Aide de la telecommande : codes rejoues, elle peut poser ses questions
+    - action: aide_terminee
+      then:
+        - lambda: 'id(hub)->aide_terminee();'
     - action: ressources_effacer
       then:
         - lambda: 'id(hub)->ressources_effacer();'

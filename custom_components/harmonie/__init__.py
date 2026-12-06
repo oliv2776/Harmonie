@@ -354,7 +354,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return ids
 
     async def _reglages_telecommande(event) -> None:
-        """Réglage changé sur la télécommande : le hub transmet sa ressource Settings."""
+        """Modification faite sur la télécommande : le hub transmet la ressource envoyée
+        (« nom » : Settings, ActivityList, ou une ressource de favoris)."""
+        nom = event.data.get("nom") or "Settings"
+        if nom != "Settings":
+            await _modif_telecommande(nom, event.data.get("json"))
+            return
         liste = _settings_du_put(event.data.get("json"))
         if liste is None:
             _LOGGER.warning("Réglages de la télécommande illisibles")
@@ -370,6 +375,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         data["settings"] = apres
         state["data"] = data
         await store.async_save(data)
+
+    async def _modif_telecommande(nom: str, texte) -> None:
+        try:
+            recu = json.loads(texte) if isinstance(texte, str) else None
+        except ValueError:
+            recu = None
+        if recu is None:
+            _LOGGER.warning("Modification %s de la télécommande illisible", nom)
+            return
+        data, lot = state["data"], state.get("lot")
+        if nom == "ActivityList":
+            acts = lotmod.chercher(recu, "Activities")
+            if not lot or not isinstance(acts, list):
+                return
+            data2, lot2, changes = lotmod.integrer_activites(lot, data, acts, _ids())
+            if not changes:
+                return
+            state["lot"] = lot2
+            await state["lot_store"].async_save(lot2)
+        else:
+            data2, changes = lotmod.integrer_favoris(data, recu)
+            if not changes:
+                return
+        _LOGGER.info("Modifié sur la télécommande, repris dans Home Assistant : %s", ", ".join(changes))
+        state["data"] = data2
+        await store.async_save(data2)
 
     state["annuler_reglages"] = hass.bus.async_listen("esphome.harmonie_reglages", _reglages_telecommande)
 

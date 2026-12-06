@@ -443,3 +443,14 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Favoris : une même image sur plusieurs favoris ne fait plus qu'un fichier fN.png. La télécommande dédoublonne déjà ses demandes par URI (addToResourceRequests).
   - Pas de partage entre favori (54 px, content-image) et touche (30 px, UserImages) : tailles et canaux différents.
   - Piste non faite : le hub pourrait servir l<hex>.png pour l<hex>_small.png. Un logo prendrait 1 ressource au lieu de 2, mais il faut reflasher et cela touche le service des ressources.
+- v0.9.18 (reflash du hub nécessaire) : deux ajouts.
+  - **Bouton Aide** (juniper/help.lua).
+    - La télécommande envoie `harmony.engine?helpDiscretes`. Le hub répond 200 et transmet `{"cmd":"harmony.engine?helpDiscretes"}` à HA.
+    - HA rejoue les étapes HA de l'activité, puis ir.sequence_aide : allumage discret seulement (pas de bascule), délai, entrées. Il appelle ensuite l'action ESPHome `aide_terminee`.
+    - Le hub émet alors la notification `harmony.engine?helpDiscretes` (errorCode 200, result `activityId=…`), ou d'office après 20 s. Sans elle, l'écran d'Aide reste bloqué.
+    - Questions appareil par appareil : `helpSync {deviceId, state Power|Input, value}` → ir.sequence_aide_appareil (bascule permise).
+  - **Modifications faites sur la télécommande.**
+    - harmony_on_put transmet Settings et ActivityList (tampon de 12 Ko), et les petites ressources de favoris (2 × 2 Ko), dans l'événement esphome.harmonie_reglages avec « nom ». DeviceList et MapList (65 à 80 Ko : délais, ports, gestes) ne tiennent pas et sont seulement signalées.
+    - HA compare avec ce qu'il avait envoyé (appliquer), via lot.integrer_activites : l'ordre et la page Favoris vont dans la config ; l'entrée, l'écran de démarrage et l'image intégrée vont dans le lot de base, enregistré.
+    - lot.integrer_favoris : ordre et retraits (ContentUser), noms (ContentDevice).
+  - RAM du hub : 65,6 %. Rien de vérifié sur le matériel.

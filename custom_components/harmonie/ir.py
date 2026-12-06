@@ -221,6 +221,51 @@ def sequence_activite(lot: dict, nouvelle: str | None, allumes: set) -> list[tup
     return etapes
 
 
+def sequence_aide(lot: dict, activite: str | int | None) -> list[tuple]:
+    """Bouton Aide de la télécommande (harmony.engine?helpDiscretes) : comme le hub Harmony,
+    on renvoie les codes DISCRETS de l'activité, sans tenir compte de l'état supposé : allumage
+    (PowerOnActions seulement ; un appareil à bascule pourrait s'éteindre), délai, entrées."""
+    apps = appareils_ir(lot)
+    roles = sorted(_roles(lot, activite), key=lambda r: r.get("PowerOnOrder") or 0)
+    etapes: list[tuple] = []
+    delai = 0
+    for r in roles:
+        app = apps.get(r["DeviceId-"])
+        if app is None:
+            continue
+        on = app["power"].get("PowerOnActions")
+        if on or est_apple_tv(app):
+            etapes.append(("alim", r["DeviceId-"], True, _actions(on, r["DeviceId-"])))
+            delai = max(delai, int(app["power"].get("PowerOnDelay") or 0))
+    entrees = []
+    for r in roles:
+        entrees += _entree(apps.get(r["DeviceId-"]), r["DeviceId-"], (r.get("SelectedInput") or {}).get("Name"))
+    if entrees and delai:
+        etapes.append(("pause", min(delai, 10000)))
+    return etapes + entrees
+
+
+def sequence_aide_appareil(lot: dict, dev_id: int, etat: str, valeur: str) -> list[tuple]:
+    """Aide, appareil par appareil (harmony.engine?helpSync) : la personne a répondu « non »
+    (« la télé n'est pas allumée », « pas sur la bonne entrée »). Ici la bascule est permise,
+    puisque l'appareil n'est justement pas dans l'état voulu."""
+    app = appareils_ir(lot).get(dev_id)
+    if app is None:
+        return []
+    if etat == "Power":
+        return _allumer(app, dev_id) if valeur != "Off" else _eteindre(app, dev_id)
+    if etat == "Input":
+        return _entree(app, dev_id, valeur)
+    return []
+
+
+def _entree(app: dict | None, dev_id: int, nom: str | None) -> list[tuple]:
+    if not app or not nom:
+        return []
+    entree = next((i for i in app["input"].get("Inputs") or [] if i.get("InputName") == nom), None)
+    return _actions(entree.get("Actions"), dev_id) if entree else []
+
+
 def touche_activite(lot: dict, activite: str | int | None, touche: str, longue: bool = False) -> tuple | None:
     """Touche physique pendant une activité → (Id- de l'appareil, commande), d'après
     l'ActivityButtonMap du lot (ex. VolumeUp → ampli, Menu → Apple TV)."""
