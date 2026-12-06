@@ -371,3 +371,7 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - ButtonImagePath ne sert à rien : le firmware teste `type(x) == string` contre la table `string`, ce qui est toujours faux. **Pas d'image personnalisée possible pour une touche d'écran.**
     - C'est différent des icônes d'activité, qui passent par ImageKey : PNG intégrés ou images téléchargées.
   - ir.ICONES_TELECOMMANDE : FunctionId- → nom français. Le panneau propose ces 107 pictogrammes, puis les FunctionId- du lot qui n'ont pas de pictogramme dans ce firmware (par exemple 208, 211, 244), marqués comme incertains.
+- v0.9.5 vérifiée (icône choisie affichée sur la télécommande).
+- v0.9.6 : choix de l'icône en images dans le panneau.
+  - Les 107 PNG de luadraws/appscommon/asset/commands sont copiés dans custom_components/harmonie/frontend/commandes/ et servis par /harmonie_static/commandes/<id>.png.
+  - Un clic sur l'icône d'une touche d'écran ouvre une grille sur fond sombre, comme la télécommande. On y trouve Auto, Aucune, les 107 pictogrammes (nom au survol), puis les FunctionId- du lot sans pictogramme connu.

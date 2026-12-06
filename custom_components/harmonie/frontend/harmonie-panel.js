@@ -411,14 +411,23 @@ class HarmoniePanel extends HTMLElement {
       const mv = dx => { const j = i + dx; if (j < 0 || j >= a.screen.length) return; [a.screen[i], a.screen[j]] = [a.screen[j], a.screen[i]]; this._save(); };
       // icône affichée par la télécommande (FunctionId- : pictogrammes intégrés, puis ceux du lot)
       const icones = (this._lotInfo || {}).icones || [];
-      const ico = h("select", { "aria-label": "Icône" }, h("option", { value: "" }, "Auto"), h("option", { value: "0" }, "Aucune"),
-        h("optgroup", { label: "Pictogrammes de la télécommande" }, ...icones.filter(f => !f.lot).map(f => h("option", { value: String(f.id) }, f.nom))),
-        icones.some(f => f.lot) ? h("optgroup", { label: "Autres commandes du lot (icône incertaine)" }, ...icones.filter(f => f.lot).map(f => h("option", { value: String(f.id) }, f.nom))) : null);
-      ico.value = b.icon == null ? "" : String(b.icon);
-      ico.addEventListener("change", () => { if (ico.value === "") delete b.icon; else b.icon = parseInt(ico.value, 10); this._save(); });
-      return h("li", { class: "grow r-ecran" }, lab, sel, h("div", {}, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n })))), ico,
+      const cle = a.id + ":" + i, ouvert = this._icoOuvert === cle;
+      const nomIco = b.icon == null ? "Auto" : b.icon === 0 ? "Aucune" : ((icones.find(f => f.id === b.icon) || {}).nom || "n° " + b.icon);
+      const ico = h("button", { class: "icob" + (ouvert ? " on" : ""), title: "Icône : " + nomIco, "aria-expanded": ouvert ? "true" : "false",
+        onclick: () => { this._icoOuvert = ouvert ? null : cle; this._render(); } },
+        b.icon > 0 && icones.some(f => f.id === b.icon && !f.lot) ? h("span", { class: "icof" }, h("img", { src: ICO_CMD + b.icon + ".png", alt: "" })) : null,
+        h("span", {}, nomIco));
+      const choisir = v => { if (v == null) delete b.icon; else b.icon = v; this._icoOuvert = null; this._save(); };
+      const grille = ouvert ? h("li", { class: "icogrille", role: "listbox", "aria-label": "Choisir l'icône" },
+        h("button", { class: "icot txt" + (b.icon == null ? " on" : ""), title: "Icône de la commande dans le lot", onclick: () => choisir(null) }, "Auto"),
+        h("button", { class: "icot txt" + (b.icon === 0 ? " on" : ""), title: "Texte seul", onclick: () => choisir(0) }, "Aucune"),
+        ...icones.filter(f => !f.lot).sort((x, y) => x.id - y.id).map(f => h("button", { class: "icot" + (b.icon === f.id ? " on" : ""), title: f.nom, "aria-label": f.nom,
+          onclick: () => choisir(f.id) }, h("img", { src: ICO_CMD + f.id + ".png", alt: "" }))),
+        ...icones.filter(f => f.lot).map(f => h("button", { class: "icot txt" + (b.icon === f.id ? " on" : ""), title: "Icône incertaine (absente de ce firmware)",
+          onclick: () => choisir(f.id) }, f.nom))) : null;
+      return [h("li", { class: "grow r-ecran" }, lab, sel, h("div", {}, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n })))), ico,
         h("div", { class: "btns" }, h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
-          h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.screen.splice(i, 1); this._save(); } }, "✕")));
+          h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.screen.splice(i, 1); this._icoOuvert = null; this._save(); } }, "✕"))), grille];
     });
     const tete = a.screen.length ? h("div", { class: "grow r-ecran mut" }, h("span", {}, "Libellé"), h("span", {}, "Appareil"), h("span", {}, "Commande"), h("span", {}, "Icône"), h("span", {})) : null;
     return h("div", { class: "bloc" }, note, tete, h("ol", { class: "lst" }, ...lignes),
@@ -910,6 +919,14 @@ const CSS = `
 .lst{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
 .lst>li.grow,div.grow{display:grid;gap:8px;align-items:center}
 .grow>*{min-width:0}.grow input,.grow select{width:100%;flex:none;box-sizing:border-box;min-width:0}
+.icob{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 8px;border:1px solid var(--divider-color,#ccc);border-radius:8px;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}
+.icob>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.icob.on{border-color:var(--primary-color)}
+.icof{flex:none;display:inline-flex;background:#222;border-radius:6px;padding:3px}.icof img{width:22px;height:22px}
+li.icogrille{display:flex;flex-wrap:wrap;gap:6px;padding:10px;background:#222;border-radius:10px;margin:4px 0 10px;list-style:none}
+.icot{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border:2px solid transparent;border-radius:8px;background:#333;cursor:pointer;padding:0}
+.icot img{width:30px;height:30px}.icot:hover{background:#444}.icot.on{border-color:var(--primary-color,#03a9f4)}
+.icot.txt{width:auto;padding:0 10px;color:#eee;font:inherit;font-size:12px}
 .r-ecran{grid-template-columns:minmax(80px,1fr) minmax(100px,1fr) minmax(140px,1.4fr) minmax(90px,.9fr) max-content}
 .r-etape{grid-template-columns:minmax(100px,1fr) minmax(150px,1.6fr) max-content max-content}
 .r-etape>.full{grid-column:1/-1}
@@ -964,6 +981,8 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
 `;
 const TYPES_BASE = "/harmonie_static/types/";
+// pictogrammes des touches d'écran (luadraws/appscommon/asset/commands, blancs sur fond transparent)
+const ICO_CMD = "/harmonie_static/commandes/";
 const ARCHIVE = "https://raw.githubusercontent.com/pickysysadmin/logitech-harmony-ir-archive/main/";
 const HA_DOM = { light: "Lumières", switch: "Prises", scene: "Scènes", script: "Scripts", fan: "Ventilateurs", cover: "Volets", input_boolean: "Interrupteurs virtuels", climate: "Thermostats" };
 // Codes de type de Logitech. Les libellés sont déduits des modèles les plus courants de chaque code (l'archive ne les nomme pas) ;
