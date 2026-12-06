@@ -505,3 +505,14 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   n'est plus jouée. Origine probable : `migrate()` du panneau, qui crée des étapes « Power » pour
   une activité sans `steps`. Correctifs : migrate met « Allumer » pour un appareil du lot ;
   sequence_perso traite « Power » absent comme « Allumer ». `rmt_symbols: 256` reste (sans effet nuisible).
+
+### v0.9.23 — entrées des appareils choisies dans HA (2026-12-06, 21h45)
+
+- Après v0.9.22 : l'IR repart (21 `ir_brut` entre 21h33 et 21h39), mais l'activité « Regarder
+  Apple TV » garde sa séquence perso de 3 « Power » → 3 allumages, aucune entrée : l'ampli ne
+  passe pas sur SAT/CATV. La séquence du lot contient bien TV → HDMI 3/ARC, ampli → SAT/CATV.
+- Nouveau : section « Entrées » sur la page d'une activité. Activité du lot (séquence de la
+  télécommande) : `inputs` {appareil: nom} → SelectedInput du rôle (`{ChannelNumber, Id-, Name}`,
+  Id- = « Id » de l'entrée dans InputFeature), donc télécommande, séquence HA et Aide.
+  Séquence perso : l'étape « Entrée : … » de l'appareil est créée / changée / retirée.
+- Entrée changée sur la télécommande (ActivityList) : `inputs` suit, pour ne pas l'écraser.

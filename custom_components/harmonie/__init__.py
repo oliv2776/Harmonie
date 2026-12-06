@@ -149,6 +149,10 @@ def _clean(cfg: dict) -> dict:
                          # appareils HA laissés allumés quand on passe à une autre activité
                          "keep_on": a.get("keep_on") is True,
                          "keys": _touches(a.get("keys"), ids)})
+            if isinstance(a.get("inputs"), dict):
+                # entrée choisie par appareil (activité du lot) ; « » = aucune
+                acts[-1]["inputs"] = {_txt(k): _txt(v)[:40] for k, v in list(a["inputs"].items())[:20]
+                                      if _txt(k) in ids and isinstance(v, str)}
             ecran = a.get("screen")
             if isinstance(ecran, list):
                 # touches d'écran choisies dans le panneau (écrites dans la carte à la synchro)

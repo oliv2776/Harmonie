@@ -351,6 +351,8 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
                 _poser_image(out, a, nouvelle["image"])
             if isinstance(nouvelle.get("favorites"), list):
                 _ecrire_favoris(out, a, nouvelle["favorites"])
+            if isinstance(nouvelle.get("inputs"), dict):
+                _poser_entrees(out, a, nouvelle["inputs"], cfg)
             if ids is not None and nouvelle.get("id"):
                 ids[str(a.get("Id-"))] = nouvelle["id"]
             restantes.append(a)
@@ -523,6 +525,30 @@ def touches_activite(cfg: dict, act: dict) -> dict[str, tuple[dict, str]]:
                 if cmd in noms and touche not in out:
                     out[touche] = (d, cmd)
     return out
+
+
+def _poser_entrees(lot: dict, act: dict, entrees: dict, cfg: dict) -> None:
+    """Entrée choisie dans le panneau pour un appareil d'une activité du lot (« » : aucune) →
+    SelectedInput de son rôle, au format de la télécommande. Rien ne change si c'est déjà elle."""
+    origine = {d.get("id"): d["origin_id"] for d in cfg.get("devices", []) if isinstance(d.get("origin_id"), int)}
+    _, dl = _ressource(lot, "DeviceList")
+    for dev, nom in entrees.items():
+        did = origine.get(dev)
+        role = next((r for r in act.get("Roles") or [] if r.get("DeviceId-") == did), None) if did else None
+        if role is None:
+            continue
+        actuelle = role.get("SelectedInput") if isinstance(role.get("SelectedInput"), dict) else None
+        if not nom:
+            role["SelectedInput"] = None
+            continue
+        if actuelle and actuelle.get("Name") == nom:
+            continue
+        app = next((x for x in (dl or {}).get("DevicesWithFeatures") or []
+                    if (x.get("Device") or {}).get("Id-") == did), None)
+        feat = next((f for f in (app or {}).get("DeviceFeatures") or [] if f.get("__type") == "InputFeature"), None)
+        entree = next((i for i in (feat or {}).get("Inputs") or [] if i.get("InputName") == nom), None)
+        if entree is not None:
+            role["SelectedInput"] = {"ChannelNumber": None, "Id-": entree.get("Id"), "Name": nom}
 
 
 def _roles_depuis_etapes(act: dict, a: dict, id_appareil: dict, prochain: list[int]) -> None:
@@ -1189,6 +1215,9 @@ def integrer_activites(lot: dict, cfg: dict, recues: list, ids: dict) -> tuple[d
             ne = (re_.get("SelectedInput") or {}).get("Name") if re_ and isinstance(re_.get("SelectedInput"), dict) else None
             if nr and nr != ne and rb is not None and isinstance(rb.get("SelectedInput"), dict):
                 rb["SelectedInput"]["Name"] = nr
+                dev = next((d.get("id") for d in cfg.get("devices", []) if d.get("origin_id") == rr.get("DeviceId-")), None)
+                if dev and isinstance(a.get("inputs"), dict) and dev in a["inputs"]:
+                    a["inputs"][dev] = nr          # sinon le choix du panneau l'écraserait
                 changes.append(f"{nom} : entrée {nr}")
         if r.get("ImageKey") != e.get("ImageKey") and isinstance(r.get("ImageKey"), str):
             # image intégrée choisie sur la télécommande : remplace icône et image perso du panneau

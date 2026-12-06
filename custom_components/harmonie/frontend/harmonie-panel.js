@@ -635,7 +635,10 @@ class HarmoniePanel extends HTMLElement {
     const info = this._lotInfo || { activities: {}, devices: {}, apple_tv_apps: [] };
     const estLot = d => d && d.type !== "ha" && d.origin_id != null;
     const perso = a.steps.some(st => estLot(this._cfg.devices.find(x => x.id === st.device)));
-    const seqLot = a.origin_id != null ? ((info.activities[String(a.origin_id)] || {}).sequence || []) : [];
+    const ENT = "Entrée : ";
+    const seqLot = (a.origin_id != null ? ((info.activities[String(a.origin_id)] || {}).sequence || []) : [])
+      .map(st => st.command.startsWith(ENT) && a.inputs && st.device in a.inputs ? { ...st, command: ENT + a.inputs[st.device] } : st)
+      .filter(st => st.command !== ENT);
     const nomDev = id => (this._cfg.devices.find(x => x.id === id) || {}).name || "(appareil inconnu)";
     const steps = h("ol", {}, ...a.steps.map((s, i) => {
       const d = this._cfg.devices.find(x => x.id === s.device);
@@ -664,6 +667,37 @@ class HarmoniePanel extends HTMLElement {
     } else if (a.origin_id != null) {
       seqInfo.push(h("p", { class: "mut" }, "Séquence personnalisée : les appareils allumés qui n'y figurent pas sont éteints, puis les étapes sont jouées dans l'ordre. Commandes spéciales : Allumer, Éteindre, Entrée : …, App : … (Apple TV)."),
         h("button", { class: "sec", onclick: () => { a.steps = a.steps.filter(st => !estLot(this._cfg.devices.find(x => x.id === st.device))); this._save(); } }, "Revenir à la séquence de la télécommande"));
+    }
+    // Entrée de chaque appareil du lot de l'activité (télé, ampli…) : rôles de la télécommande,
+    // ou étape « Entrée : … » d'une séquence personnalisée
+    if (a.origin_id != null || perso) {
+      const brut = a.origin_id != null ? ((info.activities[String(a.origin_id)] || {}).sequence || []) : [];
+      const devIds = [...new Set([...brut, ...a.steps].map(st => st.device))].filter(id => {
+        const d = this._cfg.devices.find(x => x.id === id), li = d && estLot(d) ? info.devices[String(d.origin_id)] : null;
+        return li && (li.inputs || []).length && (perso || brut.some(st => st.device === id));
+      });
+      const lignes = devIds.map(id => {
+        const d = this._cfg.devices.find(x => x.id === id), li = info.devices[String(d.origin_id)];
+        const iStep = a.steps.findIndex(st => st.device === id && st.command.startsWith(ENT));
+        const avant = (brut.find(st => st.device === id && st.command.startsWith(ENT)) || {}).command;
+        const cur = perso ? (iStep >= 0 ? a.steps[iStep].command.slice(ENT.length) : "")
+          : (a.inputs && id in a.inputs ? a.inputs[id] : (avant ? avant.slice(ENT.length) : ""));
+        const sel = h("select", { "aria-label": "Entrée de " + d.name }, h("option", { value: "" }, "Aucune"),
+          ...li.inputs.map(n => h("option", { value: n, selected: n === cur }, n)));
+        sel.addEventListener("change", () => {
+          const v = sel.value;
+          if (perso) {
+            if (!v) { if (iStep >= 0) a.steps.splice(iStep, 1); }
+            else if (iStep >= 0) a.steps[iStep].command = ENT + v;
+            else a.steps.push({ device: id, command: ENT + v });
+          } else { a.inputs = a.inputs || {}; a.inputs[id] = v; }
+          this._save();
+        });
+        return h("label", { class: "chk" }, d.name, sel);
+      });
+      if (lignes.length) seqInfo.push(h("h3", {}, "Entrées"),
+        h("p", { class: "mut" }, "Entrée choisie sur chaque appareil quand l'activité démarre (et pour l'Aide de la télécommande). Synchronise la télécommande ensuite."),
+        ...lignes);
     }
     // image perso (comme celles faites avec l'app sur le Mac) : 70 × 70 et 40 × 40, quelques Ko
     const fimg = h("input", { type: "file", accept: "image/*", "aria-label": "Image perso de l'activité", style: "display:none" });

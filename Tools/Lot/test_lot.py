@@ -58,6 +58,27 @@ def exemple():
 def trouver(l, nom):
     return next(r["resource"] for r in l["responses"] if nom in r["uri"])
 
+class TestEntrees(unittest.TestCase):
+    def test_entree_choisie(self):
+        l = exemple()
+        dl = trouver(l, "DeviceList")["DevicesWithFeatures"][0]
+        dl["DeviceFeatures"] = [{"__type": "InputFeature", "Inputs": [
+            {"Id": 11, "InputName": "HDMI 1"}, {"Id": 12, "InputName": "HDMI 2"}]}]
+        cfg = lot.vers_config(l)
+        act = next(a for a in cfg["activities"] if a["origin_id"] == 54050008)
+        dev = next(d for d in cfg["devices"] if d["origin_id"] == 84028673)
+        act["inputs"] = {dev["id"]: "HDMI 2"}
+        n = lot.appliquer(l, cfg)
+        role = trouver(n, "ActivityList")["Activities"][0]["Roles"][0]
+        self.assertEqual(role["SelectedInput"], {"ChannelNumber": None, "Id-": 12, "Name": "HDMI 2"})
+        act["inputs"] = {dev["id"]: ""}
+        role = trouver(lot.appliquer(l, cfg), "ActivityList")["Activities"][0]["Roles"][0]
+        self.assertIsNone(role["SelectedInput"])
+        act["inputs"] = {dev["id"]: "Inconnue"}       # entrée absente : rien ne change
+        role = trouver(lot.appliquer(l, cfg), "ActivityList")["Activities"][0]["Roles"][0]
+        self.assertNotIn("SelectedInput", role)
+
+
 
 class Tests(unittest.TestCase):
     def test_aller_retour_identique(self):
