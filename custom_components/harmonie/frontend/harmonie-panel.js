@@ -409,9 +409,11 @@ class HarmoniePanel extends HTMLElement {
       const cmd = h("input", { value: b.command || "", maxlength: 80, list: lid, "aria-label": "Commande" });
       cmd.addEventListener("change", () => { b.command = cmd.value.trim(); if (!b.label) b.label = b.command.replace(/^App : /, ""); this._save(); });
       const mv = dx => { const j = i + dx; if (j < 0 || j >= a.screen.length) return; [a.screen[i], a.screen[j]] = [a.screen[j], a.screen[i]]; this._save(); };
-      // icône affichée par la télécommande (FunctionId- d'une commande connue du lot)
+      // icône affichée par la télécommande (FunctionId- : pictogrammes intégrés, puis ceux du lot)
+      const icones = (this._lotInfo || {}).icones || [];
       const ico = h("select", { "aria-label": "Icône" }, h("option", { value: "" }, "Auto"), h("option", { value: "0" }, "Aucune"),
-        ...((this._lotInfo || {}).icones || []).map(f => h("option", { value: String(f.id) }, f.nom)));
+        h("optgroup", { label: "Pictogrammes de la télécommande" }, ...icones.filter(f => !f.lot).map(f => h("option", { value: String(f.id) }, f.nom))),
+        icones.some(f => f.lot) ? h("optgroup", { label: "Autres commandes du lot (icône incertaine)" }, ...icones.filter(f => f.lot).map(f => h("option", { value: String(f.id) }, f.nom))) : null);
       ico.value = b.icon == null ? "" : String(b.icon);
       ico.addEventListener("change", () => { if (ico.value === "") delete b.icon; else b.icon = parseInt(ico.value, 10); this._save(); });
       return h("li", { class: "grow r-ecran" }, lab, sel, h("div", {}, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n })))), ico,

@@ -364,3 +364,10 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
     - La notification est ignorée si la télécommande est sur USB (usbDisconnected faux) ou hors mode hub.
   - Le code de service des ressources et le statedigest ne changent pas. Seule nouveauté : un émetteur spontané, appelé dans hotNotifAvancer quand la sortie radio est libre.
   - **À vérifier sur le matériel** : écran de synchro, puis config_success.
+- v0.9.4 vérifiée sur le matériel le 2026-12-06 : le bouton « Synchroniser » lance bien la synchro de la télécommande.
+- v0.9.5 : choix complet des icônes des touches d'écran.
+  - La télécommande dessine l'icône d'une touche d'écran avec `appscommon/asset/commands/<FunctionId->.png`. Sans fichier, la touche n'a que du texte (hops/style.lua, newCommandButton).
+  - Il y a 107 pictogrammes intégrés : flèches, lecture, couleurs, PlayStation, Xbox, maison, réglages, musique, film, télé, etc.
+  - ButtonImagePath ne sert à rien : le firmware teste `type(x) == string` contre la table `string`, ce qui est toujours faux. **Pas d'image personnalisée possible pour une touche d'écran.**
+    - C'est différent des icônes d'activité, qui passent par ImageKey : PNG intégrés ou images téléchargées.
+  - ir.ICONES_TELECOMMANDE : FunctionId- → nom français. Le panneau propose ces 107 pictogrammes, puis les FunctionId- du lot qui n'ont pas de pictogramme dans ce firmware (par exemple 208, 211, 244), marqués comme incertains.
