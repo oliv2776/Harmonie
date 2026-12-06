@@ -422,3 +422,5 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Le choix des activités était en bas de l'onglet et valait « Pas de page Favoris » par défaut. Il passe maintenant en tête (étape 1), avec un avertissement tant qu'aucune activité ne montre la page.
 - v0.9.11 vérifiée sur le matériel le 2026-12-06 : les favoris d'applis s'affichent sur la télécommande, avec leurs logos.
 - v0.9.12 : la page d'une activité n'a plus de section favoris (ni « Page Favoris », ni « Chaînes favorites ») : tout se règle dans l'onglet Favoris. Les données (a.favorites, a.fav) ne changent pas.
+- v0.9.12 vérifiée le 2026-12-06 : un appui sur un favori lance bien l'appli sur l'Apple TV.
+- v0.9.13 : l'onglet Boutons est retiré du panneau, mais ses données restent dans la config. L'ordre des onglets se change par glisser-déposer. Il est gardé dans le localStorage du navigateur (« harmonie-onglets »), donc il faut le refaire sur chaque appareil.

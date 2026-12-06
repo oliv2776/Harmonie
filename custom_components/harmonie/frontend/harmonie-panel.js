@@ -131,9 +131,30 @@ class HarmoniePanel extends HTMLElement {
     const root = this.shadowRoot; root.replaceChildren();
     root.append(h("style", {}, CSS));
     if (!this._cfg) { root.append(h("p", { class: "mut" }, this._err || "Chargement…")); return; }
-    const TABS = [["activites", "Activités"], ["appareils", "Appareils"], ["boutons", "Boutons"], ["reglages", "Réglages"], ["favoris", "Favoris"], ["fond", "Fond d'écran"], ["lot", "Lot"]];
-    const tabs = h("nav", { class: "tabs" }, ...TABS.map(([k, l]) =>
-      h("button", { class: this._tab === k ? "on" : "", onclick: () => { this._tab = k; this._render(); } }, l)));
+    // onglets : ordre choisi par glisser-déposer, gardé dans ce navigateur
+    const NOMS = { activites: "Activités", appareils: "Appareils", reglages: "Réglages", favoris: "Favoris", fond: "Fond d'écran", lot: "Lot" };
+    let ordre = [];
+    try { ordre = JSON.parse(localStorage.getItem("harmonie-onglets") || "[]"); } catch (_) { ordre = []; }
+    ordre = (Array.isArray(ordre) ? ordre : []).filter(k => k in NOMS);
+    for (const k of Object.keys(NOMS)) if (!ordre.includes(k)) ordre.push(k);
+    if (!(this._tab in NOMS)) this._tab = ordre[0];
+    const tabs = h("nav", { class: "tabs", "aria-label": "Onglets (glisser pour réordonner)" }, ...ordre.map(k => {
+      const b = h("button", { class: this._tab === k ? "on" : "", draggable: "true", title: "Glisser pour changer l'ordre",
+        onclick: () => { this._tab = k; this._render(); } }, NOMS[k]);
+      b.addEventListener("dragstart", e => { this._ongletTire = k; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", k); b.classList.add("tire"); });
+      b.addEventListener("dragend", () => { this._ongletTire = null; b.classList.remove("tire"); });
+      b.addEventListener("dragover", e => { if (this._ongletTire && this._ongletTire !== k) { e.preventDefault(); b.classList.add("cible"); } });
+      b.addEventListener("dragleave", () => b.classList.remove("cible"));
+      b.addEventListener("drop", e => {
+        e.preventDefault(); const src = this._ongletTire; this._ongletTire = null;
+        if (!src || src === k) return;
+        const versDroite = ordre.indexOf(src) < ordre.indexOf(k);
+        const o = ordre.filter(x => x !== src); o.splice(o.indexOf(k) + (versDroite ? 1 : 0), 0, src);
+        try { localStorage.setItem("harmonie-onglets", JSON.stringify(o)); } catch (_) { /* stockage indisponible */ }
+        this._render();
+      });
+      return b;
+    }));
     const head = h("header", {}, h("h1", {}, "Harmony", this._local ? h("small", {}, "  · aperçu, données locales à ce navigateur") : null),
       h("div", { class: "right" },
         h("button", { class: "sec", disabled: !(this._undo || []).length, title: "Défaire la dernière modification", onclick: () => this._history(-1) }, "↶ Défaire"),
@@ -1068,6 +1089,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;fl
 .right{display:flex;gap:12px;align-items:center}.warn{font-size:13px;background:#FFF7ED;color:#7A3E06;border:1px solid #F3D9AE;border-radius:99px;padding:6px 12px}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--divider-color);margin:12px 0 18px;flex-wrap:wrap}
 .tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:12px 16px;font:500 14px inherit;color:var(--secondary-text-color);cursor:pointer;min-height:44px}
+.tabs button.tire{opacity:.4}.tabs button.cible{background:var(--secondary-background-color,#eee)}
 .tabs .on{border-color:var(--primary-color);color:var(--primary-color);font-weight:700}
 button{font:inherit}.pri{background:var(--primary-color);color:#fff;border:0;border-radius:10px;height:44px;padding:0 18px;font-weight:600;cursor:pointer}
 .pri:disabled{opacity:.5;cursor:not-allowed}.danger{background:none;border:1px solid var(--divider-color);border-radius:10px;height:40px;padding:0 14px;color:var(--error-color);cursor:pointer}
