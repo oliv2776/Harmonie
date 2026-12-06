@@ -637,10 +637,7 @@ class HarmoniePanel extends HTMLElement {
     return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("div", { class: "inl" }, this._actIcon(a, 56), chg, up, rm, fimg), this._pickIcon ? this._iconGrid(a.icon, g => { a.icon = g; delete a.image; this._pickIcon = false; this._save(); }) : null,
       h("h3", {}, "Séquence d'allumage"), ...seqInfo, steps, pick,
       h("h3", {}, "Touches d'écran"), this._screenEditor(a, info),
-      h("h3", {}, "Page Favoris"), h("div", { class: "inl" }, this._favMode(a),
-        h("button", { class: "sec", onclick: () => { this._tab = "favoris"; this._render(); } }, "Modifier les favoris…")),
       h("h3", {}, "Touches physiques"), this._keysEditor(a),
-      h("h3", {}, "Chaînes favorites"), this._favEditor(a.favorites = a.favorites || [], () => this._save()),
       h("h3", {}, "Changement d'activité"),
       h("label", { class: "inl" }, (() => { const cb = h("input", { type: "checkbox", "aria-label": "Laisser allumé" });
         cb.checked = !!a.keep_on; cb.addEventListener("change", () => { a.keep_on = cb.checked; this._save(); }); return cb; })(),
