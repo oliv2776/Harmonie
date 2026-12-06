@@ -44,6 +44,8 @@ class HarmonyHub : public Component {
   void test_ir();
   // signal IR calcule par Home Assistant (codes Harmony) : marque, silence, marque... en us
   void emettre_ir(int khz, const std::vector<int32_t> &durees);
+  // demande a la telecommande de se synchroniser (comme depuis son menu)
+  void synchroniser_telecommande();
 
   // appelees depuis la tache radio (via file d'attente, jamais directement)
   struct IrMsg {

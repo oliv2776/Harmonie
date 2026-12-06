@@ -423,9 +423,43 @@ static uint8_t hotAppareilsActivite(const char *id, uint32_t *out, uint8_t cap) 
   return nb;
 }
 
+// Synchro demandee par Home Assistant : comme le hub d'origine quand l'appli mobile lance une
+// synchro, deux connect.stateDigest?notify (luadraws/appscommon/harmony.lua, resyncNotifyCallback
+// puis handleSyncStatus) : syncStatus 1 (« synchro en cours », la telecommande passe son etat
+// local a 1), puis syncStatus 0 ; avec l'etat local a 1 et 0 annonce, elle lance
+// resync("manual"), la meme synchro que depuis son menu (code 304 accepte en manuel).
+// sleepTimerId -1 obligatoire : sinon handleSleepTimer interroge un minuteur inexistant.
+// 0 = rien, 1 = annoncer « en cours », 2 = annoncer la fin.
+static volatile uint8_t hotSyncEtape = 0;
+static uint32_t hotDemSyncDepuis = 0;
+#ifndef HARMONIE_SYNC_PAUSE_MS
+#define HARMONIE_SYNC_PAUSE_MS 2000
+#endif
+static void hotSyncDemander() { hotDemSyncDepuis = millis(); hotSyncEtape = 1; }
+static bool hotSyncAvancer() {
+  if (hotSyncEtape == 0 || aqNb > 0 || hotOut.actif()) return false;
+  if (hotSyncEtape == 2 && millis() - hotDemSyncDepuis < HARMONIE_SYNC_PAUSE_MS) return false;
+  const unsigned statut = hotSyncEtape == 1 ? 1u : 0u;
+  // charge courte : la notification entiere doit tenir en 16 trames (index de fragment sur 4 bits) ;
+  // errorCode inutile (hbus.lua, notifyAll : tostring(nil) sans erreur)
+  char d[200];
+  snprintf(d, sizeof(d),
+           "{\"result\":\"{\\\"syncStatus\\\":%u,\\\"isSetupComplete\\\":true,"
+           "\\\"sleepTimerId\\\":-1,\\\"activityId\\\":\\\"%s\\\",\\\"activityStatus\\\":%u}\"}",
+           statut, hotActId, static_cast<unsigned>(hotActStatut));
+  hotEmettreNotif("connect.stateDigest?notify", d);
+  Serial.print(F("{\"event\":\"HUB_SYNC_NOTIFY\",\"syncStatus\":"));
+  Serial.print(statut);
+  Serial.println('}');
+  hotSyncEtape = hotSyncEtape == 1 ? 2 : 0;
+  hotDemSyncDepuis = millis();
+  return true;
+}
+
 /// Fin de transition d'activite : envoie startActivityFinished quand la sortie est libre.
 static void hotNotifAvancer() {
   hotActiviteAvancer();
+  if (hotSyncAvancer()) return;
   // Progression du demarrage (harmony.engine?startActivity, une notification par appareil de
   // l'activite, comme le hub d'origine) : la telecommande affiche le nom de chaque appareil.
   if (hotProgresVu != hotActCompteur) {

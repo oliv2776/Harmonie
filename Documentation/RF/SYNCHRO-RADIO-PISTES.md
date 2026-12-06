@@ -352,3 +352,15 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Touches d'écran d'activité : FunctionId- = celui de la commande dans le lot, sinon null (texte seul), ou celui choisi dans le panneau (« icon », 0 = aucune).
   - Touches d'écran des appareils HA : FunctionId- = null.
   - infos_lot donne la liste des icônes possibles (FunctionId- → commande).
+- v0.9.4 : synchro de la télécommande lancée depuis HA.
+  - L'ancien bouton « Synchroniser » du panneau devient « Charger dans le hub ». Il ne fait que générer les ressources et les charger dans le hub (inchangé).
+  - Nouveau bouton « Synchroniser » : websocket harmonie/synchro_telecommande → action ESPHome `synchroniser_telecommande` (reflash nécessaire).
+  - Le hub envoie deux notifications `connect.stateDigest?notify` (type 10, JSON brut), comme le hub d'origine quand l'appli mobile lance une synchro :
+    - d'abord syncStatus 1, puis syncStatus 0 deux secondes plus tard ;
+    - d = {"result": "<JSON>"} avec syncStatus, isSetupComplete true, sleepTimerId -1, activityId, activityStatus.
+  - Côté télécommande (luadraws/appscommon/harmony.lua) : resyncNotifyCallback → handleSyncStatus.
+    - Avec l'état local 0 et 1 annoncé, elle passe à 1 et affiche « synchro en cours ».
+    - Avec l'état local 1 et 0 annoncé, elle lance resync("manual"), la même synchro que depuis son menu. Le code 304 du statedigest est accepté en manuel (hops/resync.lua, checkStateVersion).
+    - La notification est ignorée si la télécommande est sur USB (usbDisconnected faux) ou hors mode hub.
+  - Le code de service des ressources et le statedigest ne changent pas. Seule nouveauté : un émetteur spontané, appelé dans hotNotifAvancer quand la sortie radio est libre.
+  - **À vérifier sur le matériel** : écran de synchro, puis config_success.

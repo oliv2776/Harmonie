@@ -318,6 +318,11 @@ void HarmonyHub::send_ir_(const IrMsg &m) {
   call.perform();
 }
 
+void HarmonyHub::synchroniser_telecommande() {
+  hotSyncDemander();
+  ESP_LOGI(TAG, "synchro de la telecommande demandee (envoyee a son prochain echange radio)");
+}
+
 void HarmonyHub::emettre_ir(int khz, const std::vector<int32_t> &durees) {
   if (!tx_ || durees.empty() || durees.size() > 400 || khz < 20 || khz > 60) {
     ESP_LOGW(TAG, "IR refuse (%u durees, %d kHz)", static_cast<unsigned>(durees.size()), khz);

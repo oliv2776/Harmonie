@@ -115,9 +115,17 @@ class HarmoniePanel extends HTMLElement {
     try {
       const r = await this._hass.callWS({ type: "harmonie/synchroniser" });
       this._cfg = migrate(r.config); this._snap = JSON.stringify(this._cfg);
-      this._syncMsg = r.ressources + " ressources envoyées au hub : la télécommande va se synchroniser.";
-    } catch (e) { this._err = "Synchronisation impossible : " + (e.message || e.code || e); }
+      this._syncMsg = r.ressources + " ressources chargées dans le hub. Lance « Synchroniser » pour les enregistrer dans la télécommande.";
+    } catch (e) { this._err = "Chargement impossible : " + (e.message || e.code || e); }
     this._syncing = false; this._render();
+  }
+  async _synchroTelecommande() {
+    this._remoteSync = true; this._err = ""; this._syncMsg = ""; this._render();
+    try {
+      await this._hass.callWS({ type: "harmonie/synchro_telecommande" });
+      this._syncMsg = "Synchro demandée : la télécommande l'affiche à son prochain échange (hors socle, réveillée).";
+    } catch (e) { this._err = "Synchronisation impossible : " + (e.message || e.code || e); }
+    this._remoteSync = false; this._render();
   }
   _render() {
     const root = this.shadowRoot; root.replaceChildren();
@@ -132,9 +140,12 @@ class HarmoniePanel extends HTMLElement {
         h("button", { class: "sec", disabled: !(this._redo || []).length, title: "Refaire", onclick: () => this._history(1) }, "↷ Refaire"),
         this._cfg.pending ? h("span", { class: "warn" }, "Modifications non envoyées à la télécommande") : null,
         this._syncMsg ? h("span", { class: "mut", role: "status" }, this._syncMsg) : null,
-        h("button", { class: "pri", disabled: this._local || this._syncing,
-          title: "Envoie la configuration au hub ; la télécommande la récupère par radio",
-          onclick: () => this._synchroniser() }, this._syncing ? "Envoi…" : "Synchroniser")));
+        h("button", { class: "sec", disabled: this._local || this._syncing,
+          title: "Génère la configuration et la charge dans le hub (la télécommande n'est pas modifiée)",
+          onclick: () => this._synchroniser() }, this._syncing ? "Chargement…" : "Charger dans le hub"),
+        h("button", { class: "pri", disabled: this._local || this._syncing || this._remoteSync,
+          title: "La télécommande se synchronise : elle récupère ce que le hub sert et l'enregistre",
+          onclick: () => this._synchroTelecommande() }, this._remoteSync ? "Demande…" : "Synchroniser")));
     root.append(head, tabs);
     if (this._err) root.append(h("p", { class: "err", role: "alert" }, this._err));
     root.append({ activites: () => this._activities(), appareils: () => this._devices(), boutons: () => this._buttons(),
@@ -828,7 +839,7 @@ class HarmoniePanel extends HTMLElement {
       h("div", { class: "inl" }, gen),
       L.out ? h("div", {}, h("h3", {}, "Ressources prêtes"),
         ...L.out.ressources.map(r => h("p", { class: "mut" }, r.uri.replace(/^harmony:\/\//, "") + " · " + kb(r.octets))),
-        h("p", { class: "mut" }, "Le bouton « Synchroniser » (en haut) les envoie au hub.")) : null);
+        h("p", { class: "mut" }, "Le bouton « Charger dans le hub » (en haut) les envoie au hub, puis « Synchroniser » les enregistre dans la télécommande.")) : null);
   }
 
   // ----- Fonds d'écran : jusqu'à 6 en réserve, un seul actif. 240×320 + vignette 60×80, ≤ 20 Ko

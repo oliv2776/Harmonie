@@ -43,6 +43,10 @@ api:
       variables: {khz: int, durees: "int[]"}
       then:
         - lambda: 'id(hub)->emettre_ir(khz, durees);'
+    # synchro de la telecommande, lancee par Home Assistant (bouton du panneau)
+    - action: synchroniser_telecommande
+      then:
+        - lambda: 'id(hub)->synchroniser_telecommande();'
     - action: ressources_effacer
       then:
         - lambda: 'id(hub)->ressources_effacer();'

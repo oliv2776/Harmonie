@@ -480,6 +480,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
         connection.send_result(msg["id"], r)
 
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/synchro_telecommande"})
+    @websocket_api.async_response
+    async def ws_synchro_telecommande(hass, connection, msg):
+        """Bouton « Synchroniser » : la télécommande lance sa synchro (comme depuis son menu)
+        et enregistre ce que le hub sert. Ne change rien au chargement des ressources."""
+        noms = [n for n in hass.services.async_services().get("esphome", {})
+                if n.endswith("_synchroniser_telecommande")]
+        if not noms:
+            connection.send_error(msg["id"], "sync_failed",
+                                  "action synchroniser_telecommande absente : reflasher le hub (harmony-hub.yaml)")
+            return
+        try:
+            await hass.services.async_call("esphome", noms[0], {}, blocking=True)
+        except Exception as err:  # noqa: BLE001 - renvoye tel quel a l'interface
+            connection.send_error(msg["id"], "sync_failed", str(err))
+            return
+        connection.send_result(msg["id"], {"service": noms[0]})
+
     async def _service_synchroniser(call):
         await _synchroniser(call.data.get("node"))
     hass.services.async_register(DOMAIN, "synchroniser", _service_synchroniser,
@@ -487,6 +506,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     websocket_api.async_register_command(hass, ws_pousser)
     websocket_api.async_register_command(hass, ws_synchroniser)
+    websocket_api.async_register_command(hass, ws_synchro_telecommande)
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_infos_lot)
     websocket_api.async_register_command(hass, ws_save)
