@@ -13,7 +13,7 @@ from typing import Awaitable, Callable
 
 MORCEAU = 480          # octets bruts par appel (-> 640 caracteres base64 ; le hub accepte 768 octets)
 MAX_DEFLATE = 262144   # limite du hub
-MAX_RESSOURCES = 12
+MAX_RESSOURCES = 48   # HARMONIE_RES_MAX du hub (resource_core.h)
 
 
 

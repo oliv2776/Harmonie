@@ -136,6 +136,36 @@ class Tests(unittest.TestCase):
                      if m.get("ActivityId-") == 54050008)
         self.assertEqual([b["ButtonAction"].get("FunctionId-") for b in carte["Buttons"] if b["__type"] == "SoftRemoteButton"], [208, 5])
 
+    def test_logo_touche_ecran(self):
+        l = self._lot_ecran()
+        cfg = harmonie._clean(lot.vers_config(l))
+        a = next(x for x in cfg["activities"] if x["origin_id"] == 54050008)
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        a["screen"] = [{"label": "Netflix", "device": "d84028673", "command": "App : Netflix", "icon": 195, "logo": png},
+                       {"label": "Marche", "device": "d84028673", "command": "Power"}]
+        cfg = harmonie._clean(cfg)
+        b0 = next(x for x in cfg["activities"] if x["origin_id"] == 54050008)["screen"][0]
+        self.assertEqual((b0["logo"], "icon" in b0), (png, False))       # le logo remplace l'icône
+        out = lot.appliquer(l, cfg)
+        carte = next(m for m in trouver(out, "MapList")["ButtonMaps"] if m.get("ActivityId-") == 54050008)
+        douces = [b for b in carte["Buttons"] if b["__type"] == "SoftRemoteButton"]
+        cle = lot.cle_logo(png)
+        self.assertEqual(douces[0]["ButtonAction"]["FunctionId-"], lot.REMONTEE_LOGO + cle[:-4])
+        self.assertTrue(douces[0]["ButtonAction"]["FunctionId-"].endswith("/data/resources/" + cle[:-4]))
+        self.assertEqual(douces[1]["ButtonAction"]["FunctionId-"], 5)
+        st = trouver(out, "Settings")
+        us = next(x for x in st["Settings"] if x["Name"] == "UserImages")
+        self.assertIn(cle, us["Values"])
+        self.assertNotIn("", us["Values"])
+        uris = [r["uri"] for r in out["responses"] if r.get("body-type") == "image/png"]
+        self.assertIn(st["UserImageBucketUri"] + cle, uris)
+        self.assertIn(st["UserImageBucketUri"] + cle.replace(".png", "_small.png"), uris)
+        self.assertLessEqual(len(cle.replace(".png", "_small.png")), 23)   # nom de ressource du hub
+        # logo invalide ignoré
+        a = next(x for x in cfg["activities"] if x["origin_id"] == 54050008)
+        a["screen"][0]["logo"] = "pas du base64 !"
+        self.assertNotIn("logo", harmonie._clean(cfg)["activities"][[x.get("origin_id") for x in cfg["activities"]].index(54050008)]["screen"][0])
+
     def test_sequence_personnalisee(self):
         ir = sys.modules["harmonie.ir"]
         dev = lambda i: {"Device": {"Id-": i, "Name": f"d{i}"}, "Commands": [

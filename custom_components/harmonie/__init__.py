@@ -44,6 +44,7 @@ B64 = re.compile(r"^[A-Za-z0-9+/=]*$")
 MAX_COMMANDS = 400
 MAX_KEYCODE = 4000   # les codes appris peuvent être longs : ne jamais tronquer
 MAX_ICONE_B64 = 16_000   # image perso d'activité : 70 × 70, quelques Ko
+MAX_LOGO_B64 = 8_000     # logo d'une touche d'écran : 30 × 30
 MAX_IMAGE_B64 = 90_000   # ~66 Ko : la télécommande sature bien avant, l'interface vise 20 Ko
 
 
@@ -158,6 +159,10 @@ def _clean(cfg: dict) -> dict:
                     ic = b.get("icon")
                     if isinstance(ic, int) and not isinstance(ic, bool) and 0 <= ic <= 100000:
                         e["icon"] = ic          # FunctionId- de l'icône (0 = aucune)
+                    lg = b.get("logo")
+                    if isinstance(lg, str) and B64.match(lg) and 0 < len(lg) <= MAX_LOGO_B64:
+                        e["logo"] = lg          # image perso (PNG 30 × 30), prioritaire sur l'icône
+                        e.pop("icon", None)
                     acts[-1]["screen"].append(e)
             img = a.get("image")
             if (isinstance(img, dict) and all(isinstance(img.get(k), str) and B64.match(img[k])
@@ -499,6 +504,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
         connection.send_result(msg["id"], {"service": noms[0]})
 
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/logo_app",
+                                      vol.Required("nom"): vol.All(str, vol.Length(min=1, max=60))})
+    @websocket_api.async_response
+    async def ws_logo_app(hass, connection, msg):
+        """Logos officiels d'une appli : recherche publique de l'App Store (seul le nom de l'appli
+        est envoyé). Les images sont rapatriées ici, le navigateur ne peut pas les lire (CORS)."""
+        import base64
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+        session = async_get_clientsession(hass)
+        try:
+            async with session.get("https://itunes.apple.com/search",
+                                   params={"term": msg["nom"], "entity": "software", "country": "fr", "limit": 6},
+                                   timeout=10) as r:
+                res = json.loads(await r.text())
+            out = []
+            for x in (res.get("results") or [])[:6]:
+                url = x.get("artworkUrl100") or x.get("artworkUrl60")
+                if not (isinstance(url, str) and url.startswith("https://")):
+                    continue
+                async with session.get(url, timeout=10) as ri:
+                    data = await ri.read()
+                if 0 < len(data) <= 200_000:
+                    out.append({"nom": str(x.get("trackName") or "")[:60],
+                                "type": ri.headers.get("Content-Type", "image/jpeg").split(";")[0],
+                                "data": base64.b64encode(data).decode()})
+        except Exception as err:  # noqa: BLE001 - renvoye tel quel a l'interface
+            connection.send_error(msg["id"], "logo_failed", str(err))
+            return
+        connection.send_result(msg["id"], {"logos": out})
+
     async def _service_synchroniser(call):
         await _synchroniser(call.data.get("node"))
     hass.services.async_register(DOMAIN, "synchroniser", _service_synchroniser,
@@ -507,6 +543,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     websocket_api.async_register_command(hass, ws_pousser)
     websocket_api.async_register_command(hass, ws_synchroniser)
     websocket_api.async_register_command(hass, ws_synchro_telecommande)
+    websocket_api.async_register_command(hass, ws_logo_app)
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_infos_lot)
     websocket_api.async_register_command(hass, ws_save)

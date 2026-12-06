@@ -412,14 +412,47 @@ class HarmoniePanel extends HTMLElement {
       // icône affichée par la télécommande (FunctionId- : pictogrammes intégrés, puis ceux du lot)
       const icones = (this._lotInfo || {}).icones || [];
       const cle = a.id + ":" + i, ouvert = this._icoOuvert === cle;
-      const nomIco = b.icon == null ? "Auto" : b.icon === 0 ? "Aucune" : ((icones.find(f => f.id === b.icon) || {}).nom || "n° " + b.icon);
+      const nomIco = b.logo ? "Logo perso" : b.icon == null ? "Auto" : b.icon === 0 ? "Aucune" : ((icones.find(f => f.id === b.icon) || {}).nom || "n° " + b.icon);
       const ico = h("button", { class: "icob" + (ouvert ? " on" : ""), title: "Icône : " + nomIco, "aria-expanded": ouvert ? "true" : "false",
-        onclick: () => { this._icoOuvert = ouvert ? null : cle; this._render(); } },
-        b.icon > 0 && icones.some(f => f.id === b.icon && !f.lot) ? h("span", { class: "icof" }, h("img", { src: ICO_CMD + b.icon + ".png", alt: "" })) : null,
+        onclick: () => { this._icoOuvert = ouvert ? null : cle; this._logoRech = null; this._render(); } },
+        b.logo ? h("span", { class: "icof" }, h("img", { src: "data:image/png;base64," + b.logo, alt: "" }))
+          : b.icon > 0 && icones.some(f => f.id === b.icon && !f.lot) ? h("span", { class: "icof" }, h("img", { src: ICO_CMD + b.icon + ".png", alt: "" })) : null,
         h("span", {}, nomIco));
-      const choisir = v => { if (v == null) delete b.icon; else b.icon = v; this._icoOuvert = null; this._save(); };
-      const grille = ouvert ? h("li", { class: "icogrille", role: "listbox", "aria-label": "Choisir l'icône" },
-        h("button", { class: "icot txt" + (b.icon == null ? " on" : ""), title: "Icône de la commande dans le lot", onclick: () => choisir(null) }, "Auto"),
+      const choisir = v => { delete b.logo; if (v == null) delete b.icon; else b.icon = v; this._icoOuvert = null; this._save(); };
+      const poserLogo = img => { b.logo = this._logo(img); delete b.icon; this._icoOuvert = null; this._logoRech = null; this._save(); };
+      const fLogo = h("input", { type: "file", accept: "image/*", style: "display:none", "aria-label": "Image du logo" });
+      fLogo.addEventListener("change", async () => {
+        const f = fLogo.files && fLogo.files[0]; if (!f) return;
+        try {
+          const url = URL.createObjectURL(f), img = new Image();
+          await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = url; });
+          URL.revokeObjectURL(url); poserLogo(img);
+        } catch (e) { this._err = "Image illisible."; this._render(); }
+      });
+      const rech = this._logoRech && this._logoRech.cle === cle ? this._logoRech : null;
+      const chercher = async nom => {
+        this._logoRech = { cle, nom, attente: true, logos: [] }; this._render();
+        try {
+          const r = await this._hass.callWS({ type: "harmonie/logo_app", nom });
+          this._logoRech = { cle, nom, logos: r.logos || [] };
+        } catch (e) { this._logoRech = { cle, nom, logos: [], err: e.message || e.code || String(e) }; }
+        this._render();
+      };
+      const champ = h("input", { value: rech ? rech.nom : (b.command || "").replace(/^App : /, "") || b.label || "", maxlength: 60, "aria-label": "Nom de l'appli" });
+      champ.addEventListener("keydown", e => { if (e.key === "Enter") chercher(champ.value.trim()); });
+      const blocLogo = ouvert ? h("div", { class: "logos" },
+        h("span", { class: "mut" }, "Logo perso (essai) :"),
+        h("button", { class: "icot txt", onclick: () => fLogo.click() }, "Image…"), fLogo,
+        champ, h("button", { class: "icot txt", onclick: () => chercher(champ.value.trim()) }, "Logo officiel (App Store)"),
+        rech && rech.attente ? h("span", { class: "mut" }, "Recherche…") : null,
+        rech && rech.err ? h("span", { class: "err" }, rech.err) : null,
+        rech && !rech.attente && !rech.err && !rech.logos.length ? h("span", { class: "mut" }, "Aucun résultat.") : null,
+        ...(rech ? rech.logos : []).map(l => h("button", { class: "icot logo", title: l.nom, "aria-label": l.nom, onclick: async () => {
+          const img = new Image(); await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = "data:" + l.type + ";base64," + l.data; }).then(() => poserLogo(img), () => {});
+        } }, h("img", { src: "data:" + l.type + ";base64," + l.data, alt: "" }))),
+        b.logo ? h("button", { class: "icot txt", onclick: () => choisir(null) }, "Retirer le logo") : null) : null;
+      const grille = ouvert ? h("li", { class: "icogrille", role: "listbox", "aria-label": "Choisir l'icône" }, blocLogo,
+        h("button", { class: "icot txt" + (b.icon == null && !b.logo ? " on" : ""), title: "Icône de la commande dans le lot", onclick: () => choisir(null) }, "Auto"),
         h("button", { class: "icot txt" + (b.icon === 0 ? " on" : ""), title: "Texte seul", onclick: () => choisir(0) }, "Aucune"),
         ...icones.filter(f => !f.lot).sort((x, y) => x.id - y.id).map(f => h("button", { class: "icot" + (b.icon === f.id ? " on" : ""), title: f.nom, "aria-label": f.nom,
           onclick: () => choisir(f.id) }, h("img", { src: ICO_CMD + f.id + ".png", alt: "" })))) : null;
@@ -876,6 +909,14 @@ class HarmoniePanel extends HTMLElement {
       h("p", { class: "mut" }, "Le nombre exact d'emplacements de l'application Logitech n'est pas confirmé : ici 6 en réserve, dont 1 actif envoyé au hub."));
   }
   // Plus grand nombre de niveaux par couleur qui tient sous 20 Ko (moins de bandes visibles).
+  // logo d'une touche d'écran : 30 × 30 comme les pictogrammes de la télécommande, coins arrondis
+  _logo(img) {
+    const c = document.createElement("canvas"); c.width = 30; c.height = 30; const x = c.getContext("2d");
+    const r = Math.min(30 / img.width, 30 / img.height), dw = img.width * r, dh = img.height * r;
+    x.beginPath(); x.roundRect ? x.roundRect(0, 0, 30, 30, 7) : x.rect(0, 0, 30, 30); x.clip();
+    x.imageSmoothingQuality = "high"; x.drawImage(img, (30 - dw) / 2, (30 - dh) / 2, dw, dh);
+    return c.toDataURL("image/png").split(",")[1];
+  }
   _fit(img, W, H, maxBytes) {
     const draw = (lv) => {
       const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
@@ -925,6 +966,9 @@ li.icogrille{display:flex;flex-wrap:wrap;gap:6px;padding:10px;background:#222;bo
 .icot{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border:2px solid transparent;border-radius:8px;background:#333;cursor:pointer;padding:0}
 .icot img{width:30px;height:30px}.icot:hover{background:#444}.icot.on{border-color:var(--primary-color,#03a9f4)}
 .icot.txt{width:auto;padding:0 10px;color:#eee;font:inherit;font-size:12px}
+.icot.logo img{width:36px;height:36px;border-radius:8px}
+.logos{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-bottom:8px;margin-bottom:4px;border-bottom:1px solid #444}
+.logos .mut{color:#bbb}.logos input{background:#333;color:#eee;border:1px solid #555;border-radius:6px;padding:6px 8px;font:inherit;width:140px}
 .r-ecran{grid-template-columns:minmax(80px,1fr) minmax(100px,1fr) minmax(140px,1.4fr) minmax(90px,.9fr) max-content}
 .r-etape{grid-template-columns:minmax(100px,1fr) minmax(150px,1.6fr) max-content max-content}
 .r-etape>.full{grid-column:1/-1}

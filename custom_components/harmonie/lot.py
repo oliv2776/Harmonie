@@ -445,6 +445,7 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
                     valeurs = list(s.get("Values") or [])
                     if cle not in valeurs:
                         s["Values"] = valeurs + [cle]
+        _servir_logos(out, st, _logos(cfg))
     return out
 
 
@@ -603,9 +604,71 @@ def _ecran_activite(cfg: dict, a: dict) -> list[tuple[dict, str, str]]:
     est celui que Home Assistant suit (activites.bouton_ecran_panneau)."""
     if isinstance(a.get("screen"), list):
         devs = {d.get("id"): d for d in cfg.get("devices", [])}
-        return [(devs[b["device"]], b["command"], b.get("label") or b["command"], b.get("icon"))
+        return [(devs[b["device"]], b["command"], b.get("label") or b["command"], b.get("icon"), b.get("logo"))
                 for b in a["screen"] if b.get("device") in devs]
     return [(d, cmd, cmd) for d, cmd in boutons_activite(cfg, a)]
+
+
+# ---------------------------------------------------------------- logos des touches d'écran
+#
+# La télécommande dessine l'icône d'une touche d'écran avec
+#   "appscommon/asset/commands/" .. tostring(FunctionId-) .. ".png"   (hops/style.lua, newCommandButton)
+# et n'affiche rien si le fichier n'existe pas (io.open). FunctionId- n'est lu que par le Lua de
+# l'interface, qui y met lui-même des chaînes (gesturepad.lua : "seq…"). Un FunctionId- en chaîne qui
+# remonte jusqu'à /data/resources vise donc un PNG téléchargé par la télécommande.
+# Ce PNG passe par Settings.UserImages, comme un fond d'écran perso : chaque valeur est demandée
+# au hub (UserImageBucketUri + clé, puis _small) et rangée sous <données>/resources/<clé>
+# (harmony.lua submitBackgroundImageRequest / getUserSelectedBackgroundImage).
+# Effet de bord : les logos apparaissent aussi dans la liste des fonds d'écran perso.
+# Chemin vu depuis le dossier de l'interface (/opt/luadraws) : 3 niveaux pour sortir de
+# appscommon/asset/commands, puis les mêmes « ../../data » que utils.getDataPath ; des « .. » en
+# trop à la racine sont sans effet.
+REMONTEE_LOGO = "../../../../../../../../data/resources/"
+MAX_LOGOS = 12      # 2 ressources par logo dans le hub (HARMONIE_RES_MAX)
+
+
+def cle_logo(png_b64: str) -> str:
+    return "l" + hashlib.sha256(png_b64.encode()).hexdigest()[:8] + ".png"
+
+
+def chemin_logo(png_b64: str) -> str:
+    return REMONTEE_LOGO + cle_logo(png_b64)[:-4]
+
+
+def _logos(cfg: dict) -> list[str]:
+    vus: list[str] = []
+    for a in cfg.get("activities") or []:
+        for b in a.get("screen") or [] if isinstance(a.get("screen"), list) else []:
+            lg = b.get("logo") if isinstance(b, dict) else None
+            if isinstance(lg, str) and lg and lg not in vus:
+                vus.append(lg)
+    return vus[:MAX_LOGOS]
+
+
+def _servir_logos(out: dict, st: dict, logos: list[str]) -> None:
+    """Logos des touches d'écran : servis par le hub comme des images perso (UserImages)."""
+    if not logos:
+        return
+    us = next((s for s in st["Settings"] if s.get("Name") == "UserImages"), None)
+    if us is None:
+        return              # sans UserImages, la télécommande ne les télécharge pas : texte seul
+    seau = st.get("UserImageBucketUri") or BASE_IMAGES + "UserImages/100/"
+    st["UserImageBucketUri"] = seau
+    valeurs = [v for v in (us.get("Values") or []) if isinstance(v, str) and v]
+    # MaxCount (5 dans le lot réel) : au-delà, comportement de la télécommande inconnu
+    place = us["MaxCount"] if isinstance(us.get("MaxCount"), int) and us["MaxCount"] > 0 else 5
+    for lg in logos:
+        cle = cle_logo(lg)
+        if cle not in valeurs and len(valeurs) >= place:
+            break
+        for k in (cle, cle.replace(".png", "_small.png")):
+            uri = seau + k
+            if not any(r.get("uri") == uri for r in out["responses"]):
+                out["responses"].append({"uri": uri, "body-type": "image/png", "resource": lg,
+                                         "etag": etag_contenu(lg)})
+        if cle not in valeurs:
+            valeurs.append(cle)
+    us["Values"] = valeurs
 
 
 def fonctions_lot(ml: dict | None) -> dict[str, int]:
@@ -626,6 +689,7 @@ def _poser_boutons_ecran(ml: dict, carte: dict, douce: dict, aid: int,
     fonctions = fonctions_lot(ml)
     for n, (d, cmd, libelle, *reste) in enumerate(ecran):
         icone = reste[0] if reste else None
+        logo = reste[1] if len(reste) > 1 else None
         noms = [c.get("name") for c in d.get("commands", []) if c.get("name")]
         b = copy.deepcopy(douce)
         # « App : … », « Allumer »… ne sont pas des commandes de l'appareil : la carte garde
@@ -637,6 +701,8 @@ def _poser_boutons_ecran(ml: dict, carte: dict, douce: dict, aid: int,
         # icône : choisie dans le panneau (0 = aucune), sinon celle de la commande ; jamais
         # celle du modèle copié (toutes les touches avaient la maison de « Home »)
         b["ButtonAction"]["FunctionId-"] = (icone or None) if isinstance(icone, int) else fonctions.get(cmd)
+        if isinstance(logo, str) and logo:
+            b["ButtonAction"]["FunctionId-"] = chemin_logo(logo)
         for k in ("ButtonDoublePressAction", "ButtonLongPressAction"):
             if k in b:
                 b[k] = None

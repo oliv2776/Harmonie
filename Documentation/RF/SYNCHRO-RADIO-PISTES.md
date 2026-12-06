@@ -380,3 +380,18 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
     - Un FunctionId- en chaîne (« ../../../../../data/resources/x ») viserait un PNG stocké par la télécommande.
     - Il faudrait aussi qu'elle télécharge ce PNG. Images d'activité : ImageKey + BaseImageUri, demandées au hub via addToResourceRequests.
     - Risque : le hal ou la synchro peuvent refuser un FunctionId- non entier. À tester sur un lot de secours.
+- v0.9.8 (ESSAI) : logos perso sur les touches d'écran.
+  - Transport : Settings.UserImages, comme un fond d'écran perso (validé en v0.7.10).
+    - La télécommande demande UserImageBucketUri + `l<8 hex>.png`, puis `_small.png` (même PNG).
+    - Elle range le fichier sous <données>/resources/l<hex>.png (getUserSelectedBackgroundImage).
+  - Affichage : FunctionId- = `../../../../../../../../data/resources/l<hex>` (chaîne).
+    - newCommandButton ajoute « .png » et ouvre `appscommon/asset/commands/<FunctionId->.png`, donc le fichier téléchargé.
+    - FunctionId- n'est lu que par le Lua de l'interface, qui y met lui-même des chaînes (gesturepad.lua : "seq…").
+  - Limites :
+    - UserImages.MaxCount = 5 dans le lot réel, et le fond en occupe 1 : 4 logos au plus.
+    - Au-delà de cette limite, la touche n'affiche que son texte.
+    - Les logos apparaissent aussi dans la liste des fonds d'écran perso.
+  - Hub : HARMONIE_RES_MAX 24 → 48 (RAM 63 %). HA : hubpush.MAX_RESSOURCES 12 → 48. **Reflash nécessaire.**
+  - Panneau : « Image… » (PNG 30 × 30 aux coins arrondis) ou « Logo officiel (App Store) ».
+    - Pour l'App Store, websocket harmonie/logo_app : recherche publique itunes.apple.com/search avec le seul nom de l'appli. Les images sont rapatriées par HA (CORS).
+  - **À vérifier sur le matériel** : synchro complète (pas de blocage à 84 %), logo affiché sur la touche. Lot de secours : sauvegardes/lot-vrai-avant-test-20261204.json.

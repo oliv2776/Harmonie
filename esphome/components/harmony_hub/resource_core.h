@@ -24,7 +24,7 @@
 #endif
 
 #ifndef HARMONIE_RES_MAX
-#define HARMONIE_RES_MAX 24   // 8 ressources + 2 PNG (70 et 40 px) par image perso d'activité
+#define HARMONIE_RES_MAX 48   // 8 ressources + 2 PNG par image perso (activités, fond, logos des touches d écran)
 #endif
 
 struct ResEntry {
