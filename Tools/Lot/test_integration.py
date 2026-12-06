@@ -166,6 +166,49 @@ class Tests(unittest.TestCase):
         a["screen"][0]["logo"] = "pas du base64 !"
         self.assertNotIn("logo", harmonie._clean(cfg)["activities"][[x.get("origin_id") for x in cfg["activities"]].index(54050008)]["screen"][0])
 
+    def test_favoris_apps(self):
+        act = sys.modules["harmonie.activites"]
+        l = exemple()
+        trouver(l, "Context")["HouseholdUserProfileUri"] = "svcs.myharmony.com/res//household/5-abc=/user/default"
+        for d in trouver(l, "DeviceList")["DevicesWithFeatures"]:
+            if d["Device"]["Id-"] == 84028673:
+                d["Device"]["ContentProfileKey"] = 84028673
+                d["Device"]["DeviceProfileUri"] = "svcs.myharmony.com/res/device/84028673-tq/wTd4c="
+        a0 = trouver(l, "ActivityList")["Activities"][0]
+        a0["Roles"] = [{"__type": "ControlsAppleTVActivityRole", "DeviceId-": 84028673, "Id-": 9}]
+        cfg = harmonie._clean(lot.vers_config(l))
+        self.assertEqual(lot.appliquer(l, cfg), l)               # sans favoris : lot inchangé
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        cfg["favoris"] = [{"label": "Netflix", "device": "d84028673", "command": "App : Netflix", "logo": png},
+                          {"label": "YouTube", "device": "d84028673", "command": "App : YouTube"}]
+        a = next(x for x in cfg["activities"] if x["origin_id"] == a0["Id-"])
+        a["fav"] = 2
+        cfg = harmonie._clean(cfg)
+        out = lot.appliquer(l, cfg)
+        ao = next(x for x in trouver(out, "ActivityList")["Activities"] if x["Id-"] == a0["Id-"])
+        self.assertTrue(ao["IsTuningDefault"])
+        self.assertEqual(ao["StartScreen"], "Favorites")
+        self.assertEqual(ao["Roles"][0]["__type"], "ChannelChangingActivityRole")
+        cu = next(r for r in out["responses"] if r["uri"].startswith("content://1.0/user;"))
+        cd = next(r for r in out["responses"] if r["uri"].startswith("content://1.0/device;"))
+        sid, prefs = next(iter(cu["resource"]["preferences"]["84028673"].items()))
+        self.assertTrue(sid.startswith("{"))
+        dps = cd["resource"]["services"][sid]["dialPositions"]
+        self.assertEqual([(p["number"], p["name"], p.get("image")) for p in dps], [("1", "Netflix", "f0.png"), ("2", "YouTube", None)])
+        self.assertEqual([x["id"] for x in prefs["stations"]], [p["station"] for p in dps])
+        img = next(r for r in out["responses"] if r["uri"] == lot.uri_image_favori(0))
+        self.assertEqual(img["body-type"], "image/png")
+        hubpush = sys.modules["harmonie.hubpush"]
+        noms = [hubpush.nom_ressource(r["uri"]) for r in (cu, cd, img)]
+        self.assertEqual(noms, ["default", "wTd4c=", "f0.png;maxX=54;maxY=54"])
+        servies = lot.a_servir(out, l)
+        self.assertTrue(any(r["uri"] == cu["uri"] for r in servies))
+        self.assertTrue(any(r["uri"] == img["uri"] and r.get("body-type") == "image/png" for r in servies))
+        # appui sur le favori n° 1 → action du panneau
+        d, c, infos = act.touche(cfg, {}, "1|" + '{"cmd":"harmony.engine?changeChannel","data":{"channel":"1"}}')
+        self.assertEqual((d["id"], c, infos["favori"]), ("d84028673", "App : Netflix", "Netflix"))
+        self.assertEqual(act.touche(cfg, {}, "2|" + '{"cmd":"harmony.engine?changeChannel","data":{"channel":"9"}}')[:2], (None, None))
+
     def test_sequence_personnalisee(self):
         ir = sys.modules["harmonie.ir"]
         dev = lambda i: {"Device": {"Id-": i, "Name": f"d{i}"}, "Commands": [

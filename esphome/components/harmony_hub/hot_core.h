@@ -646,7 +646,12 @@ static void hotTraiterObjet() {
     static const char CLE_DIGEST[] = "connect.statedigest?get";
     static const char CLE_ACT[] = "activityengine?runactivity";
     static const char CLE_HEURE[] = "engine?getTime";
-    if (memmem(hotJson, nj, CLE_HEURE, sizeof(CLE_HEURE) - 1)) {
+    static const char CLE_CHAINE[] = "engine?changeChannel";
+    if (memmem(hotJson, nj, CLE_CHAINE, sizeof(CLE_CHAINE) - 1)) {
+      // favori choisi (page Favoris) : Home Assistant joue l'action (harmony_on_cmd) ;
+      // sans errorCode 200 la telecommande ne confirme pas (changeChannelCallback)
+      donnees = "{\"errorCode\":\"200\",\"errorString\":\"OK\"}";
+    } else if (memmem(hotJson, nj, CLE_HEURE, sizeof(CLE_HEURE) - 1)) {
       donnees = hotHeure();
       Serial.print(F("{\"event\":\"HUB_HEURE\",\"rep\":"));
       Serial.print(donnees);

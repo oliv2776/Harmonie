@@ -30,7 +30,7 @@ from .const import (DOMAIN, MAX_ACTIVITIES, MAX_DEVICES, MAX_TEXT, STORAGE_KEY,
 LOT_KEY = "harmonie.lot"
 IDS_KEY = "harmonie.ids"     # Id- des activités sur la télécommande → id du panneau
 MAX_WALLPAPERS = 6
-EMPTY = {"devices": [], "activities": [], "settings": {}, "wallpaper": None, "wallpapers": [], "pending": False}
+EMPTY = {"devices": [], "activities": [], "settings": {}, "wallpaper": None, "wallpapers": [], "favoris": [], "pending": False}
 
 ACTIVITY_TYPES = {1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 BOOL_SETTINGS = {"TwelveHourClock", "IsWiFiEnabled", "ScreenLockFlag", "EditLock",
@@ -45,6 +45,7 @@ MAX_COMMANDS = 400
 MAX_KEYCODE = 4000   # les codes appris peuvent être longs : ne jamais tronquer
 MAX_ICONE_B64 = 16_000   # image perso d'activité : 70 × 70, quelques Ko
 MAX_LOGO_B64 = 8_000     # logo d'une touche d'écran : 30 × 30
+MAX_FAVORI_B64 = 16_000  # image d'un favori : 54 × 54
 MAX_IMAGE_B64 = 90_000   # ~66 Ko : la télécommande sature bien avant, l'interface vise 20 Ko
 
 
@@ -164,6 +165,8 @@ def _clean(cfg: dict) -> dict:
                         e["logo"] = lg          # image perso (PNG 30 × 30), prioritaire sur l'icône
                         e.pop("icon", None)
                     acts[-1]["screen"].append(e)
+            if a.get("fav") in (1, 2):
+                acts[-1]["fav"] = a["fav"]      # page Favoris : 1 montrée, 2 écran de démarrage
             img = a.get("image")
             if (isinstance(img, dict) and all(isinstance(img.get(k), str) and B64.match(img[k])
                                               and 0 < len(img[k]) <= MAX_ICONE_B64 for k in ("png", "small"))):
@@ -199,8 +202,17 @@ def _clean(cfg: dict) -> dict:
             if isinstance(w.get("name"), str):
                 g["name"] = w["name"][:60]
             galerie.append(g)
+    favoris = []
+    for f in (cfg.get("favoris") or [])[:lotmod.MAX_FAVORIS]:
+        if not (isinstance(f, dict) and _txt(f.get("label")) and _txt(f.get("device")) in ids and _txt(f.get("command"))):
+            continue
+        e = {"label": _txt(f["label"])[:24], "device": _txt(f["device"]), "command": _txt(f["command"])}
+        lg = f.get("logo")
+        if isinstance(lg, str) and B64.match(lg) and 0 < len(lg) <= MAX_FAVORI_B64:
+            e["logo"] = lg              # PNG 54 × 54
+        favoris.append(e)
     return {"devices": devices, "activities": acts, "settings": settings,
-            "wallpaper": wallpaper, "wallpapers": galerie, "pending": True}
+            "wallpaper": wallpaper, "wallpapers": galerie, "favoris": favoris, "pending": True}
 
 
 def _version_panneau() -> str:

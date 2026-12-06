@@ -395,3 +395,22 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Panneau : « Image… » (PNG 30 × 30 aux coins arrondis) ou « Logo officiel (App Store) ».
     - Pour l'App Store, websocket harmonie/logo_app : recherche publique itunes.apple.com/search avec le seul nom de l'appli. Les images sont rapatriées par HA (CORS).
   - **À vérifier sur le matériel** : synchro complète (pas de blocage à 84 %), logo affiché sur la touche. Lot de secours : sauvegardes/lot-vrai-avant-test-20261204.json.
+- v0.9.8 vérifiée sur le matériel le 2026-12-06 : un logo perso s'affiche sur une touche d'écran, et la synchro va jusqu'au bout.
+- v0.9.9 (ESSAI) : page Favoris remplie d'applis de l'Apple TV.
+  - Les favoris appartiennent à l'APPAREIL de chaînes (ContentProfileKey), pas à l'activité (favoritesmanager.lua). Il y a donc une seule liste, cfg.favoris, et chaque activité choisit de l'afficher (fav 1) ou d'ouvrir dessus (fav 2, StartScreen « Favorites »).
+  - Le lot réel n'a aucune ressource de favoris : lot._poser_favoris les crée.
+    - Activité : IsTuningDefault, et le rôle de l'Apple TV passe en ChannelChangingActivityRole. Le rôle d'origine était ControlsAppleTVActivityRole, que l'interface ne lit nulle part.
+    - ContentUser : uri `content://1.0/user;<Context.HouseholdUserProfileUri>`, nom du hub « default ».
+      - Contenu : preferences[<clé>][{GUID}].stations. Un serviceId {GUID} veut dire « antenne » : pas de catalogue CS_, pas d'image de station du fournisseur.
+    - CD_<clé> : uri `content://1.0/device;<DeviceProfileUri>` (luaworks lit la clé dans « /<n>- »).
+      - Contenu : dialPositions {station, number « 1… », name, image « f0.png », added true}.
+    - Images : `content-image://1.0/image/f0.png;maxX=54;maxY=54` (submitCustomStationImageRequest). Le hub nomme la ressource « f0.png;maxX=54;maxY=54 » (22 caractères).
+      - resource_core reconnaît maintenant aussi « .png; » comme image (PNG brut après le JSON).
+      - Lecture côté télécommande : getResource("StationImage", {imageId = "f0.png"}), qui ouvre resources/f0.png.
+    - Chaîne de synchro (harmony.lua) : submitContentUserRequest → handleContentUserResource → submitContentDeviceRequest → (CS_ sauté pour un {GUID}) → submitImageRequest → submitUserSelectedImageRequest.
+  - Appui sur un favori : la télécommande envoie `harmony.engine?changeChannel {channel: "<n>"}` (changeChannel).
+    - Le hub répond errorCode 200 et transmet à HA une forme courte, `{"cmd":…,"data":{"channel":"n"}}`.
+    - HA (activites.touche) appelle favori_numero, puis joue la commande du favori (« App : X » → select_source).
+  - Panneau, section « Page Favoris (applis) » : on ajoute une appli de l'Apple TV, et son logo est cherché sur l'App Store (54 × 54).
+  - **Reflash nécessaire. À vérifier** : la synchro aboutit, la page Favoris apparaît avec ses logos, et un appui lance l'appli.
+    - Si la synchro bloque : remettre « Page Favoris : Non » sur les activités, recharger puis resynchroniser.

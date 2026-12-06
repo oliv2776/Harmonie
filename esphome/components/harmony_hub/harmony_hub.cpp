@@ -94,6 +94,26 @@ static void harmony_cmd_poster(const char *t) {
   xQueueSend(g_cmd_queue, &m, 0);   // file pleine : on jette, jamais de blocage radio
 }
 static void harmony_on_cmd(const uint8_t *json, size_t n) {
+  // Favori de la page Favoris : harmony.engine?changeChannel {channel:"<n>"} ; forme courte
+  // (le JSON complet, avec timestamp et ule, peut dépasser le tampon de 200 caractères)
+  static const char CLE_CH[] = "engine?changeChannel";
+  if (memmem(json, n, CLE_CH, sizeof(CLE_CH) - 1)) {
+    static const char CLE_NUM[] = "\"channel\":";
+    const char *p = static_cast<const char *>(memmem(json, n, CLE_NUM, sizeof(CLE_NUM) - 1));
+    char num[12] = "";
+    if (p) {
+      p += sizeof(CLE_NUM) - 1;
+      const char *fin = reinterpret_cast<const char *>(json) + n;
+      if (p < fin && *p == '"') ++p;
+      size_t k = 0;
+      while (p + k < fin && k < sizeof(num) - 1 && p[k] >= '0' && p[k] <= '9') { num[k] = p[k]; ++k; }
+      num[k] = '\0';
+    }
+    char t[96];
+    snprintf(t, sizeof(t), "{\"cmd\":\"harmony.engine?changeChannel\",\"data\":{\"channel\":\"%s\"}}", num);
+    harmony_cmd_poster(t);
+    return;
+  }
   static const char CLE[] = "control.button";
   if (!memmem(json, n, CLE, sizeof(CLE) - 1)) return;
   char t[200];

@@ -393,6 +393,18 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
         valeurs += list(range((valeurs[-1] + 1) if valeurs else 0, ((valeurs[-1] + 1) if valeurs else 0) + len(nouvelles)))
         for x, v in zip(sorted(restantes, key=rang), valeurs):
             x["ActivityOrder"] = v
+    # -- favoris d'applis (page Favoris des activités choisies)
+    if al is not None and isinstance(al.get("Activities"), list):
+        par_origine = {x.get("Id-"): x for x in al["Activities"]}
+        actives = []
+        for a in cfg.get("activities", []):
+            if a.get("fav") not in (1, 2):
+                continue
+            x = par_origine.get(a.get("origin_id")) if isinstance(a.get("origin_id"), int) else \
+                next((c for c, y in nouvelles if y is a), None)
+            if x is not None:
+                actives.append((x, a))
+        _poser_favoris(out, cfg, actives)
     # -- cartes de touches (MapList), bornée par LIMITE_RESSOURCE : on
     # retire celles des appareils/activités disparus, puis les activités créées dans HA passent
     # avant les cartes des appareils HA (place restante)
@@ -819,6 +831,99 @@ def _ecrire_favoris(lot: dict, act: dict, voulus: list[dict]) -> None:
     # les entrées ajoutées à la main puis retirées disparaissent ; celles du catalogue restent
     dps[:] = [p for p in dps if p.get("station") in gardes or not p.get("added")]
     prefs[sid]["stations"] = stations
+
+
+# ------------------------------------------------- favoris d'applis (Apple TV…)
+#
+# Page « Favoris » de la télécommande remplie depuis le panneau (cfg["favoris"]) : chaque favori
+# est une « chaîne ajoutée à la main » (dialPosition added = true) avec son image ; un appui
+# envoie harmony.engine?changeChannel {channel: "<numéro>"} au hub, que Home Assistant traduit
+# en l'action du favori (activites.touche). Les favoris appartiennent à l'APPAREIL de chaînes
+# (ContentProfileKey), pas à l'activité : une seule liste, montrée par les activités choisies.
+# Le lot réel n'a ni ContentUser ni CD_ : on les crée.
+#   - activité : IsTuningDefault + rôle de l'appareil passé en ChannelChangingActivityRole
+#     (favoritesmanager.lua, updateInfoFromActivity) ;
+#   - ContentUser : content://1.0/user;<Context.HouseholdUserProfileUri> ;
+#   - CD_<clé> : content://1.0/device;<DeviceProfileUri> (luaworks lit la clé dans « /<n>- ») ;
+#   - images : content-image://1.0/image/<img>;maxX=54;maxY=54 (submitCustomStationImageRequest),
+#     rangées sous resources/<img sans .png> et relues par getResource("StationImage").
+#     Le hub nomme la ressource d'après le dernier segment (23 car.) : « f1.png;maxX=54;maxY=54 ».
+MAX_FAVORIS = 16
+_NS_FAVORIS = uuid.UUID("6f1c2a8e-5b7d-4c3e-9a10-2d4e6f8a0b1c")
+
+
+def _image_favori(n: int) -> str:
+    return "f" + "0123456789abcdefghijklmnopqrstuvwxyz"[n % 36] + ".png"
+
+
+def uri_image_favori(n: int) -> str:
+    return "content-image://1.0/image/" + _image_favori(n) + ";maxX=54;maxY=54"
+
+
+def _appareil_favoris(out: dict, act: dict) -> dict | None:
+    """Rôle de l'activité dont l'appareil peut porter des favoris (ContentProfileKey) :
+    l'Apple TV d'abord."""
+    roles = [r for r in act.get("Roles") or [] if isinstance(r.get("DeviceId-"), int)]
+    roles.sort(key=lambda r: 0 if "AppleTV" in str(r.get("__type", "")) else 1)
+    for r in roles:
+        cle, profil = _cle_contenu(out, r["DeviceId-"])
+        if cle is not None and profil:
+            return r
+    return None
+
+
+def _poser_favoris(out: dict, cfg: dict, actives: list[tuple[dict, dict]]) -> None:
+    items = [f for f in (cfg.get("favoris") or []) if isinstance(f, dict) and f.get("label")][:MAX_FAVORIS]
+    if not items or not actives:
+        return
+    _, ctx = _ressource(out, "/Context")
+    profil_user = (ctx or {}).get("HouseholdUserProfileUri")
+    if not profil_user:
+        return
+    cle = profil = None
+    for act_lot, a in actives:
+        if _role_chaines(act_lot) is not None:
+            continue                     # vraies chaînes favorites (télé) : on n'y touche pas
+        r = _appareil_favoris(out, act_lot)
+        if r is None:
+            continue
+        c, p = _cle_contenu(out, r["DeviceId-"])
+        if cle is None:
+            cle, profil = c, p
+        elif c != cle:
+            continue                     # une seule liste : celle du premier appareil
+        r["__type"] = "ChannelChangingActivityRole"
+        act_lot["IsTuningDefault"] = True
+        if a.get("fav") == 2:
+            act_lot["StartScreen"] = "Favorites"
+    if cle is None:
+        return
+    sid = "{" + str(uuid.uuid5(_NS_FAVORIS, f"service:{cle}")).upper() + "}"     # « antenne »
+    stations, positions = [], []
+    for n, f in enumerate(items):
+        st = str(uuid.uuid5(_NS_FAVORIS, f"{cle}:{n}")).upper()
+        stations.append({"id": st})
+        pos = {"station": st, "number": str(n + 1), "name": str(f["label"])[:24], "added": True}
+        logo = f.get("logo")
+        if isinstance(logo, str) and logo:
+            pos["image"] = _image_favori(n)
+            out["responses"].append({"uri": uri_image_favori(n), "body-type": "image/png", "resource": logo,
+                                     "etag": etag_contenu(logo)})
+        positions.append(pos)
+    out["responses"].append({"uri": "content://1.0/user;" + profil_user,
+                             "resource": {"id": "default", "preferences": {str(cle): {sid: {"stations": stations}}}}})
+    out["responses"].append({"uri": "content://1.0/device;" + profil,
+                             "resource": {"id": cle, "services": {sid: {"dialPositions": positions}}}})
+
+
+def favori_numero(cfg: dict, numero: Any) -> dict | None:
+    """Favori n° `numero` (texte envoyé par la télécommande, 1 = premier)."""
+    try:
+        n = int(str(numero).strip())
+    except ValueError:
+        return None
+    items = [f for f in (cfg.get("favoris") or []) if isinstance(f, dict) and f.get("label")][:MAX_FAVORIS]
+    return items[n - 1] if 1 <= n <= len(items) else None
 
 
 def lot_liste(lot: dict, ressource: str, cle: str) -> list:

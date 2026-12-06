@@ -164,6 +164,15 @@ def touche(cfg: dict, ids: dict, valeur: str, activite: str | None = None,
     # Touche d'écran : l'appui et le relâché arrivent à quelques ms d'écart et ESPHome ne
     # transmet que le dernier état du capteur : l'appui est presque toujours perdu. Le
     # relâché d'une touche d'écran (indexInMenu) vaut donc appui ; `Activites` évite le doublon.
+    if cmd.endswith("engine?changeChannel"):
+        # favori de la page Favoris (lot._poser_favoris) : numéro → action du panneau
+        from .lot import favori_numero
+        f = favori_numero(cfg, data.get("channel"))
+        if f is None:
+            return None, None, infos
+        d = next((x for x in cfg.get("devices", []) if x.get("id") == f.get("device")), None)
+        infos["favori"] = f.get("label")
+        return (d, f.get("command") if d else None, infos)
     relache_ecran = cmd.endswith("?release") and isinstance(index, int)
     if not (re.search(r"control\.button\?(press|fire)$", cmd) or relache_ecran):
         return None, None, infos

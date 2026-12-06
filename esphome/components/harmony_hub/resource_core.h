@@ -324,7 +324,8 @@ static bool resTraiter(const uint8_t *j, size_t nj, const char *idBrut, uint32_t
   // proxy.resource?get renvoie (json, binaire) et le binaire est enregistre tel quel). La
   // ressource contient donc le PNG brut (hubpush.preparer, body-type image/png).
   const size_t lnom = strlen(nom);
-  if (lnom > 4 && !strcmp(nom + lnom - 4, ".png")) {
+  // « f1.png;maxX=54;maxY=54 » : image d'un favori (content-image://1.0/image/…), meme forme
+  if ((lnom > 4 && !strcmp(nom + lnom - 4, ".png")) || strstr(nom, ".png;")) {
     char court[sizeof(resTampon.debut)];
     const int nc = snprintf(court, sizeof(court),
                             "{\"id\":%s,\"code\":200,\"msg\":\"OK\",\"data\":{\"code\":\"200\",\"etag\":\"%s\","

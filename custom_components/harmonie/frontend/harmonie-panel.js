@@ -466,6 +466,69 @@ class HarmoniePanel extends HTMLElement {
         a.screen.length < 30 ? h("button", { class: "sec", onclick: () => { const d = devs[0]; if (!d) return; const c = this._cmdNames(d)[0] || ""; a.screen.push({ label: c, device: d.id, command: c }); this._save(); } }, "Ajouter une touche d'écran") : null,
         h("button", { class: "sec", onclick: () => { delete a.screen; this._save(); } }, "Revenir aux touches d'origine")));
   }
+  // Page Favoris de la télécommande : liste commune (cfg.favoris), montrée par les activités choisies
+  _favApps(a) {
+    const c = this._cfg, devs = c.devices;
+    if (!Array.isArray(c.favoris)) c.favoris = [];
+    const info = (this._lotInfo || {}).devices || {};
+    const atv = devs.find(d => d.origin_id != null && (info[String(d.origin_id)] || {}).apple_tv);
+    const mode = h("select", { "aria-label": "Page Favoris" },
+      h("option", { value: "0" }, "Non"), h("option", { value: "1" }, "Oui"), h("option", { value: "2" }, "Oui, à l'ouverture de l'activité"));
+    mode.value = String(a.fav || 0);
+    mode.addEventListener("change", () => { const v = parseInt(mode.value, 10); if (v) a.fav = v; else delete a.fav; this._save(); });
+    const tete = h("div", { class: "inl" }, h("span", {}, "Page Favoris sur la télécommande :"), mode);
+    if (!a.fav) return h("div", { class: "bloc" }, tete,
+      h("p", { class: "mut" }, "Des tuiles avec le logo de tes applis (Netflix, YouTube…) : un appui lance l'appli sur l'Apple TV."));
+    const logo54 = async (f, nom) => {
+      try {
+        const r = await this._hass.callWS({ type: "harmonie/logo_app", nom });
+        const l = (r.logos || [])[0]; if (!l) return false;
+        const img = new Image(); await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = "data:" + l.type + ";base64," + l.data; });
+        f.logo = this._logo(img, 54); return true;
+      } catch (e) { return false; }
+    };
+    const lignes = c.favoris.map((f, i) => {
+      const lab = h("input", { value: f.label || "", maxlength: 24, "aria-label": "Nom" });
+      lab.addEventListener("change", () => { f.label = lab.value.trim(); this._save(); });
+      const sel = h("select", { "aria-label": "Appareil" }, ...devs.map(d => h("option", { value: d.id }, d.name)));
+      sel.value = f.device;
+      sel.addEventListener("change", () => { f.device = sel.value; const d = devs.find(x => x.id === sel.value); f.command = (d && this._cmdNames(d)[0]) || ""; this._save(); });
+      const d = devs.find(x => x.id === f.device), lid = "fav-" + i;
+      const cmd = h("input", { value: f.command || "", maxlength: 80, list: lid, "aria-label": "Commande" });
+      cmd.addEventListener("change", () => { f.command = cmd.value.trim(); this._save(); });
+      const fimg = h("input", { type: "file", accept: "image/*", style: "display:none", "aria-label": "Image du favori" });
+      fimg.addEventListener("change", async () => {
+        const file = fimg.files && fimg.files[0]; if (!file) return;
+        try {
+          const url = URL.createObjectURL(file), img = new Image();
+          await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = url; });
+          URL.revokeObjectURL(url); f.logo = this._logo(img, 54); this._save();
+        } catch (e) { this._err = "Image illisible."; this._render(); }
+      });
+      const vue = h("button", { class: "favlogo", title: "Changer l'image (fichier)", onclick: () => fimg.click() },
+        f.logo ? h("img", { src: "data:image/png;base64," + f.logo, alt: "" }) : h("span", {}, "Image…"));
+      const store = h("button", { class: "x", title: "Logo officiel (App Store)", "aria-label": "Logo officiel", onclick: async () => {
+        store.disabled = true; if (await logo54(f, f.label || (f.command || "").replace(/^App : /, ""))) this._save(); else { this._err = "Aucun logo trouvé pour « " + f.label + " »."; this._render(); } } }, "🔍");
+      const mv = dx => { const j = i + dx; if (j < 0 || j >= c.favoris.length) return; [c.favoris[i], c.favoris[j]] = [c.favoris[j], c.favoris[i]]; this._save(); };
+      return h("li", { class: "grow r-fav" }, vue, fimg, lab, sel, h("div", {}, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n })))),
+        h("div", { class: "btns" }, store, h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
+          h("button", { class: "x", "aria-label": "Retirer", onclick: () => { c.favoris.splice(i, 1); this._save(); } }, "✕")));
+    });
+    const apps = ((this._lotInfo || {}).apple_tv_apps || []).filter(n => !c.favoris.some(f => f.command === "App : " + n));
+    const ajApp = h("select", { "aria-label": "Ajouter une appli" }, h("option", { value: "" }, "Ajouter une appli de l'Apple TV…"), ...apps.map(n => h("option", { value: n }, n)));
+    ajApp.addEventListener("change", async () => {
+      const n = ajApp.value; if (!n || !atv || c.favoris.length >= 16) return;
+      ajApp.disabled = true;
+      const f = { label: n.slice(0, 24), device: atv.id, command: "App : " + n };
+      await logo54(f, n);
+      c.favoris.push(f); this._save();
+    });
+    return h("div", { class: "bloc" }, tete,
+      h("p", { class: "mut" }, "Liste commune à toutes les activités qui affichent la page Favoris (les favoris appartiennent à l'Apple TV sur la télécommande). Un appui joue la commande choisie. Une modification demande « Charger dans le hub » puis « Synchroniser »."),
+      h("ol", { class: "lst" }, ...lignes),
+      h("div", { class: "inl" }, atv && c.favoris.length < 16 ? ajApp : null,
+        c.favoris.length < 16 ? h("button", { class: "sec", onclick: () => { const d = atv || devs[0]; if (!d) return; const cm = this._cmdNames(d)[0] || ""; c.favoris.push({ label: "Favori", device: d.id, command: cm }); this._save(); } }, "Ajouter un favori") : null));
+  }
   _keysEditor(a) {
     const keys = a.keys = (a.keys && typeof a.keys === "object") ? a.keys : {};
     const nom = k => (TOUCHES.find(t => t[0] === k) || [k, k])[1];
@@ -560,6 +623,7 @@ class HarmoniePanel extends HTMLElement {
     return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("div", { class: "inl" }, this._actIcon(a, 56), chg, up, rm, fimg), this._pickIcon ? this._iconGrid(a.icon, g => { a.icon = g; delete a.image; this._pickIcon = false; this._save(); }) : null,
       h("h3", {}, "Séquence d'allumage"), ...seqInfo, steps, pick,
       h("h3", {}, "Touches d'écran"), this._screenEditor(a, info),
+      h("h3", {}, "Page Favoris (applis)"), this._favApps(a),
       h("h3", {}, "Touches physiques"), this._keysEditor(a),
       h("h3", {}, "Chaînes favorites"), this._favEditor(a.favorites = a.favorites || [], () => this._save()),
       h("h3", {}, "Changement d'activité"),
@@ -910,11 +974,11 @@ class HarmoniePanel extends HTMLElement {
   }
   // Plus grand nombre de niveaux par couleur qui tient sous 20 Ko (moins de bandes visibles).
   // logo d'une touche d'écran : 30 × 30 comme les pictogrammes de la télécommande, coins arrondis
-  _logo(img) {
-    const c = document.createElement("canvas"); c.width = 30; c.height = 30; const x = c.getContext("2d");
-    const r = Math.min(30 / img.width, 30 / img.height), dw = img.width * r, dh = img.height * r;
-    x.beginPath(); x.roundRect ? x.roundRect(0, 0, 30, 30, 7) : x.rect(0, 0, 30, 30); x.clip();
-    x.imageSmoothingQuality = "high"; x.drawImage(img, (30 - dw) / 2, (30 - dh) / 2, dw, dh);
+  _logo(img, t = 30) {
+    const c = document.createElement("canvas"); c.width = t; c.height = t; const x = c.getContext("2d");
+    const r = Math.min(t / img.width, t / img.height), dw = img.width * r, dh = img.height * r;
+    x.beginPath(); x.roundRect ? x.roundRect(0, 0, t, t, Math.round(t * 0.23)) : x.rect(0, 0, t, t); x.clip();
+    x.imageSmoothingQuality = "high"; x.drawImage(img, (t - dw) / 2, (t - dh) / 2, dw, dh);
     return c.toDataURL("image/png").split(",")[1];
   }
   _fit(img, W, H, maxBytes) {
@@ -969,6 +1033,9 @@ li.icogrille{display:flex;flex-wrap:wrap;gap:6px;padding:10px;background:#222;bo
 .icot.logo img{width:36px;height:36px;border-radius:8px}
 .logos{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-bottom:8px;margin-bottom:4px;border-bottom:1px solid #444}
 .logos .mut{color:#bbb}.logos input{background:#333;color:#eee;border:1px solid #555;border-radius:6px;padding:6px 8px;font:inherit;width:140px}
+.r-fav{grid-template-columns:62px minmax(80px,1fr) minmax(100px,1fr) minmax(140px,1.4fr) max-content}
+.favlogo{width:58px;height:58px;padding:0;border:1px solid var(--divider-color,#ccc);border-radius:12px;background:#222;color:#eee;cursor:pointer;display:flex;align-items:center;justify-content:center;font:inherit;font-size:11px}
+.favlogo img{width:54px;height:54px;border-radius:12px}
 .r-ecran{grid-template-columns:minmax(80px,1fr) minmax(100px,1fr) minmax(140px,1.4fr) minmax(90px,.9fr) max-content}
 .r-etape{grid-template-columns:minmax(100px,1fr) minmax(150px,1.6fr) max-content max-content}
 .r-etape>.full{grid-column:1/-1}
@@ -981,7 +1048,7 @@ li.icogrille{display:flex;flex-wrap:wrap;gap:6px;padding:10px;background:#222;bo
 label.chk{flex-direction:row!important;flex:none!important;min-width:0!important}.chk{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--secondary-text-color);cursor:pointer;white-space:nowrap}
 .chk input{width:18px;height:18px;flex:none;margin:0}
 .aide{font-size:13px;color:var(--secondary-text-color);margin:0}.aide summary{cursor:pointer}
-@media (max-width:640px){.r-ecran,.r-etape,.kg{grid-template-columns:1fr 1fr}.kg>span{grid-column:1/-1}}
+@media (max-width:640px){.r-ecran,.r-etape,.r-fav,.kg{grid-template-columns:1fr 1fr}.kg>span{grid-column:1/-1}}
 :host{display:block;padding:24px 32px;font-family:Inter,system-ui,sans-serif;color:var(--primary-text-color);background:var(--primary-background-color);min-height:100%;box-sizing:border-box}
 header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}h1{margin:0;font-size:26px}
 .right{display:flex;gap:12px;align-items:center}.warn{font-size:13px;background:#FFF7ED;color:#7A3E06;border:1px solid #F3D9AE;border-radius:99px;padding:6px 12px}
