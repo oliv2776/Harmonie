@@ -15,10 +15,41 @@
 #include "esp_hidd_api.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include <cstdarg>
+#include <cstdio>
+#include "freertos/FreeRTOS.h"
 
 // btInUse() (bt_console.cpp) : sans elle, le coeur Arduino libere la memoire du controleur.
 
 static const char *const BT_TAG = "harmonie_bt";
+
+// Journal : derniere etape Bluetooth, recopiee par loop() dans le capteur « Bluetooth (journal) »
+// (les rappels Bluetooth tournent dans la tache bluedroid, pas dans la boucle ESPHome).
+static portMUX_TYPE btMux = portMUX_INITIALIZER_UNLOCKED;
+static char btJournal[112];
+static volatile uint32_t btJournalN = 0;
+static void btNoter(const char *fmt, ...) {
+  char t[sizeof(btJournal)];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(t, sizeof(t), fmt, ap);
+  va_end(ap);
+  btNoter("%s", t);
+  taskENTER_CRITICAL(&btMux);
+  memcpy(btJournal, t, sizeof(t));
+  btJournalN = btJournalN + 1;
+  taskEXIT_CRITICAL(&btMux);
+}
+/// Copie la derniere etape si elle a change depuis `vu`.
+static bool harmonie_bt_journal(uint32_t &vu, char *out, size_t n) {
+  if (vu == btJournalN) return false;
+  taskENTER_CRITICAL(&btMux);
+  vu = btJournalN;
+  snprintf(out, n, "%s", btJournal);
+  taskEXIT_CRITICAL(&btMux);
+  return true;
+}
+#define BT_MAC(a) (a)[0], (a)[1], (a)[2], (a)[3], (a)[4], (a)[5]
 
 // Rapport 1 : clavier (modificateurs, reserve, 6 touches) ; rapport 2 : touches media (16 bits).
 static uint8_t btDescripteur[] = {
@@ -79,25 +110,37 @@ static void btRelacher(void *) {
 static void btMasquer(void *) {
   // fin de la fenetre d'appairage : joignable par la console connue, invisible des autres
   esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
-  ESP_LOGI(BT_TAG, "appairage termine (fenetre fermee)");
+  btNoter("appairage termine (fenetre fermee)");
 }
 
 static void btGap(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *param) {
   switch (event) {
     case ESP_BT_GAP_AUTH_CMPL_EVT:
       if (param->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS)
-        ESP_LOGI(BT_TAG, "appaire avec %s", param->auth_cmpl.device_name);
+        btNoter("appaire avec %s", param->auth_cmpl.device_name);
       else
-        ESP_LOGW(BT_TAG, "appairage refuse (statut %d)", param->auth_cmpl.stat);
+        btNoter("appairage refuse (statut %d)", param->auth_cmpl.stat);
       break;
     case ESP_BT_GAP_PIN_REQ_EVT: {
+      btNoter("code PIN demande : 0000 envoye");
       // appairage ancien (sans SSP) : code 0000
       esp_bt_pin_code_t pin = {'0', '0', '0', '0'};
       esp_bt_gap_pin_reply(param->pin_req.bda, true, 4, pin);
       break;
     }
     case ESP_BT_GAP_CFM_REQ_EVT:
+      btNoter("confirmation SSP %06u acceptee", static_cast<unsigned>(param->cfm_req.num_val));
       esp_bt_gap_ssp_confirm_reply(param->cfm_req.bda, true);
+      break;
+    case ESP_BT_GAP_KEY_REQ_EVT:
+      btNoter("la console demande un code (non gere)");
+      break;
+    case ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT:
+      btNoter("liaison %02x:%02x:%02x:%02x:%02x:%02x statut %d", BT_MAC(param->acl_conn_cmpl_stat.bda),
+              param->acl_conn_cmpl_stat.stat);
+      break;
+    case ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT:
+      btNoter("liaison coupee, raison 0x%02x", param->acl_disconn_cmpl_stat.reason);
       break;
     default:
       break;
@@ -111,29 +154,38 @@ static void btHid(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param) {
   switch (event) {
     case ESP_HIDD_INIT_EVT:
       if (param->init.status == ESP_HIDD_SUCCESS) esp_bt_hid_device_register_app(&btApp, &btQos, &btQos);
-      else ESP_LOGE(BT_TAG, "HID : initialisation echouee");
+      else btNoter("HID : initialisation echouee");
       break;
     case ESP_HIDD_REGISTER_APP_EVT:
       if (param->register_app.status != ESP_HIDD_SUCCESS) {
-        ESP_LOGE(BT_TAG, "HID : enregistrement echoue");
+        btNoter("HID : enregistrement echoue");
         break;
       }
       btPret = true;
+      esp_bt_gap_set_device_name("Harmonie");   // reecrit apres le profil HID (nom et classe annonces)
+      {
+        esp_bt_cod_t cod = {};
+        cod.major = ESP_BT_COD_MAJOR_DEV_PERIPHERAL;
+        cod.minor = ESP_BT_COD_MINOR_PERIPHERAL_KEYBOARD;
+        esp_bt_gap_set_cod(cod, ESP_BT_SET_COD_MAJOR_MINOR);
+      }
       esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
       if (param->register_app.in_use) {        // console deja appairee : on s'y reconnecte
         memcpy(btHote, param->register_app.bd_addr, sizeof(esp_bd_addr_t));
         btHoteConnu = true;
         esp_bt_hid_device_connect(btHote);
       }
-      ESP_LOGI(BT_TAG, "pret (console connue : %s)", btHoteConnu ? "oui" : "non");
+      btNoter("pret (console connue : %s)", btHoteConnu ? "oui" : "non");
       break;
     case ESP_HIDD_OPEN_EVT:
+      if (param->open.status != ESP_HIDD_SUCCESS)
+        btNoter("HID : ouverture refusee (statut %d)", param->open.status);
       if (param->open.status == ESP_HIDD_SUCCESS && param->open.conn_status == ESP_HIDD_CONN_STATE_CONNECTED) {
         btConnecte = true;
         memcpy(btHote, param->open.bd_addr, sizeof(esp_bd_addr_t));
         btHoteConnu = true;
         esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
-        ESP_LOGI(BT_TAG, "connecte a %02x:%02x:%02x:%02x:%02x:%02x", btHote[0], btHote[1], btHote[2],
+        btNoter("connecte a %02x:%02x:%02x:%02x:%02x:%02x", btHote[0], btHote[1], btHote[2],
                  btHote[3], btHote[4], btHote[5]);
       }
       break;
@@ -141,9 +193,18 @@ static void btHid(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param) {
     case ESP_HIDD_VC_UNPLUG_EVT:
       if (param->close.conn_status == ESP_HIDD_CONN_STATE_DISCONNECTED) {
         btConnecte = false;
-        ESP_LOGI(BT_TAG, "deconnecte");
+        btNoter("HID : console deconnectee (statut %d)", param->close.status);
       }
       if (event == ESP_HIDD_VC_UNPLUG_EVT) btHoteConnu = false;
+      break;
+    case ESP_HIDD_REPORT_ERR_EVT:
+      btNoter("HID : erreur de rapport");
+      break;
+    case ESP_HIDD_SET_PROTOCOL_EVT:
+      btNoter("HID : protocole %s", param->set_protocol.protocol_mode == ESP_HIDD_BOOT_MODE ? "boot" : "rapport");
+      break;
+    case ESP_HIDD_API_ERR_EVT:
+      btNoter("HID : erreur d'API");
       break;
     case ESP_HIDD_GET_REPORT_EVT: {
       // la console demande l'etat courant : rien d'appuye
@@ -160,13 +221,13 @@ static void btHid(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param) {
 /// Demarre le Bluetooth classique et le profil HID (appele une fois, apres le Wi-Fi).
 static void harmonie_bt_demarrer() {
   esp_err_t e = esp_bt_controller_mem_release(ESP_BT_MODE_BLE);
-  if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) ESP_LOGW(BT_TAG, "liberation BLE : %s", esp_err_to_name(e));
+  if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) btNoter("liberation BLE : %s", esp_err_to_name(e));
   esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
-  if ((e = esp_bt_controller_init(&cfg)) != ESP_OK) { ESP_LOGE(BT_TAG, "controleur : %s", esp_err_to_name(e)); return; }
-  if ((e = esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT)) != ESP_OK) { ESP_LOGE(BT_TAG, "controleur : %s", esp_err_to_name(e)); return; }
+  if ((e = esp_bt_controller_init(&cfg)) != ESP_OK) { btNoter("controleur : %s", esp_err_to_name(e)); return; }
+  if ((e = esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT)) != ESP_OK) { btNoter("controleur : %s", esp_err_to_name(e)); return; }
   esp_bluedroid_config_t bcfg = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
-  if ((e = esp_bluedroid_init_with_cfg(&bcfg)) != ESP_OK) { ESP_LOGE(BT_TAG, "bluedroid : %s", esp_err_to_name(e)); return; }
-  if ((e = esp_bluedroid_enable()) != ESP_OK) { ESP_LOGE(BT_TAG, "bluedroid : %s", esp_err_to_name(e)); return; }
+  if ((e = esp_bluedroid_init_with_cfg(&bcfg)) != ESP_OK) { btNoter("bluedroid : %s", esp_err_to_name(e)); return; }
+  if ((e = esp_bluedroid_enable()) != ESP_OK) { btNoter("bluedroid : %s", esp_err_to_name(e)); return; }
   esp_bt_gap_register_callback(btGap);
   esp_bt_gap_set_device_name("Harmonie");
   esp_bt_cod_t cod = {};
@@ -195,16 +256,16 @@ static void harmonie_bt_demarrer() {
   esp_timer_create(&a, &btTimerVisible);
   esp_bt_hid_device_register_callback(btHid);
   esp_bt_hid_device_init();
-  ESP_LOGI(BT_TAG, "Bluetooth demarre");
+  btNoter("Bluetooth demarre");
 }
 
 /// Rend le hub visible pour un appairage depuis la console, pendant `secondes`.
 static void harmonie_bt_appairer(uint32_t secondes) {
-  if (!btPret) { ESP_LOGW(BT_TAG, "appairage : Bluetooth pas pret"); return; }
+  if (!btPret) { btNoter("appairage : Bluetooth pas pret"); return; }
   esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
   esp_timer_stop(btTimerVisible);
   esp_timer_start_once(btTimerVisible, static_cast<uint64_t>(secondes) * 1000000ULL);
-  ESP_LOGI(BT_TAG, "visible %u s : chercher « Harmonie » dans les reglages Bluetooth de la console",
+  btNoter("visible %u s : chercher « Harmonie » dans les reglages Bluetooth de la console",
            static_cast<unsigned>(secondes));
 }
 
@@ -213,10 +274,10 @@ static bool harmonie_bt_touche(const char *nom, uint32_t duree_ms) {
   const BtTouche *t = nullptr;
   for (const auto &x : BT_TOUCHES)
     if (strcmp(x.nom, nom) == 0) { t = &x; break; }
-  if (t == nullptr) { ESP_LOGW(BT_TAG, "touche inconnue : %s", nom); return false; }
+  if (t == nullptr) { btNoter("touche inconnue : %s", nom); return false; }
   if (!btConnecte) {
     if (btPret && btHoteConnu) esp_bt_hid_device_connect(btHote);   // la console dort peut-etre
-    ESP_LOGW(BT_TAG, "touche %s : console pas connectee%s", nom, btHoteConnu ? " (reconnexion lancee)" : "");
+    btNoter("touche %s : console pas connectee%s", nom, btHoteConnu ? " (reconnexion lancee)" : "");
     return false;
   }
   esp_timer_stop(btTimerRelache);
@@ -238,7 +299,7 @@ static void harmonie_bt_oublier() {
     for (int i = 0; i < n; ++i) esp_bt_gap_remove_bond_device(liste[i]);
   }
   btHoteConnu = false;
-  ESP_LOGI(BT_TAG, "console oubliee");
+  btNoter("console oubliee");
 }
 
 static bool harmonie_bt_connecte() { return btConnecte; }

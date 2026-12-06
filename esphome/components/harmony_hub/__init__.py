@@ -37,6 +37,7 @@ CONF_REMOTE_ID = "remote_id"
 CONF_EMAIL = "email"
 CONF_BLUETOOTH = "bluetooth"
 CONF_BT_CONNECTED = "bt_connected"
+CONF_BT_JOURNAL = "bt_journal"
 
 # Identite annoncee a la telecommande (getProvisionInfo) : elle doit etre celle que la
 # telecommande a deja enregistree, sinon elle efface ses donnees ou refuse la synchro radio.
@@ -58,6 +59,9 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_BLUETOOTH, default=False): cv.boolean,
         cv.Optional(CONF_BT_CONNECTED, default={"name": "Console Bluetooth connectée"}): binary_sensor.binary_sensor_schema(
             device_class="connectivity", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
+        ),
+        cv.Optional(CONF_BT_JOURNAL, default={"name": "Bluetooth (journal)"}): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:bluetooth"
         ),
         cv.Optional(CONF_CONNECTED, default={"name": "Télécommande connectée"}): binary_sensor.binary_sensor_schema(
             device_class="connectivity", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
@@ -128,6 +132,8 @@ async def to_code(config):
             add_idf_sdkconfig_option(k, v)
         sens = await binary_sensor.new_binary_sensor(config[CONF_BT_CONNECTED])
         cg.add(var.set_bt_connected_sensor(sens))
+        sens = await text_sensor.new_text_sensor(config[CONF_BT_JOURNAL])
+        cg.add(var.set_bt_journal_sensor(sens))
 
     if CONF_TRANSMITTER in config:
         tx = await cg.get_variable(config[CONF_TRANSMITTER])

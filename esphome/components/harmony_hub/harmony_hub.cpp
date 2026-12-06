@@ -477,6 +477,10 @@ void HarmonyHub::loop() {
   }
   if (bt_connected_ && (!bt_connected_->has_state() || bt_connected_->state != harmonie_bt_connecte()))
     bt_connected_->publish_state(harmonie_bt_connecte());
+  {
+    char t[112];
+    if (bt_journal_ && harmonie_bt_journal(bt_journal_vu_, t, sizeof(t))) bt_journal_->publish_state(t);
+  }
 #endif
   // Activite demandee par la telecommande (tache radio) -> capteur « Activite en cours ».
   // Le compteur est relu apres la copie : si la tache radio l'a change entre-temps, on

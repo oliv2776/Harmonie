@@ -480,3 +480,14 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - Risques à surveiller : le Bluetooth saute sur toute la bande 2,4 GHz comme le nRF24 — vérifier
   que la synchro radio et les touches de la télécommande restent fiables avec une console connectée.
 - Suite : Switch (manette Pro émulée), Wii (Wiimote, L2CAP brut).
+
+### v0.9.21 — premier essai sur le matériel (2026-12-06 soir)
+
+- PS4 : le hub apparaît **sans nom**, puis « ce périphérique Bluetooth n'est pas pris en charge ».
+- IR : plus aucun appareil ne réagit avec le Bluetooth actif. HA envoie bien (aucune erreur ;
+  « Code IR introuvable … Power » existait déjà avant). Mémoire OK : 141 Ko libres, bloc 110 Ko.
+- Hypothèse IR : `rmt_symbols` 64 par défaut → l'émetteur recharge la mémoire RMT par
+  interruption pendant l'envoi ; les interruptions du contrôleur Bluetooth la retardent →
+  signal déformé. Correctif : `rmt_symbols: 256` (le signal entier tient dans la RMT).
+- PS4 : capteur « Bluetooth (journal) » (liaison, PIN/SSP, appairage, ouverture HID, protocole)
+  pour voir où ça casse ; nom et classe (clavier) réécrits après l'enregistrement HID.

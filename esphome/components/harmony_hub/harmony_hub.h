@@ -52,6 +52,7 @@ class HarmonyHub : public Component {
   bool bt_touche(const std::string &nom, int duree_ms);
   void bt_oublier();
   void set_bt_connected_sensor(binary_sensor::BinarySensor *s) { bt_connected_ = s; }
+  void set_bt_journal_sensor(text_sensor::TextSensor *s) { bt_journal_ = s; }
 
   // appelees depuis la tache radio (via file d'attente, jamais directement)
   struct IrMsg {
@@ -65,6 +66,8 @@ class HarmonyHub : public Component {
   void send_ir_(const IrMsg &m);
   binary_sensor::BinarySensor *bt_connected_{nullptr};
   bool bt_demarre_{false};
+  text_sensor::TextSensor *bt_journal_{nullptr};
+  uint32_t bt_journal_vu_{0};
   uint8_t ce_pin_{4}, csn_pin_{5};
   remote_transmitter::RemoteTransmitterComponent *tx_{nullptr};
   bool forward_ir_{true};
