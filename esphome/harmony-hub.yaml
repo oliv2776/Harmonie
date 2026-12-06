@@ -88,6 +88,9 @@ external_components:
       url: https://github.com/oliv2776/Harmonie
       ref: main
       path: esphome/components
+    # sans refresh, ESPHome garde sa copie du composant un jour entier : un reflash juste
+    # après une mise à jour du dépôt reprendrait l'ancien code
+    refresh: 0s
     components: [harmony_hub]
   # Developpement local : remplacer le bloc ci-dessus par
   # - source: { type: local, path: components }
