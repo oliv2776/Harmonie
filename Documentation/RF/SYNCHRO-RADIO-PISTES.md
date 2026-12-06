@@ -454,3 +454,4 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
     - HA compare avec ce qu'il avait envoyé (appliquer), via lot.integrer_activites : l'ordre et la page Favoris vont dans la config ; l'entrée, l'écran de démarrage et l'image intégrée vont dans le lot de base, enregistré.
     - lot.integrer_favoris : ordre et retraits (ContentUser), noms (ContentDevice).
   - RAM du hub : 65,6 %. Rien de vérifié sur le matériel.
+- v0.9.18 vérifiée le 2026-12-06 : le bouton Aide fonctionne (codes rejoués, questions affichées).
