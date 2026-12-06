@@ -341,3 +341,7 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Applis de l'Apple TV : la commande « App : <nom> » appelle media_player.select_source. La liste vient de source_list.
     - Utilisable dans une séquence, sur une touche d'écran ou sur une touche physique.
   - Nouveau websocket harmonie/infos_lot, en lecture seule : séquence et écran de chaque activité du lot, entrées des appareils, applis de l'Apple TV.
+- v0.9.2 : mise en page du panneau.
+  - Séquence, touches d'écran et touches physiques sont présentées en grilles : libellé, appareil, commande, boutons.
+  - Corrigé : la classe .kc existait déjà (max-width 150 px), et la règle .favs li centrait le contenu. Les nouvelles sections utilisent .bloc / .lst / .grow / .kg.
+  - Vérifié sur un aperçu Chrome sans interface, avec un faux `hass`.

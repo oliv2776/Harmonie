@@ -383,13 +383,13 @@ class HarmoniePanel extends HTMLElement {
     const note = h("p", { class: "mut" }, "Les touches affichées sur l'écran de la télécommande pendant l'activité. Une modification demande une synchronisation.");
     if (!Array.isArray(a.screen)) {
       const auto = orig ? orig : [];
-      return h("div", { class: "favs" }, note,
+      return h("div", { class: "bloc" }, note,
         orig ? h("ol", { class: "mut" }, ...(auto.length ? auto.map(b => h("li", {}, b.label + " (" + nomDev(b.device) + " → " + b.command + ")")) : [h("li", {}, "(aucune)")]))
              : h("p", { class: "mut" }, "Générées automatiquement à partir des appareils Home Assistant de la séquence."),
         h("button", { class: "sec", disabled: orig && !this._lotInfo, onclick: () => { a.screen = auto.map(b => ({ label: b.label, device: b.device, command: b.command })); this._save(); } }, "Personnaliser les touches d'écran"));
     }
     const lignes = a.screen.map((b, i) => {
-      const lab = h("input", { value: b.label || "", maxlength: 24, placeholder: "Libellé", "aria-label": "Libellé", style: "width:120px" });
+      const lab = h("input", { value: b.label || "", maxlength: 24, placeholder: "Libellé", "aria-label": "Libellé" });
       lab.addEventListener("change", () => { b.label = lab.value.trim(); this._save(); });
       const sel = h("select", { "aria-label": "Appareil" }, ...devs.map(d => h("option", { value: d.id }, d.name)));
       sel.value = b.device;
@@ -398,11 +398,12 @@ class HarmoniePanel extends HTMLElement {
       const cmd = h("input", { value: b.command || "", maxlength: 80, list: lid, "aria-label": "Commande" });
       cmd.addEventListener("change", () => { b.command = cmd.value.trim(); if (!b.label) b.label = b.command.replace(/^App : /, ""); this._save(); });
       const mv = dx => { const j = i + dx; if (j < 0 || j >= a.screen.length) return; [a.screen[i], a.screen[j]] = [a.screen[j], a.screen[i]]; this._save(); };
-      return h("li", { class: "inl" }, lab, sel, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n }))),
-        h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
-        h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.screen.splice(i, 1); this._save(); } }, "✕"));
+      return h("li", { class: "grow r-ecran" }, lab, sel, h("div", {}, cmd, h("datalist", { id: lid }, ...this._cmdNames(d).map(n => h("option", { value: n })))),
+        h("div", { class: "btns" }, h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
+          h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.screen.splice(i, 1); this._save(); } }, "✕")));
     });
-    return h("div", { class: "favs" }, note, h("ol", { class: "favs" }, ...lignes),
+    const tete = a.screen.length ? h("div", { class: "grow r-ecran mut" }, h("span", {}, "Libellé"), h("span", {}, "Appareil"), h("span", {}, "Commande"), h("span", {})) : null;
+    return h("div", { class: "bloc" }, note, tete, h("ol", { class: "lst" }, ...lignes),
       h("div", { class: "inl" },
         a.screen.length < 30 ? h("button", { class: "sec", onclick: () => { const d = devs[0]; if (!d) return; const c = this._cmdNames(d)[0] || ""; a.screen.push({ label: c, device: d.id, command: c }); this._save(); } }, "Ajouter une touche d'écran") : null,
         h("button", { class: "sec", onclick: () => { delete a.screen; this._save(); } }, "Revenir aux touches d'origine")));
@@ -426,26 +427,27 @@ class HarmoniePanel extends HTMLElement {
         this._save();
       });
       if (cmd) cmd.addEventListener("change", () => { keys[k][g].command = cmd.value.trim(); this._save(); });
-      return h("div", { class: "inl" }, h("span", { class: "stp" }, GESTES.find(x => x[0] === g)[1]), sel, cmd, dl);
+      return h("div", { class: "grow kg" }, h("span", {}, GESTES.find(x => x[0] === g)[1]), sel, cmd ? h("div", {}, cmd, dl) : h("span", {}));
     };
     const lignes = Object.keys(keys).map(k => {
       const cb = h("input", { type: "checkbox", "aria-label": "Double et triple clic : " + nom(k) });
       cb.checked = !!keys[k].multi;
       cb.addEventListener("change", () => { keys[k].multi = cb.checked; if (!cb.checked) { delete keys[k].double; delete keys[k].triple; } this._save(); });
-      return h("li", { class: "set" },
-        h("div", { class: "inl" }, h("strong", {}, nom(k)),
-          h("label", { class: "inl" }, cb, h("span", {}, "Double / triple clic")),
+      return h("li", { class: "kcard" },
+        h("div", { class: "khead" }, h("strong", {}, nom(k)),
+          h("label", { class: "chk" }, cb, h("span", {}, "Double / triple clic")),
           h("button", { class: "x", "aria-label": "Retirer la touche", onclick: () => { delete keys[k]; this._save(); } }, "✕")),
         ...GESTES.filter(([g]) => keys[k].multi || (g !== "double" && g !== "triple")).map(([g]) => action(k, g)));
     });
     const add = h("select", { "aria-label": "Régler une touche" }, h("option", { value: "" }, "Régler une touche…"),
       ...TOUCHES.filter(t => !keys[t[0]]).map(t => h("option", { value: t[0] }, t[1])));
     add.addEventListener("change", () => { if (add.value) { keys[add.value] = { multi: false }; this._save(); } });
-    return h("div", { class: "favs" },
-      h("p", { class: "mut" }, "Jouées par Home Assistant : pas besoin de synchroniser. « Par défaut » garde le comportement de la télécommande "
-        + "(appui long de l'Apple TV, répétition des flèches et du volume). Le double / triple clic retarde l'appui bref de 0,3 s sur cette touche. "
-        + "Chaque geste déclenche aussi l'événement harmonie_geste (touche, clics, long) pour vos automatisations."),
-      h("ul", { class: "favs" }, ...lignes), add);
+    return h("div", { class: "bloc" },
+      h("details", { class: "aide" }, h("summary", {}, "Pas besoin de synchroniser. En savoir plus…"),
+        h("p", {}, "« Par défaut » garde le comportement de la télécommande (appui long de l'Apple TV, répétition des flèches et du volume). "
+          + "Le double / triple clic retarde l'appui bref de 0,3 s sur cette touche. "
+          + "Chaque geste déclenche aussi l'événement harmonie_geste (touche, clics, long) pour vos automatisations.")),
+      h("ul", { class: "lst" }, ...lignes), add);
   }
   _actEditor(a) {
     const name = h("input", { value: a.name, "aria-label": "Nom de l'activité", maxlength: 80 });
@@ -464,10 +466,14 @@ class HarmoniePanel extends HTMLElement {
       const del = h("input", { type: "number", min: 0, max: 30, step: 0.5, value: s.delay ? s.delay / 1000 : "", placeholder: "0", "aria-label": "Attente après l'étape (s)", style: "width:64px" });
       del.addEventListener("change", () => { const v = Math.round(parseFloat(del.value || "0") * 1000); if (v > 0) s.delay = Math.min(v, 30000); else delete s.delay; this._save(); });
       const mv = (dx) => { const j = i + dx; if (j < 0 || j >= a.steps.length) return; [a.steps[i], a.steps[j]] = [a.steps[j], a.steps[i]]; this._save(); };
-      return h("li", {}, h("span", { class: "stp" }, d ? d.name : "(appareil supprimé)"), cmd, dl, h("span", { class: "mut" }, "puis attendre"), del, h("span", { class: "mut" }, "s"),
-        h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
-        h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.steps.splice(i, 1); this._save(); } }, "✕"), this._lightCtl(d, s.command, s, () => this._save()));
+      const lc = this._lightCtl(d, s.command, s, () => this._save());
+      if (lc) lc.classList.add("full");
+      return h("li", { class: "grow r-etape" }, h("strong", { class: "stp" }, d ? d.name : "(appareil supprimé)"), h("div", {}, cmd, dl),
+        h("div", { class: "att" }, "puis attendre", del, "s"),
+        h("div", { class: "btns" }, h("button", { class: "x", "aria-label": "Monter", onclick: () => mv(-1) }, "↑"), h("button", { class: "x", "aria-label": "Descendre", onclick: () => mv(1) }, "↓"),
+          h("button", { class: "x", "aria-label": "Retirer", onclick: () => { a.steps.splice(i, 1); this._save(); } }, "✕")), lc);
     }));
+    steps.className = "lst";
     const pick = h("select", { "aria-label": "Ajouter une étape" }, h("option", { value: "" }, "Ajouter une étape (appareil)…"),
       ...this._cfg.devices.map(d => h("option", { value: d.id }, d.name)));
     pick.addEventListener("change", () => { if (pick.value) { const d = this._cfg.devices.find(x => x.id === pick.value), pw = d.power || {}; a.steps.push({ device: pick.value, command: estLot(d) ? "Allumer" : (pw.type === "discrete" && pw.on && pw.on[0]) || (pw.toggle && pw.toggle[0]) || "Power" }); this._save(); } });
@@ -882,6 +888,23 @@ const MAX_WP = 6;
 const PRESETS = [["Crépuscule", ["#1F2A44", "#5B3F8C", "#E0735A"]], ["Océan", ["#0B3C5D", "#1D7A8C", "#8FD3C8"]], ["Forêt", ["#0F2A1D", "#2E6B4A", "#A8C686"]],
   ["Braise", ["#2B0F14", "#8C2F39", "#F2A65A"]], ["Nuit", ["#06080F", "#141B33", "#2A3A6B"]], ["Aube", ["#2D3561", "#C05C7E", "#F3826F"]]];
 const CSS = `
+.bloc{display:flex;flex-direction:column;gap:10px}
+.lst{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
+.lst>li.grow,div.grow{display:grid;gap:8px;align-items:center}
+.grow>*{min-width:0}.grow input,.grow select{width:100%;flex:none;box-sizing:border-box;min-width:0}
+.r-ecran{grid-template-columns:minmax(80px,1fr) minmax(110px,1fr) minmax(150px,1.6fr) max-content}
+.r-etape{grid-template-columns:minmax(100px,1fr) minmax(150px,1.6fr) max-content max-content}
+.r-etape>.full{grid-column:1/-1}
+.kg{grid-template-columns:96px minmax(120px,1fr) minmax(120px,1fr)}
+.kg>span,.att{font-size:13px;color:var(--secondary-text-color)}
+.att{display:flex;align-items:center;gap:6px;white-space:nowrap}.att input{width:64px!important;flex:none}
+.btns{display:flex}
+.lst>li.kcard{align-items:stretch}.kcard>div.grow{width:100%}.kcard{border:1px solid var(--divider-color);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.khead{display:flex;align-items:center;gap:12px}.khead strong{flex:1;font-size:15px}
+label.chk{flex-direction:row!important;flex:none!important;min-width:0!important}.chk{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--secondary-text-color);cursor:pointer;white-space:nowrap}
+.chk input{width:18px;height:18px;flex:none;margin:0}
+.aide{font-size:13px;color:var(--secondary-text-color);margin:0}.aide summary{cursor:pointer}
+@media (max-width:640px){.r-ecran,.r-etape,.kg{grid-template-columns:1fr 1fr}.kg>span{grid-column:1/-1}}
 :host{display:block;padding:24px 32px;font-family:Inter,system-ui,sans-serif;color:var(--primary-text-color);background:var(--primary-background-color);min-height:100%;box-sizing:border-box}
 header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}h1{margin:0;font-size:26px}
 .right{display:flex;gap:12px;align-items:center}.warn{font-size:13px;background:#FFF7ED;color:#7A3E06;border:1px solid #F3D9AE;border-radius:99px;padding:6px 12px}
