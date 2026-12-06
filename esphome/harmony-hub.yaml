@@ -114,3 +114,16 @@ number:
 button:
   - platform: restart
     name: "Redémarrer le hub"
+
+# Mémoire du hub, vue dans Home Assistant (avant d'ajouter des fonctions lourdes)
+debug:
+  update_interval: 60s
+
+sensor:
+  - platform: debug
+    free:
+      name: "Mémoire libre"
+      entity_category: diagnostic
+    block:
+      name: "Plus grand bloc libre"
+      entity_category: diagnostic

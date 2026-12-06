@@ -181,35 +181,36 @@ static void harmony_on_brut(const uint8_t *d, size_t n) {
 // (ordre, icone, ecran de demarrage, entree) dans le grand tampon, favoris (ContentUser
 // « user », ContentDevice) dans deux petits : elle les envoie a la suite. DeviceList et MapList
 // (65 a 80 Ko) ne tiennent pas : signales seulement.
-static char g_reglages[12288];
-static char g_reglages_nom[24];
-static volatile bool g_reglages_pret = false;
+// Copies allouees a la reception et liberees apres l'envoi : ces modifications sont rares,
+// inutile de garder 16 Ko reserves en permanence. Trois places (Settings ou ActivityList, puis
+// les deux ressources de favoris envoyees a la suite).
+static constexpr size_t PUT_MAX = 12288;
+struct PutEnAttente { char nom[24]; char *json; };
+static PutEnAttente g_puts[3];
 static portMUX_TYPE g_reglages_mux = portMUX_INITIALIZER_UNLOCKED;
-struct PutPetit { char nom[24]; char json[2048]; volatile bool pret; };
-static PutPetit g_petits[2];
 static void harmony_on_put(const char *nom, const uint8_t *json, size_t n) {
-  const bool grand = strcmp(nom, "Settings") == 0 || strcmp(nom, "ActivityList") == 0;
-  if (grand && n < sizeof(g_reglages)) {
-    portENTER_CRITICAL(&g_reglages_mux);
-    memcpy(g_reglages, json, n);
-    g_reglages[n] = '\0';
-    snprintf(g_reglages_nom, sizeof(g_reglages_nom), "%s", nom);
-    g_reglages_pret = true;
-    portEXIT_CRITICAL(&g_reglages_mux);
+  if (n >= PUT_MAX) {
+    ESP_LOGW(TAG, "Modification de %s sur la telecommande trop longue (%u octets) : non transmise",
+             nom, static_cast<unsigned>(n));
     return;
   }
-  if (!grand && n < sizeof(g_petits[0].json)) {
-    portENTER_CRITICAL(&g_reglages_mux);
-    PutPetit &p = !g_petits[0].pret ? g_petits[0] : g_petits[1];
-    memcpy(p.json, json, n);
-    p.json[n] = '\0';
-    snprintf(p.nom, sizeof(p.nom), "%s", nom);
-    p.pret = true;
-    portEXIT_CRITICAL(&g_reglages_mux);
+  char *copie = static_cast<char *>(malloc(n + 1));
+  if (copie == nullptr) {
+    ESP_LOGW(TAG, "Modification de %s : memoire insuffisante (%u octets)", nom, static_cast<unsigned>(n));
     return;
   }
-  ESP_LOGW(TAG, "Modification de %s sur la telecommande trop longue (%u octets) : non transmise",
-           nom, static_cast<unsigned>(n));
+  memcpy(copie, json, n);
+  copie[n] = '\0';
+  char *remplace = nullptr;
+  portENTER_CRITICAL(&g_reglages_mux);
+  int k = 0;
+  while (k < 3 && g_puts[k].json != nullptr && strcmp(g_puts[k].nom, nom) != 0) ++k;
+  if (k == 3) k = 0;                                   // file pleine : la plus ancienne cede
+  remplace = g_puts[k].json;                          // meme ressource : la derniere l'emporte
+  g_puts[k].json = copie;
+  snprintf(g_puts[k].nom, sizeof(g_puts[k].nom), "%s", nom);
+  portEXIT_CRITICAL(&g_reglages_mux);
+  free(remplace);
 }
 
 // Fuseau d'ESPHome (composant time, fourni par Home Assistant) remis en texte POSIX pour
@@ -464,31 +465,36 @@ void HarmonyHub::loop() {
     }
   }
   for (int k = 0; k < 3; ++k) {
-    volatile bool &pret = k == 0 ? g_reglages_pret : g_petits[k - 1].pret;
-    if (!pret) continue;
+    if (g_puts[k].json == nullptr) continue;
 #ifdef USE_API_HOMEASSISTANT_SERVICES
     if (!esphome::api::global_api_server || !esphome::api::global_api_server->is_connected()) break;
-    static std::string copie, nom;
+    char *brut;
+    std::string nom;
     portENTER_CRITICAL(&g_reglages_mux);
-    copie.assign(k == 0 ? g_reglages : g_petits[k - 1].json);
-    nom.assign(k == 0 ? g_reglages_nom : g_petits[k - 1].nom);
-    pret = false;
+    brut = g_puts[k].json;
+    g_puts[k].json = nullptr;
+    nom.assign(g_puts[k].nom);
     portEXIT_CRITICAL(&g_reglages_mux);
     ESP_LOGI(TAG, "Modification %s de la telecommande transmise a Home Assistant (%u octets)",
-             nom.c_str(), static_cast<unsigned>(copie.size()));
+             nom.c_str(), static_cast<unsigned>(strlen(brut)));
     esphome::api::HomeassistantActionRequest req;
     req.service = esphome::ProgmemStringRef(esphome::StringRef("esphome.harmonie_reglages"));
     req.is_event = true;
     req.data.init(2);
     auto &kv = req.data.emplace_back();
     kv.key = esphome::ProgmemStringRef(esphome::StringRef("json"));
-    kv.value = esphome::ProgmemStringRef(esphome::StringRef(copie));
+    kv.value = esphome::ProgmemStringRef(esphome::StringRef(brut));
     auto &kn = req.data.emplace_back();
     kn.key = esphome::ProgmemStringRef(esphome::StringRef("nom"));
     kn.value = esphome::ProgmemStringRef(esphome::StringRef(nom));
-    esphome::api::global_api_server->send_homeassistant_action(req);
+    esphome::api::global_api_server->send_homeassistant_action(req);   // encode tout de suite
+    free(brut);
 #else
-    pret = false;
+    portENTER_CRITICAL(&g_reglages_mux);
+    char *brut = g_puts[k].json;
+    g_puts[k].json = nullptr;
+    portEXIT_CRITICAL(&g_reglages_mux);
+    free(brut);
 #endif
   }
   CmdMsg c;

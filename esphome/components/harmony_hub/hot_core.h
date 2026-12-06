@@ -363,12 +363,17 @@ static uint32_t hotProgresVu = 0, hotProgresDernier = 0;
 
 /// Ids des appareils (Roles[].DeviceId-) de l'activite `id`, lus dans l'ActivityList que le hub
 /// sert a la telecommande (deflate brut en memoire, decompresse le temps de la lecture).
+// Decompresseur zlib unique (~11 Ko) : statique, car sur la pile il la ferait deborder.
+// Partage entre la reception (hotTraiterObjet) et la lecture de l'ActivityList
+// (hotAppareilsActivite) : meme tache radio, et chaque usage finit avant que l'autre commence.
+static tinfl_decompressor hotDec;
+
 static uint8_t hotAppareilsActivite(const char *id, uint32_t *out, uint8_t cap) {
   const ResEntry *r = resTrouver("ActivityList");
   if (r == nullptr || !r->pret || r->rawLen == 0) return 0;
   uint8_t *j = static_cast<uint8_t *>(malloc(r->rawLen + 1));
   if (j == nullptr) return 0;
-  static tinfl_decompressor dec;
+  tinfl_decompressor &dec = hotDec;
   tinfl_init(&dec);
   size_t entree = r->defLen, n = r->rawLen;
   // flux deflate non final (vide avec Z_SYNC_FLUSH) : NEEDS_MORE_INPUT une fois tout sorti
@@ -581,9 +586,9 @@ static void hotTraiterObjet() {
     hotEmettreCharge(type, compteur, rep, nj + 1);
     return;
   }
-  // decompresseur statique : tinfl_decompress_mem_to_mem le placerait sur la
+  // decompresseur statique partage (hotDec) : tinfl_decompress_mem_to_mem le placerait sur la
   // pile (~11 Ko) et ferait deborder la pile de loopTask (8 Ko)
-  static tinfl_decompressor dec;
+  tinfl_decompressor &dec = hotDec;
   tinfl_init(&dec);
   size_t entree = lg, n = sizeof(hotJson) - 1;
   const tinfl_status st = tinfl_decompress(&dec, hotBuf + i, &entree, hotJson, hotJson, &n,

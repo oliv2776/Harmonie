@@ -455,3 +455,8 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
     - lot.integrer_favoris : ordre et retraits (ContentUser), noms (ContentDevice).
   - RAM du hub : 65,6 %. Rien de vérifié sur le matériel.
 - v0.9.18 vérifiée le 2026-12-06 : le bouton Aide fonctionne (codes rejoués, questions affichées).
+- v0.9.19 (reflash) : RAM statique du hub de 65,6 % à 50,5 % (−27 Ko).
+  - Un seul décompresseur tinfl (hotDec, 11 Ko), partagé par hotTraiterObjet et hotAppareilsActivite : même tâche radio, usages successifs.
+  - Les modifications venues de la télécommande (put) sont copiées dans le tas à la réception et libérées après l'envoi à HA (3 places), au lieu de 16 Ko statiques.
+  - Capteurs ESPHome debug ajoutés : « Mémoire libre » et « Plus grand bloc libre ». C'est la mesure qui décidera du Bluetooth.
+  - À vérifier : un changement de réglage sur la télécommande remonte toujours dans HA.
