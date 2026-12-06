@@ -29,6 +29,14 @@ const BOOLS = { TwelveHourClock: "Horloge 12 heures", IsWiFiEnabled: "Wi-Fi", Sc
 const NUMS = { ScreenBrightness: "Luminosité de l'écran", KeyBrightness: "Luminosité des touches",
   ScreenTimeout: "Délai d'extinction de l'écran", HapticEffect: "Effet haptique",
   ActivityPressDuration: "Durée d'appui pour lancer une activité" };
+// touches physiques réglables par activité (noms Harmony → libellés)
+const TOUCHES = [["Select", "OK"], ["Menu", "Menu"], ["Home", "Accueil"], ["Exit", "Sortie"], ["Info", "Info"], ["Guide", "Guide"],
+  ["DirectionUp", "Haut"], ["DirectionDown", "Bas"], ["DirectionLeft", "Gauche"], ["DirectionRight", "Droite"],
+  ["VolumeUp", "Volume +"], ["VolumeDown", "Volume −"], ["VolumeMute", "Muet"], ["ChannelUp", "Chaîne +"], ["ChannelDown", "Chaîne −"],
+  ["PrevChannel", "Chaîne précédente"], ["Play", "Lecture"], ["Pause", "Pause"], ["Stop", "Stop"], ["Rewind", "Retour rapide"],
+  ["FastForward", "Avance rapide"], ["Record", "Enregistrer"], ["DVR", "DVR"], ["Favorites", "Favoris"],
+  ["Red", "Rouge"], ["Green", "Vert"], ["Yellow", "Jaune"], ["Blue", "Bleu"]];
+const GESTES = [["short", "Appui bref"], ["long", "Appui long"], ["double", "Double clic"], ["triple", "Triple clic"]];
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 function h(tag, attrs = {}, ...kids) {
@@ -357,6 +365,46 @@ class HarmoniePanel extends HTMLElement {
     if (i < 0 || j < 0 || j >= l.length) return;
     [l[i], l[j]] = [l[j], l[i]]; this._save();
   }
+  _keysEditor(a) {
+    const keys = a.keys = (a.keys && typeof a.keys === "object") ? a.keys : {};
+    const nom = k => (TOUCHES.find(t => t[0] === k) || [k, k])[1];
+    const action = (k, g) => {
+      const cur = keys[k][g], devs = this._cfg.devices;
+      const sel = h("select", { "aria-label": nom(k) + " : " + g }, h("option", { value: "" }, "Par défaut"),
+        h("option", { value: "__event" }, "Rien (événement seulement)"), ...devs.map(d => h("option", { value: d.id }, d.name)));
+      sel.value = !cur ? "" : cur.event ? "__event" : cur.device;
+      const d = cur && cur.device ? devs.find(x => x.id === cur.device) : null;
+      const lid = "kc-" + k + "-" + g;
+      const cmd = d ? h("input", { value: cur.command || "", "aria-label": "Commande", maxlength: 80, list: lid, placeholder: "Commande" }) : null;
+      const dl = d ? h("datalist", { id: lid }, ...d.commands.map(c => h("option", { value: c.name }))) : null;
+      sel.addEventListener("change", () => {
+        if (!sel.value) delete keys[k][g];
+        else if (sel.value === "__event") keys[k][g] = { event: true };
+        else { const nd = devs.find(x => x.id === sel.value); keys[k][g] = { device: sel.value, command: (nd && nd.commands[0] && nd.commands[0].name) || "" }; }
+        this._save();
+      });
+      if (cmd) cmd.addEventListener("change", () => { keys[k][g].command = cmd.value.trim(); this._save(); });
+      return h("div", { class: "inl" }, h("span", { class: "stp" }, GESTES.find(x => x[0] === g)[1]), sel, cmd, dl);
+    };
+    const lignes = Object.keys(keys).map(k => {
+      const cb = h("input", { type: "checkbox", "aria-label": "Double et triple clic : " + nom(k) });
+      cb.checked = !!keys[k].multi;
+      cb.addEventListener("change", () => { keys[k].multi = cb.checked; if (!cb.checked) { delete keys[k].double; delete keys[k].triple; } this._save(); });
+      return h("li", { class: "set" },
+        h("div", { class: "inl" }, h("strong", {}, nom(k)),
+          h("label", { class: "inl" }, cb, h("span", {}, "Double / triple clic")),
+          h("button", { class: "x", "aria-label": "Retirer la touche", onclick: () => { delete keys[k]; this._save(); } }, "✕")),
+        ...GESTES.filter(([g]) => keys[k].multi || (g !== "double" && g !== "triple")).map(([g]) => action(k, g)));
+    });
+    const add = h("select", { "aria-label": "Régler une touche" }, h("option", { value: "" }, "Régler une touche…"),
+      ...TOUCHES.filter(t => !keys[t[0]]).map(t => h("option", { value: t[0] }, t[1])));
+    add.addEventListener("change", () => { if (add.value) { keys[add.value] = { multi: false }; this._save(); } });
+    return h("div", { class: "favs" },
+      h("p", { class: "mut" }, "Jouées par Home Assistant : pas besoin de synchroniser. « Par défaut » garde le comportement de la télécommande "
+        + "(appui long de l'Apple TV, répétition des flèches et du volume). Le double / triple clic retarde l'appui bref de 0,3 s sur cette touche. "
+        + "Chaque geste déclenche aussi l'événement harmonie_geste (touche, clics, long) pour vos automatisations."),
+      h("ul", { class: "favs" }, ...lignes), add);
+  }
   _actEditor(a) {
     const name = h("input", { value: a.name, "aria-label": "Nom de l'activité", maxlength: 80 });
     name.addEventListener("change", () => { a.name = name.value; this._save(); });
@@ -389,6 +437,7 @@ class HarmoniePanel extends HTMLElement {
     const rm = a.image ? h("button", { class: "sec", onclick: () => { delete a.image; this._save(); } }, "Retirer l'image") : null;
     return h("section", { class: "card wide" }, h("label", {}, "Nom", name), h("div", { class: "inl" }, this._actIcon(a, 56), chg, up, rm, fimg), this._pickIcon ? this._iconGrid(a.icon, g => { a.icon = g; delete a.image; this._pickIcon = false; this._save(); }) : null,
       h("h3", {}, "Séquence d'allumage"), steps, pick,
+      h("h3", {}, "Touches physiques"), this._keysEditor(a),
       h("h3", {}, "Chaînes favorites"), this._favEditor(a.favorites = a.favorites || [], () => this._save()),
       h("h3", {}, "Changement d'activité"),
       h("label", { class: "inl" }, (() => { const cb = h("input", { type: "checkbox", "aria-label": "Laisser allumé" });

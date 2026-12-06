@@ -32,34 +32,84 @@ from test_lot import exemple, trouver  # noqa: E402
 
 
 class Tests(unittest.TestCase):
-    def test_touche_maintenue_repetee_jusqu_au_relache(self):
+    def _gestes(self, scenario, plan):
+        """Joue `scenario` [(délai avant, type)] sur la touche « K » ; rend (actions, événements)."""
         import asyncio
+        g = sys.modules["harmonie.gestes"]
+        actions, evts = [], []
+
+        async def run():
+            async def lancer(a):
+                actions.append(a)
+            m = g.Gestes(asyncio.ensure_future, lancer, evts.append)
+            for attente, t in scenario:
+                await asyncio.sleep(attente)
+                m.touche("K", t, plan)
+            await asyncio.sleep(0.5)
+        asyncio.run(run())
+        return actions, [(e["clics"], e["long"]) for e in evts]
+
+    def test_geste_bref_sans_attente(self):
+        a, e = self._gestes([(0, "press"), (0.1, "release")], {"court": "c"})
+        self.assertEqual((a, e), (["c"], [(1, False)]))
+
+    def test_geste_maintenu_repete(self):
+        a, e = self._gestes([(0, "press"), (1.25, "release")], {"court": "c", "repeter": True})
+        self.assertTrue(5 <= len(a) <= 7, a)                  # tout de suite, puis 0,5 s + 0,15 s
+        self.assertEqual(e, [(1, True)])
+
+    def test_geste_long(self):
+        a, e = self._gestes([(0, "press"), (0.8, "release")], {"court": "c", "long": "L"})
+        self.assertEqual((a, e), (["L"], [(1, True)]))
+        a, e = self._gestes([(0, "press"), (0.2, "release")], {"court": "c", "long": "L"})
+        self.assertEqual((a, e), (["c"], [(1, False)]))       # bref : parti au relâché
+
+    def test_geste_double_et_triple(self):
+        plan = {"court": "c", "multi": True, "double": "D", "triple": "T"}
+        clic = [(0, "press"), (0.08, "release")]
+        a, e = self._gestes(clic + [(0.15, "press"), (0.08, "release")], plan)
+        self.assertEqual((a, e), (["D"], [(2, False)]))
+        a, e = self._gestes(clic + [(0.15, "press"), (0.08, "release")] * 2, plan)
+        self.assertEqual((a, e), (["T"], [(3, False)]))
+        a, e = self._gestes(clic, plan)
+        self.assertEqual((a, e), (["c"], [(1, False)]))       # simple clic après 0,3 s
+        a, e = self._gestes(clic + [(0.15, "press"), (0.08, "release")], {"court": "c", "multi": True})
+        self.assertEqual(a, ["c", "c"])                       # pas d'action double : deux appuis
+
+    def test_plan_touche_defaut_et_panneau(self):
         act = sys.modules["harmonie.activites"]
+        lot_ = {"responses": [
+            {"uri": "x/DeviceList", "resource": {"DevicesWithFeatures": [
+                {"Device": {"Id-": 7, "Name": "Apple TV", "Manufacturer": "Apple", "ModelNumber": "Apple TV"},
+                 "Commands": [{"Name": n, "KeyCode": "G:x:(0x1)():1"} for n in ("Select", "Menu", "DirectionUp")]}]}},
+            {"uri": "x/MapList", "resource": {"ButtonMaps": [{"__type": "ActivityButtonMap", "ActivityId-": 10, "Buttons": [
+                {"ButtonKey": k, "ButtonAction": {"CommandName": k, "DeviceId-": 7}} for k in ("Select", "Menu", "DirectionUp")]}]}}]}
+        a = act.Activites.__new__(act.Activites)
+        a._lot, a._courante, a._ids = (lambda: lot_), "10", (lambda: {"10": "a10"})
+        a._apple_tv = lambda domaine="remote": "remote.atv"
+        cfg = {"devices": [{"id": "d7", "origin_id": 7, "name": "Apple TV"}], "activities": [{"id": "a10", "name": "TV", "keys": {
+            "Menu": {"multi": True, "double": {"device": "d7", "command": "Home"}, "triple": {"event": True}}}}]}
+        a._config = lambda: cfg
+        p = a._plan_touche("Select")
+        self.assertEqual((p["court"], p["long"], p["repeter"], p["multi"]),
+                         (("lot", 7, "Select", {}), ("lot", 7, "Select", {"hold_secs": 1}), False, False))
+        p = a._plan_touche("DirectionUp")
+        self.assertEqual((p["long"], p["repeter"]), (None, True))
+        p = a._plan_touche("Menu")
+        self.assertEqual((p["multi"], p["double"], p["triple"]), (True, ("lot", 7, "Home", {}), act.RIEN))
+        self.assertEqual(p["court"], ("lot", 7, "Menu", {}))
 
-        async def scenario(duree):
-            envois = []
-            a = act.Activites.__new__(act.Activites)
-            a.hass = types.SimpleNamespace(loop=asyncio.get_running_loop(),
-                                           async_create_task=asyncio.ensure_future)
-
-            async def jouer(etapes, sequence=True):
-                envois.append(etapes[0])
-            a._jouer_ir = jouer
-            cible = (5, "DirectionRight")
-            self.assertFalse(a._touche_repetee(cible, "DirectionRight", "control.button?press"))
-            a._relaches_vus = True
-            self.assertFalse(a._touche_repetee(cible, "Select", "control.button?press"))
-            self.assertTrue(a._touche_repetee(cible, "DirectionRight", "control.button?press"))
-            await asyncio.sleep(duree)
-            self.assertTrue(a._touche_repetee(cible, "DirectionRight", "control.button?release"))
-            n = len(envois)
-            await asyncio.sleep(0.4)
-            self.assertEqual(len(envois), n)                  # plus rien après le relâché
-            return n
-
-        self.assertEqual(asyncio.run(scenario(0.2)), 1)       # appui bref : un envoi
-        n = asyncio.run(scenario(1.25))                       # 0,5 s puis toutes les 0,15 s
-        self.assertTrue(5 <= n <= 7, n)
+    def test_touches_physiques_validees(self):
+        cfg = harmonie._clean({"devices": [{"id": "d1", "name": "Apple TV"}], "activities": [{
+            "id": "a1", "name": "TV", "keys": {
+                "Menu": {"multi": True, "short": {"device": "d1", "command": "Menu"},
+                         "double": {"device": "d1", "command": "Home"}, "triple": {"event": True},
+                         "long": {"device": "inconnu", "command": "x"}},
+                "Select": {}, "mauvais nom!": {"multi": True}}}]})
+        self.assertEqual(cfg["activities"][0]["keys"], {
+            "Menu": {"multi": True, "short": {"device": "d1", "command": "Menu"},
+                     "double": {"device": "d1", "command": "Home"}, "triple": {"event": True}},
+            "Select": {"multi": False}})
 
     def test_aller_retour_a_travers_la_validation(self):
         l = exemple()

@@ -75,6 +75,26 @@ def _light_data(d):
 MAX_FAVORITES = 50
 
 
+def _touches(v, ids: set) -> dict:
+    """Réglages des touches physiques d'une activité : {touche: {"multi", "short", "long",
+    "double", "triple"}}. Action : {"event": true} ou {"device", "command"}."""
+    out = {}
+    if not isinstance(v, dict):
+        return out
+    for k, c in list(v.items())[:40]:
+        if not (isinstance(k, str) and re.fullmatch(r"[A-Za-z]{2,24}", k) and isinstance(c, dict)):
+            continue
+        e = {"multi": c.get("multi") is True}
+        for g in ("short", "long", "double", "triple"):
+            a = c.get(g)
+            if isinstance(a, dict) and a.get("event") is True:
+                e[g] = {"event": True}
+            elif isinstance(a, dict) and _txt(a.get("device")) in ids and _txt(a.get("command")):
+                e[g] = {"device": _txt(a["device"]), "command": _txt(a["command"])}
+        out[k] = e           # sans action : touche ajoutée au panneau, comportement par défaut
+    return out
+
+
 def _clean(cfg: dict) -> dict:
     """Ne garde que les champs connus, bornés : la configuration vient du navigateur."""
     devices = []
@@ -120,7 +140,8 @@ def _clean(cfg: dict) -> dict:
                          "type": typ if typ in ACTIVITY_TYPES else 5, "steps": steps, "roles": roles,
                          "icon": a["icon"] if isinstance(a.get("icon"), str) and GUID.match(a["icon"]) else "",
                          # appareils HA laissés allumés quand on passe à une autre activité
-                         "keep_on": a.get("keep_on") is True})
+                         "keep_on": a.get("keep_on") is True,
+                         "keys": _touches(a.get("keys"), ids)})
             img = a.get("image")
             if (isinstance(img, dict) and all(isinstance(img.get(k), str) and B64.match(img[k])
                                               and 0 < len(img[k]) <= MAX_ICONE_B64 for k in ("png", "small"))):
@@ -253,6 +274,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     @websocket_api.async_response
     async def ws_save(hass, connection, msg):
         data = _clean(msg["config"])
+        ancien = hass.data[DOMAIN].get("data") or {}
+
+        def sans_touches(c):
+            return {**c, "pending": None, "activities": [{**x, "keys": None} for x in c.get("activities") or []]}
+        if sans_touches(data) == sans_touches(ancien):
+            # touches physiques : jouées par Home Assistant, rien à envoyer à la télécommande
+            data["pending"] = ancien.get("pending", False)
         hass.data[DOMAIN]["data"] = data
         await hass.data[DOMAIN]["store"].async_save(data)
         connection.send_result(msg["id"], {**data, "images_perso": lotmod.images_perso(data, hass.data[DOMAIN].get("lot"))})

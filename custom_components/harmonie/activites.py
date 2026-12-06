@@ -27,7 +27,7 @@ from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE, STATE_UN
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
-from . import ir
+from . import gestes, ir
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,20 +36,14 @@ SUFFIXE_COMMANDE = "_commande_recue"      # « n|<json control.button> » ou « 
 EVENEMENT_TOUCHE = "harmonie_touche"
 AUCUNE = "aucune"
 EVENEMENT = "harmonie_activite"
+EVENEMENT_GESTE = "harmonie_geste"      # touche physique : clics (1 à 3) et appui long
 PAS_LUMINOSITE = 10      # « Luminosité + / - » : pas en %
 # Touches physiques à appui long sur l'Apple TV (réseau) ; délai avant d'envoyer la version longue
 TOUCHES_LONGUES = frozenset({"Select", "Menu", "Home", "Play", "Pause"})
-DUREE_APPUI_LONG = 0.6
-# Touche maintenue : la télécommande envoie l'appui puis, à la fin, le relâché (les trames
-# « maintenu » intermédiaires restent dans le hub). Entre les deux, la commande est répétée
-# comme sur une vraie télécommande : une fois tout de suite, puis après DELAI_REPETITION
-# toutes les PERIODE_REPETITION, jusqu'au relâché (au plus DUREE_MAX_REPETITION si le relâché
-# se perd).
+# Touches répétées tant qu'elles restent enfoncées (voir gestes.py)
 TOUCHES_REPETEES = frozenset({"DirectionUp", "DirectionDown", "DirectionLeft", "DirectionRight",
                               "VolumeUp", "VolumeDown", "ChannelUp", "ChannelDown"})
-DELAI_REPETITION = 0.5
-PERIODE_REPETITION = 0.15
-DUREE_MAX_REPETITION = 15.0
+RIEN = ("rien",)        # action « événement seulement » choisie dans le panneau
 
 
 def _est_capteur(hass: HomeAssistant, entity_id: str, suffixe: str = SUFFIXE_CAPTEUR) -> bool:
@@ -250,6 +244,8 @@ class Activites:
         self._ids = ids              # Id- télécommande (chaîne) → id d'activité du panneau
         self._courante: str | None = None    # Id- de l'activité en cours (None = aucune / inconnue)
         self._annuler: Callable[[], None] | None = None
+        self._relaches_vus = False   # le hub transmet les relâchés des touches physiques
+        self._gestes = gestes.Gestes(hass.async_create_task, self._lancer, self._geste)
 
     @callback
     def demarrer(self) -> None:
@@ -294,6 +290,19 @@ class Activites:
                 self._dernier_appui = cle
         self.hass.bus.async_fire(EVENEMENT_TOUCHE, {"appareil": (appareil or {}).get("name"),
                                                     "commande": commande, **infos})
+        data = infos.get("data") or {}
+        cmd = str(infos.get("cmd", ""))
+        physique = (data.get("buttonKey") is not None and data.get("deviceId") is None
+                    and data.get("indexInMenu") is None)
+        if physique and cmd.endswith("?release") and not self._relaches_vus:
+            self._relaches_vus = True        # son appui est déjà parti par l'ancien chemin
+            return
+        m = re.search(r"control\.button\?(press|release|fire)$", cmd)
+        if physique and self._relaches_vus and m:
+            # hub à jour : appui bref / long / multi-clic décidés ici (gestes.py)
+            touche_nom = str(data["buttonKey"])
+            self._gestes.touche(touche_nom, m.group(1), self._plan_touche(touche_nom))
+            return
         if appareil is None or commande is None:
             # touche physique d'une activité du lot : carte ActivityButtonMap → code IR
             data = infos.get("data") or {}
@@ -302,10 +311,6 @@ class Activites:
             if lot and data.get("deviceId") is None and data.get("buttonKey") is not None:
                 touche_nom = str(data["buttonKey"])
                 cible = ir.touche_activite(lot, self._courante, touche_nom)
-                if cible and self._touche_longue(lot, cible, touche_nom, cmd):
-                    return
-                if cible and self._touche_repetee(cible, touche_nom, cmd):
-                    return
                 if cible and re.search(r"control\.button\?(press|hold|fire)$", cmd):
                     self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
                     return
@@ -351,82 +356,71 @@ class Activites:
         if lot:
             await self._jouer_ir(ir.sequence_activite(lot, nouvelle, self._allumes_ir))
 
-    def _touche_longue(self, lot: dict, cible: tuple, touche_nom: str, cmd: str) -> bool:
-        """Appui long des touches de l'Apple TV pilotée par le réseau (OK, Menu, Accueil,
-        Lecture). La télécommande n'envoie pas d'événement « maintenu », seulement l'appui
-        puis le relâché : la commande part au relâché, ou en version longue si la touche est
-        encore enfoncée après DUREE_APPUI_LONG. Rend True si la touche est traitée ici."""
-        if cmd.endswith("?release"):
-            self._relaches_vus = True        # hub à jour : il transmet les relâchés
-        if touche_nom not in TOUCHES_LONGUES or not self._apple_tv():
-            return False
-        if not getattr(self, "_relaches_vus", False):
-            return False                     # hub ancien : appui bref envoyé à l'appui
-        if not ir.est_apple_tv(ir.appareils_ir(lot).get(cible[0])):
-            return False
-        appui = getattr(self, "_appui_long", None)
-        if cmd.endswith("?press"):
-            if appui:
-                appui["tache"].cancel()
+    def _activite_panneau(self) -> dict | None:
+        id_panneau = self._ids().get(self._courante) if self._courante else None
+        return next((a for a in self._config().get("activities", []) if a.get("id") == id_panneau), None)
+
+    def _action_panneau(self, a) -> Any:
+        """Action choisie dans le panneau → action exécutable (None : par défaut)."""
+        if not isinstance(a, dict):
+            return None
+        if a.get("event"):
+            return RIEN
+        d = next((x for x in self._config().get("devices", []) if x.get("id") == a.get("device")), None)
+        if d is None or not a.get("command"):
+            return None
+        if d.get("type") == "ha":
+            return ("panneau", d, a["command"])
+        if d.get("origin_id") is not None:
+            return ("lot", d["origin_id"], a["command"], {})
+        return None
+
+    def _plan_touche(self, touche_nom: str) -> dict:
+        """Actions d'une touche physique pour l'activité en cours : réglages du panneau
+        (« keys » de l'activité), sinon comportement par défaut (carte de la télécommande)."""
+        from .lot import touches_activite
+        lot = self._lot() if self._lot else None
+        act = self._activite_panneau()
+        conf = ((act or {}).get("keys") or {}).get(touche_nom) or {}
+        court = long_ = None
+        cible = ir.touche_activite(lot, self._courante, touche_nom) if lot else None
+        if cible:
+            court = ("lot", cible[0], cible[1], {})
             longue = ir.touche_activite(lot, self._courante, touche_nom, longue=True)
-            etape_longue = (("ir", longue[0], longue[1]) if longue and longue != cible
-                            else ("ir", cible[0], cible[1], {"hold_secs": 1}))
-            appui = {"touche": touche_nom, "fait": False}
+            if longue and longue != cible:
+                long_ = ("lot", longue[0], longue[1], {})
+            elif (touche_nom in TOUCHES_LONGUES and self._apple_tv()
+                  and ir.est_apple_tv(ir.appareils_ir(lot).get(cible[0]))):
+                long_ = ("lot", cible[0], cible[1], {"hold_secs": 1})
+        elif act is not None:
+            d, c = touches_activite(self._config(), act).get(touche_nom, (None, None))
+            if d is not None:
+                court = ("panneau", d, c)
+        repeter = touche_nom in TOUCHES_REPETEES and long_ is None and court is not None and court[0] == "lot"
+        if conf.get("short"):
+            court = self._action_panneau(conf["short"]) or court
+        if conf.get("long"):
+            long_ = self._action_panneau(conf["long"]) or long_
+            repeter = False
+        multi = bool(conf.get("multi"))
+        return {"court": court, "long": long_, "repeter": repeter, "multi": multi,
+                "double": self._action_panneau(conf.get("double")) if multi else None,
+                "triple": self._action_panneau(conf.get("triple")) if multi else None,
+                "infos": {"activite_id": (act or {}).get("id"), "activite": (act or {}).get("name")}}
 
-            async def _attendre() -> None:
-                await asyncio.sleep(DUREE_APPUI_LONG)
-                appui["fait"] = True
-                await self._jouer_ir([etape_longue], sequence=False)
+    async def _lancer(self, action) -> None:
+        if action is None or action is RIEN:
+            return
+        if action[0] == "panneau":
+            a = appel_service(action[1], action[2])
+            if a:
+                await self._appeler([a])
+        elif action[0] == "lot":
+            etape = ("ir", action[1], action[2], action[3]) if action[3] else ("ir", action[1], action[2])
+            await self._jouer_ir([etape], sequence=False)
 
-            appui["tache"] = self.hass.async_create_task(_attendre())
-            self._appui_long = appui
-            return True
-        if cmd.endswith("?release"):
-            self._appui_long = None
-            if appui and appui["touche"] == touche_nom:
-                appui["tache"].cancel()
-                if appui["fait"]:
-                    return True
-            # appui bref (ou appui perdu : ESPHome ne transmet que le dernier état)
-            self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
-            return True
-        return False
-
-    def _touche_repetee(self, cible: tuple, touche_nom: str, cmd: str) -> bool:
-        """Flèches, volume, chaînes : la commande part à l'appui puis se répète tant que la
-        touche reste enfoncée (défilement sur l'Apple TV, volume de l'ampli). Seulement si le
-        hub transmet les relâchés, sinon la répétition ne s'arrêterait qu'au bout du délai
-        maximal. Rend True si la touche est traitée ici."""
-        if touche_nom not in TOUCHES_REPETEES or not getattr(self, "_relaches_vus", False):
-            return False
-        en_cours = getattr(self, "_repetition", None)
-        if cmd.endswith("?press"):
-            if en_cours:
-                en_cours["tache"].cancel()
-            etape = ("ir", cible[0], cible[1])
-            rep = {"touche": touche_nom}
-
-            async def _repeter() -> None:
-                await self._jouer_ir([etape], sequence=False)
-                await asyncio.sleep(DELAI_REPETITION)
-                fin = self.hass.loop.time() + DUREE_MAX_REPETITION
-                while self.hass.loop.time() < fin:
-                    debut = self.hass.loop.time()
-                    await self._jouer_ir([etape], sequence=False)
-                    await asyncio.sleep(max(0.0, PERIODE_REPETITION - (self.hass.loop.time() - debut)))
-
-            rep["tache"] = self.hass.async_create_task(_repeter())
-            self._repetition = rep
-            return True
-        if cmd.endswith("?release"):
-            if en_cours and en_cours["touche"] == touche_nom:
-                en_cours["tache"].cancel()
-                self._repetition = None
-            elif en_cours is None:
-                # appui perdu (ESPHome ne transmet que le dernier état) : un seul envoi
-                self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
-            return True
-        return False
+    def _geste(self, donnees: dict) -> None:
+        self.hass.bus.async_fire(EVENEMENT_GESTE, donnees)
 
     def _apple_tv(self, domaine: str = "remote") -> str | None:
         """Entité de l'intégration Apple TV de Home Assistant, si elle existe. Attention :
