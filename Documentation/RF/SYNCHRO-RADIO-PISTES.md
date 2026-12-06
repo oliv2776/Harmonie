@@ -438,3 +438,8 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - v0.9.14 confirmée le 2026-12-06 : les logos ont disparu du menu Fonds d'écran, et la touche Canal + garde son logo. L'hypothèse d'un Settings figé est donc écartée : il fallait sans doute une synchro de plus.
 - v0.9.16 : jauge « Hub : n / 48 » dans l'en-tête du panneau, calculée par lot.occupation via a_servir. Elle passe à l'orange à 70 % et au rouge à 90 %, et son infobulle donne la taille en Ko.
   - La télécommande ne publie pas sa mémoire libre : seul /proc/meminfo est lu, pour le menu debug et softwareupdate, et rien n'est envoyé au hub. La jauge montre donc la vraie limite, la table HARMONIE_RES_MAX du hub.
+- v0.9.17 : partage des images.
+  - Un même logo sur plusieurs touches d'écran était déjà dédoublonné (_logos, par contenu). Le panneau propose maintenant « Déjà utilisés (gratuits) » pour reprendre un logo existant à l'identique.
+  - Favoris : une même image sur plusieurs favoris ne fait plus qu'un fichier fN.png. La télécommande dédoublonne déjà ses demandes par URI (addToResourceRequests).
+  - Pas de partage entre favori (54 px, content-image) et touche (30 px, UserImages) : tailles et canaux différents.
+  - Piste non faite : le hub pourrait servir l<hex>.png pour l<hex>_small.png. Un logo prendrait 1 ressource au lieu de 2, mais il faut reflasher et cela touche le service des ressources.

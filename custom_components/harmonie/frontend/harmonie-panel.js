@@ -454,6 +454,9 @@ class HarmoniePanel extends HTMLElement {
         h("span", {}, nomIco));
       const choisir = v => { delete b.logo; if (v == null) delete b.icon; else b.icon = v; this._icoOuvert = null; this._save(); };
       const poserLogo = img => { b.logo = this._logo(img); delete b.icon; this._icoOuvert = null; this._logoRech = null; this._save(); };
+      // logos déjà posés sur des touches d'écran : les réutiliser ne prend aucune place de plus
+      const dejaLa = [...new Set(this._cfg.activities.flatMap(x => (x.screen || []).map(e => e.logo).filter(Boolean)))];
+      const reprendre = lg => { b.logo = lg; delete b.icon; this._icoOuvert = null; this._logoRech = null; this._save(); };
       const fLogo = h("input", { type: "file", accept: "image/*", style: "display:none", "aria-label": "Image du logo" });
       fLogo.addEventListener("change", async () => {
         const f = fLogo.files && fLogo.files[0]; if (!f) return;
@@ -479,6 +482,9 @@ class HarmoniePanel extends HTMLElement {
         this._cfg.logos ? h("span", { class: this._cfg.logos.utilises > this._cfg.logos.max ? "err" : "mut" },
           `${this._cfg.logos.utilises} / ${this._cfg.logos.max} utilisés` +
           (this._cfg.logos.utilises > this._cfg.logos.max ? " : les derniers ne seront pas envoyés" : `, ${this._cfg.logos.max - this._cfg.logos.utilises} restant(s)`)) : null,
+        ...(dejaLa.length ? [h("span", { class: "mut" }, "Déjà utilisés (gratuits) :"),
+          ...dejaLa.map(lg => h("button", { class: "icot logo" + (b.logo === lg ? " on" : ""), title: "Réutiliser ce logo (ne prend pas de place)",
+            "aria-label": "Réutiliser ce logo", onclick: () => reprendre(lg) }, h("img", { src: "data:image/png;base64," + lg, alt: "" })))] : []),
         h("button", { class: "icot txt", onclick: () => fLogo.click() }, "Image…"), fLogo,
         champ, h("button", { class: "icot txt", onclick: () => chercher(champ.value.trim()) }, "Logo officiel (App Store)"),
         rech && rech.attente ? h("span", { class: "mut" }, "Recherche…") : null,

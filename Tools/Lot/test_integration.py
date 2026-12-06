@@ -213,6 +213,13 @@ class Tests(unittest.TestCase):
         d, c, infos = act.touche(cfg, {}, "1|" + '{"cmd":"harmony.engine?changeChannel","data":{"channel":"1"}}')
         self.assertEqual((d["id"], c, infos["favori"]), ("d84028673", "App : Netflix", "Netflix"))
         self.assertEqual(act.touche(cfg, {}, "2|" + '{"cmd":"harmony.engine?changeChannel","data":{"channel":"9"}}')[:2], (None, None))
+        # même image sur deux favoris : un seul fichier
+        cfg["favoris"][1]["logo"] = png
+        out = lot.appliquer(l, harmonie._clean(cfg))
+        cd = next(r for r in out["responses"] if r["uri"].startswith("content://1.0/device;"))
+        dps = next(iter(cd["resource"]["services"].values()))["dialPositions"]
+        self.assertEqual([p.get("image") for p in dps], ["f0.png", "f0.png"])
+        self.assertEqual(sum(r["uri"].startswith("content-image://") for r in out["responses"]), 1)
 
     def test_sequence_personnalisee(self):
         ir = sys.modules["harmonie.ir"]

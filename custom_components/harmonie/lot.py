@@ -940,15 +940,18 @@ def _poser_favoris(out: dict, cfg: dict, actives: list[tuple[dict, dict]]) -> No
         return
     sid = "{" + str(uuid.uuid5(_NS_FAVORIS, f"service:{cle}")).upper() + "}"     # « antenne »
     stations, positions = [], []
+    images: dict[str, int] = {}          # même image sur plusieurs favoris : un seul fichier
     for n, f in enumerate(items):
         st = str(uuid.uuid5(_NS_FAVORIS, f"{cle}:{n}")).upper()
         stations.append({"id": st})
         pos = {"station": st, "number": str(n + 1), "name": str(f["label"])[:24], "added": True}
         logo = f.get("logo")
         if isinstance(logo, str) and logo:
-            pos["image"] = _image_favori(n)
-            out["responses"].append({"uri": uri_image_favori(n), "body-type": "image/png", "resource": logo,
-                                     "etag": etag_contenu(logo)})
+            k = images.setdefault(logo, n)
+            pos["image"] = _image_favori(k)
+            if k == n:
+                out["responses"].append({"uri": uri_image_favori(n), "body-type": "image/png", "resource": logo,
+                                         "etag": etag_contenu(logo)})
         positions.append(pos)
     out["responses"].append({"uri": "content://1.0/user;" + profil_user,
                              "resource": {"id": "default", "preferences": {str(cle): {sid: {"stations": stations}}}}})
