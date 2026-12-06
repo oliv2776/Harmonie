@@ -462,7 +462,10 @@ class HarmoniePanel extends HTMLElement {
       const champ = h("input", { value: rech ? rech.nom : (b.command || "").replace(/^App : /, "") || b.label || "", maxlength: 60, "aria-label": "Nom de l'appli" });
       champ.addEventListener("keydown", e => { if (e.key === "Enter") chercher(champ.value.trim()); });
       const blocLogo = ouvert ? h("div", { class: "logos" },
-        h("span", { class: "mut" }, "Logo perso (essai) :"),
+        h("span", { class: "mut" }, "Logo perso :"),
+        this._cfg.logos ? h("span", { class: this._cfg.logos.utilises > this._cfg.logos.max ? "err" : "mut" },
+          `${this._cfg.logos.utilises} / ${this._cfg.logos.max} utilisés` +
+          (this._cfg.logos.utilises > this._cfg.logos.max ? " : les derniers ne seront pas envoyés" : `, ${this._cfg.logos.max - this._cfg.logos.utilises} restant(s)`)) : null,
         h("button", { class: "icot txt", onclick: () => fLogo.click() }, "Image…"), fLogo,
         champ, h("button", { class: "icot txt", onclick: () => chercher(champ.value.trim()) }, "Logo officiel (App Store)"),
         rech && rech.attente ? h("span", { class: "mut" }, "Recherche…") : null,

@@ -431,3 +431,7 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   - Correctif : la valeur devient `l<hex>.png?logo`. Fichier toujours l<hex>.png, nom de ressource du hub inchangé (coupé au « ? »), mais plus de correspondance dans le menu.
   - Écarté : ne pas servir _small, car un 404 arrête la synchro.
   - À vérifier sur le matériel : la synchro se termine, les logos restent sur les touches, et le menu Fonds d'écran ne les montre plus.
+- v0.9.14 sans effet sur le matériel (2026-12-06). La photo du menu Fonds d'écran (télécommande juniper) montre le logo YouTube, mais pas Canal +.
+  - Hypothèse : le Settings de la télécommande est figé. Si elle fait un `put` de Settings, le hub recopie son etag (resource_core.h, distantPlusRecent). Le `get` suivant répond alors 304, et la version de HA n'arrive plus.
+  - À confirmer : la touche Canal + a-t-elle son logo ?
+- v0.9.15 : compteur de logos de touches dans le panneau (« 2 / 4 utilisés »), calculé par lot.places_logos : MaxCount moins les valeurs UserImages qui ne sont pas des logos.

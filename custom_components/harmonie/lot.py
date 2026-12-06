@@ -692,6 +692,22 @@ def _servir_logos(out: dict, st: dict, logos: list[str]) -> None:
     us["Values"] = valeurs
 
 
+def places_logos(cfg: dict, lot: dict | None) -> dict:
+    """Logos de touches d'écran : combien la config en demande et combien la télécommande en
+    reçoit (places UserImages = MaxCount moins le fond d'écran et les images du lot)."""
+    logos = _logos(cfg)
+    if not lot:
+        return {"utilises": len(logos), "max": 0}
+    out = appliquer(lot, cfg)
+    _, st = _ressource(out, "/Settings")
+    us = next((s for s in (st or {}).get("Settings") or [] if s.get("Name") == "UserImages"), None)
+    if us is None:
+        return {"utilises": len(logos), "max": 0}
+    place = us["MaxCount"] if isinstance(us.get("MaxCount"), int) and us["MaxCount"] > 0 else 5
+    autres = [v for v in us.get("Values") or [] if isinstance(v, str) and not v.endswith(SUFFIXE_LOGO)]
+    return {"utilises": len(logos), "max": max(0, min(MAX_LOGOS, place - len(autres)))}
+
+
 def fonctions_lot(ml: dict | None) -> dict[str, int]:
     """Nom de commande → FunctionId- vu dans les cartes du lot. La télécommande choisit
     l'icône d'une touche d'écran d'après ce numéro (195 = Home → maison, 208 = Netflix…) ;
