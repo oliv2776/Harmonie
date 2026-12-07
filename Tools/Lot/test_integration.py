@@ -51,9 +51,9 @@ class Tests(unittest.TestCase):
         return actions, [(e["clics"], e["long"]) for e in evts]
 
     def test_commande_bluetooth_pc(self):
-        """Une commande « bt:<touche> » d'un PC Bluetooth passe par le service harmonie.bt_touche."""
+        """Une commande « bt:<touche> » d'un appareil Bluetooth passe par le service harmonie.bt_touche."""
         act = sys.modules["harmonie.activites"]
-        pc = {"type": "ha", "ha_entity": "binary_sensor.hub_pc_bluetooth_connecte",
+        pc = {"type": "ha", "ha_entity": "binary_sensor.hub_bluetooth_connecte",
               "commands": [{"name": "OK", "keycode": "bt:ok"}, {"name": "Lecture/Pause", "keycode": "bt:lecture_pause"}]}
         self.assertEqual(act.appel_service(pc, "OK"), ("harmonie", "bt_touche", {"touche": "ok"}))
         self.assertEqual(act.appel_service(pc, "Lecture/Pause"), ("harmonie", "bt_touche", {"touche": "lecture_pause"}))

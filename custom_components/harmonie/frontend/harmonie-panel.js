@@ -858,12 +858,13 @@ class HarmoniePanel extends HTMLElement {
       commands: C.map(c => ({ name: c, keycode: "ha:" + dom + "." + svc[c] })), inputs: [],
       power: { type: off ? "discrete" : "", on: on ? [on] : [], off: off ? [off] : [], toggle: C.includes("Basculer") ? ["Basculer"] : [] } };
   }
-  // PC media center piloté par le Bluetooth du hub (option « bluetooth_pc: true ») : le hub se
-  // présente comme un clavier BLE ; chaque commande « bt:<touche> » passe par harmonie.bt_touche.
+  // Appareil piloté par le clavier Bluetooth du hub (option « bluetooth: ble » ou « classique ») :
+  // chaque commande « bt:<touche> » passe par le service harmonie.bt_touche.
   _addBtDevice() {
     const st = (this._hass || {}).states || {};
-    const capteur = Object.keys(st).find(e => /^binary_sensor\..*_pc_bluetooth_connecte$/.test(e));
-    const B = this._bt = this._bt || { nom: "PC media center", msg: "" };
+    const capteur = Object.keys(st).find(e => /^binary_sensor\..*_bluetooth_connecte$/.test(e));
+    const TYPES = { pc: ["PC media center", "pc", "Ordinateur (Linux, Windows)"], ps4: ["PS4", "pad", "PlayStation 4 (Bluetooth classique)"] };
+    const B = this._bt = this._bt || { type: "pc", nom: TYPES.pc[0], msg: "" };
     const T = [["Haut", "haut"], ["Bas", "bas"], ["Gauche", "gauche"], ["Droite", "droite"], ["OK", "ok"], ["Retour", "retour"],
       ["Menu", "menu"], ["Accueil", "accueil"], ["Lecture/Pause", "lecture_pause"], ["Stop", "stop"], ["Suivant", "suivant"],
       ["Précédent", "precedent"], ["Avance rapide", "avance"], ["Retour rapide", "recul"], ["Volume +", "volume_plus"],
@@ -873,29 +874,34 @@ class HarmoniePanel extends HTMLElement {
     const appairer = async () => {
       try {
         await this._hass.callService("harmonie", "bt_appairer", { secondes: 120 });
-        B.msg = "Le hub est visible 2 minutes : sur le PC, ajoutez un appareil Bluetooth et choisissez « Harmonie ».";
+        B.msg = B.type === "ps4" ? "Le hub est visible 2 minutes : sur la PS4, Paramètres → Périphériques → Périphériques Bluetooth, choisissez « Harmonie »."
+          : "Le hub est visible 2 minutes : sur le PC, ajoutez un appareil Bluetooth et choisissez « Harmonie ».";
       } catch (e) { B.msg = "Échec : " + (e.message || e); }
       this._render();
     };
     const ajouter = () => {
-      this._cfg.devices.push({ id: uid(), name: B.nom.trim() || "PC media center", maker: "Bluetooth", model: "Clavier BLE", type: "ha", icon: "pc",
-        ha_entity: capteur, commands: T.map(([n, k]) => ({ name: n, keycode: "bt:" + k })), inputs: [], power: { type: "", on: [], off: [], toggle: [] } });
+      this._cfg.devices.push({ id: uid(), name: B.nom.trim() || TYPES[B.type][0], maker: "Bluetooth", model: B.type === "ps4" ? "PS4" : "Clavier Bluetooth",
+        type: "ha", icon: TYPES[B.type][1], ha_entity: capteur, commands: T.map(([n, k]) => ({ name: n, keycode: "bt:" + k })), inputs: [],
+        power: { type: "", on: [], off: [], toggle: [] } });
       this._adding = false; this._bt = null; this._save();
     };
     if (!capteur) return h("div", { class: "pick" }, h("p", { class: "warn" },
-      "Le Bluetooth du hub n'est pas activé. Dans le YAML ESPHome du hub, mettez « bluetooth_pc: true » sous harmonie_hub et ajoutez les actions ble_touche, ble_appairer et ble_oublier (voir esphome/harmonie-hub.yaml du dépôt), puis reflashez."),
+      "Le Bluetooth du hub n'est pas activé. Dans le YAML ESPHome du hub, mettez « bluetooth: ble » (PC) ou « bluetooth: classique » (PC et PS4) sous harmonie_hub et ajoutez les actions bt_touche, bt_appairer et bt_oublier (voir esphome/harmonie-hub.yaml du dépôt), puis reflashez."),
       h("button", { class: "danger", onclick: fermer }, "Annuler"));
     const conn = st[capteur].state === "on";
     const nom = h("input", { value: B.nom, "aria-label": "Nom de l'appareil" });
     nom.addEventListener("input", () => { B.nom = nom.value; });
     return h("div", { class: "pick" },
+      h("small", {}, "Appareil"), h("div", { class: "chips" }, ...Object.entries(TYPES).map(([k, t]) =>
+        h("button", { class: "chip" + (B.type === k ? " on" : ""), onclick: () => { if (B.nom === TYPES[B.type][0]) B.nom = t[0]; B.type = k; this._render(); } }, t[2]))),
       h("small", {}, "Nom"), nom,
-      h("p", { class: "mut" }, conn ? "Un PC est connecté au hub." : "Aucun PC connecté. Appairez-le une fois : il se reconnecte ensuite tout seul au hub."),
+      h("p", { class: "mut" }, conn ? "Un appareil est connecté au hub." : "Aucun appareil connecté. Appairez-le une fois : il se reconnecte ensuite tout seul au hub."),
       h("button", { onclick: appairer }, "Rendre le hub visible (2 min)"),
       B.msg ? h("p", { class: "mut", role: "status" }, B.msg) : null,
-      h("p", { class: "mut" }, "Linux ou Windows : le hub se présente comme un clavier avec touches multimédia. Un seul PC connecté à la fois."),
+      h("p", { class: "mut" }, B.type === "ps4" ? "La PS4 demande « bluetooth: classique ». Le hub navigue dans les menus et pilote la vidéo ; la manette reste nécessaire pour allumer la console, et certaines applications ignorent le clavier."
+        : "Le hub se présente comme un clavier avec touches multimédia. Un seul appareil connecté à la fois."),
       h("div", { class: "wnav" }, h("button", { class: "danger", onclick: fermer }, "Annuler"),
-        h("button", { class: "pri", onclick: ajouter }, "Ajouter le PC")));
+        h("button", { class: "pri", onclick: ajouter }, "Ajouter")));
   }
   // Fenêtre modale : fond assombri, Échap ou clic à côté pour fermer.
   _addDialog() {
@@ -904,7 +910,7 @@ class HarmoniePanel extends HTMLElement {
     const body = this._addTab === "ha" ? this._addHaDevice() : this._addTab === "bt" ? this._addBtDevice() : this._addDevice();
     const dlg = h("div", { class: "dlg", role: "dialog", "aria-modal": "true", "aria-label": "Ajouter un appareil" },
       h("div", { class: "dhd" }, h("h2", {}, "Ajouter un appareil"), h("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕")),
-      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)"), tab("bt", "PC Bluetooth")), body);
+      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)"), tab("bt", "Bluetooth (PC, PS4)")), body);
     const ovl = h("div", { class: "ovl", onclick: e => { if (e.target === ovl) close(); } }, dlg);
     this._installEsc();
     return ovl;

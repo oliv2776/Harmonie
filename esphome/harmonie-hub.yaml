@@ -50,19 +50,19 @@ api:
     - action: ressources_effacer
       then:
         - lambda: 'id(hub)->ressources_effacer();'
-    # Clavier Bluetooth vers un PC (bluetooth_pc: true plus bas) ; sans l'option, elles ne font
-    # qu'ecrire un avertissement dans le journal
-    - action: ble_touche
+    # Clavier Bluetooth du hub (bluetooth: ble ou classique plus bas) ; sans l'option, elles ne
+    # font qu'ecrire un avertissement dans le journal
+    - action: bt_touche
       variables: {touche: string, duree_ms: int}
       then:
-        - lambda: 'id(hub)->ble_touche(touche, duree_ms);'
-    - action: ble_appairer
+        - lambda: 'id(hub)->bt_touche(touche, duree_ms);'
+    - action: bt_appairer
       variables: {secondes: int}
       then:
-        - lambda: 'id(hub)->ble_appairer(secondes);'
-    - action: ble_oublier
+        - lambda: 'id(hub)->bt_appairer(secondes);'
+    - action: bt_oublier
       then:
-        - lambda: 'id(hub)->ble_oublier();'
+        - lambda: 'id(hub)->bt_oublier();'
 # Heure et fuseau fournis par Home Assistant : le hub les transmet a la telecommande
 # (harmony.engine?getTime), qui regle ainsi son horloge.
 time:
@@ -103,9 +103,10 @@ harmonie_hub:
   csn_pin: 5
   transmitter: ir_tx
   forward_ir: true      # rejoue aussi sur la LED IR les ordres IR de la telecommande
-  # true : le hub devient aussi un clavier Bluetooth (BLE) pour un PC media center ; un seul PC
-  # connecte a la fois. Surveiller « Memoire libre » apres l'activation.
-  bluetooth_pc: false
+  # Clavier Bluetooth du hub, un appareil connecte a la fois. aucun : desactive.
+  # ble : PC media center (Linux, Windows), le plus leger. classique : PC et PS4.
+  # Surveiller « Memoire libre » apres l'activation.
+  bluetooth: aucun
   # Identite du compte : celle que la telecommande a deja enregistree (lue par USB avec
   # Harmonie indé, ou dans la reponse getProvisionInfo). Sans elle, pas de synchro radio.
   account_id: !secret harmonie_account_id

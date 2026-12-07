@@ -631,3 +631,15 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - CI : seconde compilation avec `bluetooth_pc: true` (taille RAM / Flash dans le journal).
 - À vérifier sur le matériel : mémoire libre après activation, appairage Windows et Linux,
   stabilité de la radio de la télécommande et du Wi-Fi avec le BLE actif.
+
+### Bluetooth classique (Bluedroid) en plus du BLE
+
+- Option `bluetooth: aucun | ble | classique` (remplace `bluetooth_pc`). Actions `bt_touche`,
+  `bt_appairer`, `bt_oublier` ; capteurs « Bluetooth connecté » et « Bluetooth (journal) ».
+- `classique` (`bt_classique.h`) : code du 6 décembre repris, journal corrigé (plus de récursion).
+  Clavier HID compris par la PS4 et les PC. Réductions mémoire : contrôleur BR/EDR seul
+  (`btClassicInUse` vrai, `bleInUse` faux : Arduino rend la mémoire BLE), 1 connexion ACL (1,2 Ko
+  chacune selon ESP-IDF), pas de SCO, Bluedroid sans BLE / A2DP / HFP / SPP / L2CAP API / journal,
+  `CONFIG_BT_ACL_CONNECTIONS=1`, `CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY` (blocs de contrôle dans le tas).
+- Descripteur HID et table des touches communs : `bt_touches.h`.
+- CI : compilation `ble` puis `classique` (tailles RAM / Flash de chacune).

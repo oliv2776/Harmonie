@@ -51,14 +51,17 @@ jobs:
       - name: Compiler
         working-directory: esphome
         run: esphome compile ci.yaml
-      - name: Compiler avec le Bluetooth PC (bluetooth_pc true)
+      - name: Compiler avec le Bluetooth (ble puis classique)
         working-directory: esphome
         run: |
           set -o pipefail      # sans lui, « | tee » masquait l'echec de la compilation
-          sed 's/bluetooth_pc: false/bluetooth_pc: true/' ci.yaml > ci-bt.yaml
-          grep -q "bluetooth_pc: true" ci-bt.yaml
-          esphome compile ci-bt.yaml 2>&1 | tee /tmp/bt.log
-          grep -E "^(RAM|Flash):" /tmp/bt.log || true
+          for mode in ble classique; do
+            sed "s/bluetooth: aucun/bluetooth: $mode/" ci.yaml > ci-bt.yaml
+            grep -q "bluetooth: $mode" ci-bt.yaml
+            echo "=== Bluetooth $mode ==="
+            esphome compile ci-bt.yaml 2>&1 | tee /tmp/bt-$mode.log
+          done
+          for mode in ble classique; do echo "== $mode"; grep -E "^(RAM|Flash):" /tmp/bt-$mode.log; done
 
   platformio:
     name: Compilation PlatformIO (contrôleur et diagnostic ESP32)

@@ -6,10 +6,11 @@
 // Une seule connexion a la fois (CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1) ; plusieurs PC peuvent
 // rester appaires (liaisons gardees en NVS), le premier qui se reconnecte est servi.
 //
-// Active seulement avec « bluetooth_pc: true » sous harmonie_hub (sdkconfig : __init__.py).
+// Active avec « bluetooth: ble » sous harmonie_hub (sdkconfig : __init__.py). Pour la PS4 et
+// les consoles, voir bt_classique.h (« bluetooth: classique »).
 // Ne compile que dans harmonie_hub.cpp (ESPHome inclut tous les .h du composant ailleurs).
 #pragma once
-#if defined(HARMONIE_CORE_CONTEXT) && defined(HARMONIE_BT_PC)
+#if defined(HARMONIE_CORE_CONTEXT) && defined(HARMONIE_BT_BLE)
 
 #include <cstdarg>
 #include <cstdio>
@@ -22,6 +23,7 @@
 #include "host/util/util.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "bt_touches.h"
 
 extern "C" void ble_store_config_init(void);
 
@@ -62,43 +64,6 @@ static bool harmonie_bt_journal(uint32_t &vu, char *out, size_t n) {
 }
 
 // ---------------------------------------------------------------------------
-// Descripteur HID : rapport 1 clavier (modificateurs, reserve, 6 touches ; voyants en sortie),
-// rapport 2 touches media (usage Consumer 16 bits).
-// ---------------------------------------------------------------------------
-static const uint8_t bpDescripteur[] = {
-    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01,             // clavier, rapport 1
-    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
-    0x75, 0x01, 0x95, 0x08, 0x81, 0x02,                         //   modificateurs
-    0x95, 0x01, 0x75, 0x08, 0x81, 0x01,                         //   reserve
-    0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05,
-    0x91, 0x02, 0x95, 0x01, 0x75, 0x03, 0x91, 0x01,             //   voyants (sortie)
-    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65,
-    0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00,             //   6 touches
-    0xC0,
-    0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x02,             // media, rapport 2
-    0x15, 0x00, 0x26, 0xFF, 0x03, 0x19, 0x00, 0x2A, 0xFF, 0x03,
-    0x75, 0x10, 0x95, 0x01, 0x81, 0x00,
-    0xC0,
-};
-
-struct BpTouche { const char *nom; uint8_t rapport; uint16_t code; };
-// Noms utilises par Home Assistant (francais et anglais) -> usage HID.
-static const BpTouche BP_TOUCHES[] = {
-    {"haut", 1, 0x52}, {"bas", 1, 0x51}, {"gauche", 1, 0x50}, {"droite", 1, 0x4F},
-    {"up", 1, 0x52}, {"down", 1, 0x51}, {"left", 1, 0x50}, {"right", 1, 0x4F},
-    {"ok", 1, 0x28}, {"entree", 1, 0x28}, {"select", 1, 0x28},
-    {"retour", 1, 0x29}, {"echap", 1, 0x29}, {"back", 1, 0x29},
-    {"effacer", 1, 0x2A}, {"tab", 1, 0x2B}, {"espace", 1, 0x2C},
-    {"debut", 1, 0x4A}, {"fin", 1, 0x4D}, {"page_haut", 1, 0x4B}, {"page_bas", 1, 0x4E},
-    {"menu", 1, 0x65}, {"f1", 1, 0x3A}, {"f2", 1, 0x3B}, {"f3", 1, 0x3C}, {"f4", 1, 0x3D},
-    {"f11", 1, 0x44}, {"plein_ecran", 1, 0x44},
-    {"lecture_pause", 2, 0x00CD}, {"play_pause", 2, 0x00CD}, {"stop", 2, 0x00B7},
-    {"suivant", 2, 0x00B5}, {"precedent", 2, 0x00B6}, {"avance", 2, 0x00B3}, {"recul", 2, 0x00B4},
-    {"volume_plus", 2, 0x00E9}, {"volume_moins", 2, 0x00EA}, {"muet", 2, 0x00E2},
-    {"accueil", 2, 0x0223},
-};
-
-// ---------------------------------------------------------------------------
 // Etat
 // ---------------------------------------------------------------------------
 static volatile bool bpDemarre = false;
@@ -127,7 +92,7 @@ static const uint8_t BP_REF_MEDIA[] = {0x02, 0x01};      // rapport 2, entree
 static const uint8_t BP_REF_VOYANTS[] = {0x01, 0x02};    // rapport 1, sortie
 
 static const BpValeur bvInfo = {BP_HID_INFO, sizeof(BP_HID_INFO)};
-static const BpValeur bvCarte = {bpDescripteur, sizeof(bpDescripteur)};
+static const BpValeur bvCarte = {btDescripteur, sizeof(btDescripteur)};
 static const BpValeur bvProtocole = {BP_PROTOCOLE, sizeof(BP_PROTOCOLE)};
 static const BpValeur bvClavier = {BP_VIDE, 8};
 static const BpValeur bvMedia = {BP_VIDE, 2};
@@ -389,7 +354,7 @@ static void harmonie_bt_oublier() {
 /// Appuie sur une touche pendant `ms` millisecondes. Faux si la touche est inconnue ou
 /// qu'aucun PC n'est connecte.
 static bool harmonie_bt_touche(const char *nom, uint32_t ms) {
-  for (const auto &t : BP_TOUCHES) {
+  for (const auto &t : BT_TOUCHES) {
     if (strcmp(t.nom, nom) != 0) continue;
     if (!bpConnecte) return false;
     if (bpRapportRelache) { esp_timer_stop(bpTimerRelache); bpRelacher(nullptr); }
@@ -404,4 +369,4 @@ static bool harmonie_bt_touche(const char *nom, uint32_t ms) {
 
 static bool harmonie_bt_connecte() { return bpConnecte; }
 
-#endif  // HARMONIE_CORE_CONTEXT && HARMONIE_BT_PC
+#endif  // HARMONIE_CORE_CONTEXT && HARMONIE_BT_BLE

@@ -214,7 +214,8 @@ static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return
 #define HARMONIE_CORE_CONTEXT
 #include "unifying_core.h"
 #include "hot_core.h"
-#include "bt_pc.h"
+#include "bt_ble.h"
+#include "bt_classique.h"
 
 static void stopRf() {
   hubPairMode = false;
@@ -372,28 +373,28 @@ void HarmonieHub::ressources_effacer() {
   if (!ok) ESP_LOGW("harmonie_hub", "ressources : effacement refuse (emission en cours)");
 }
 
-void HarmonieHub::ble_touche(const std::string &touche, int duree_ms) {
-#ifdef HARMONIE_BT_PC
+void HarmonieHub::bt_touche(const std::string &touche, int duree_ms) {
+#ifdef HARMONIE_BT
   if (!harmonie_bt_touche(touche.c_str(), duree_ms > 0 ? duree_ms : 60))
-    ESP_LOGW(TAG, "Bluetooth : touche %s non envoyee (aucun PC connecte ou touche inconnue)", touche.c_str());
+    ESP_LOGW(TAG, "Bluetooth : touche %s non envoyee (aucun appareil connecte ou touche inconnue)", touche.c_str());
 #else
-  ESP_LOGW(TAG, "Bluetooth PC desactive (bluetooth_pc: true dans le YAML)");
+  ESP_LOGW(TAG, "Bluetooth desactive (bluetooth: ble ou classique dans le YAML)");
 #endif
 }
 
-void HarmonieHub::ble_appairer(int secondes) {
-#ifdef HARMONIE_BT_PC
+void HarmonieHub::bt_appairer(int secondes) {
+#ifdef HARMONIE_BT
   harmonie_bt_appairer(secondes > 0 ? secondes : 120);
 #else
-  ESP_LOGW(TAG, "Bluetooth PC desactive (bluetooth_pc: true dans le YAML)");
+  ESP_LOGW(TAG, "Bluetooth desactive (bluetooth: ble ou classique dans le YAML)");
 #endif
 }
 
-void HarmonieHub::ble_oublier() {
-#ifdef HARMONIE_BT_PC
+void HarmonieHub::bt_oublier() {
+#ifdef HARMONIE_BT
   harmonie_bt_oublier();
 #else
-  ESP_LOGW(TAG, "Bluetooth PC desactive (bluetooth_pc: true dans le YAML)");
+  ESP_LOGW(TAG, "Bluetooth desactive (bluetooth: ble ou classique dans le YAML)");
 #endif
 }
 
@@ -459,7 +460,7 @@ void HarmonieHub::set_activity_delay_ms(uint32_t ms) {
 }
 
 void HarmonieHub::loop() {
-#ifdef HARMONIE_BT_PC
+#ifdef HARMONIE_BT
   // Bluetooth demarre 8 s apres le boot : le Wi-Fi et l'API ont deja pris leur memoire, et
   // un echec ne bloque pas le reste du hub (il est seulement note dans le journal).
   if (!bt_lance_ && millis() > 8000) {

@@ -49,10 +49,10 @@ class HarmonieHub : public Component {
   void emettre_ir(int khz, const std::vector<int32_t> &durees);
   // demande a la telecommande de se synchroniser (comme depuis son menu)
   void synchroniser_telecommande();
-  // Clavier Bluetooth vers un PC (option bluetooth_pc) : sans effet si l'option est absente
-  void ble_touche(const std::string &touche, int duree_ms);
-  void ble_appairer(int secondes);
-  void ble_oublier();
+  // Clavier Bluetooth du hub (option bluetooth: ble ou classique) : sans effet sinon
+  void bt_touche(const std::string &touche, int duree_ms);
+  void bt_appairer(int secondes);
+  void bt_oublier();
 
   // appelees depuis la tache radio (via file d'attente, jamais directement)
   struct IrMsg {
