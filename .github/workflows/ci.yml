@@ -54,6 +54,7 @@ jobs:
       - name: Compiler avec le Bluetooth PC (bluetooth_pc true)
         working-directory: esphome
         run: |
+          set -o pipefail      # sans lui, « | tee » masquait l'echec de la compilation
           sed 's/bluetooth_pc: false/bluetooth_pc: true/' ci.yaml > ci-bt.yaml
           grep -q "bluetooth_pc: true" ci-bt.yaml
           esphome compile ci-bt.yaml 2>&1 | tee /tmp/bt.log

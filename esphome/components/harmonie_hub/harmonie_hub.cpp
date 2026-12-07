@@ -149,12 +149,17 @@ static void harmony_on_brut(const uint8_t *d, size_t n) {
 
 // Reglages modifies sur la telecommande (put Settings, tache radio) -> evenement Home
 // Assistant « esphome.harmonie_reglages » envoye par loop(). Le dernier envoi l'emporte.
-static char g_reglages[12288];
+static constexpr size_t REGLAGES_MAX = 12288;
+#ifdef HARMONIE_TAMPONS_TAS
+static char *g_reglages = nullptr;   // dans le tas (voir hotAllouer)
+#else
+static char g_reglages[REGLAGES_MAX];
+#endif
 static volatile bool g_reglages_pret = false;
 static portMUX_TYPE g_reglages_mux = portMUX_INITIALIZER_UNLOCKED;
 static void harmony_on_put(const char *nom, const uint8_t *json, size_t n) {
-  if (strcmp(nom, "Settings") != 0) return;
-  if (n >= sizeof(g_reglages)) {
+  if (strcmp(nom, "Settings") != 0 || g_reglages == nullptr) return;
+  if (n >= REGLAGES_MAX) {
     ESP_LOGW(TAG, "Reglages de la telecommande trop longs (%u octets) : non transmis", static_cast<unsigned>(n));
     return;
   }
@@ -295,6 +300,13 @@ static int hub_state() {
 
 void HarmonieHub::setup() {
   hotVersionInit();
+#ifdef HARMONIE_TAMPONS_TAS
+  // avant la tache radio et le Wi-Fi : le tas est encore peu fragmente
+  g_reglages = static_cast<char *>(malloc(REGLAGES_MAX));
+  if (!hotAllouer() || g_reglages == nullptr) ESP_LOGE(TAG, "memoire insuffisante pour les tampons radio");
+#else
+  hotAllouer();
+#endif
   RES_VERROU(); RES_DEVERROU();   // cree le semaphore des ressources avant tout acces concurrent
   g_ir_queue = xQueueCreate(4, sizeof(IrMsg));
   g_cmd_queue = xQueueCreate(6, sizeof(CmdMsg));

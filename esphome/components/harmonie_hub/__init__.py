@@ -132,6 +132,7 @@ async def to_code(config):
         except ImportError:
             pass
         cg.add_define("HARMONIE_BT_PC")
+        cg.add_define("HARMONIE_TAMPONS_TAS")   # grands tampons dans le tas : la DRAM statique va au controleur BT
         # BLE seul avec NimBLE (plus leger que Bluedroid), peripherique seulement, une connexion.
         for k, v in (("CONFIG_BT_ENABLED", True),
                      ("CONFIG_BT_NIMBLE_ENABLED", True), ("CONFIG_BT_BLUEDROID_ENABLED", False),

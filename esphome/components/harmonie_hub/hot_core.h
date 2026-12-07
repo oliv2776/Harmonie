@@ -46,7 +46,24 @@ static SemaphoreHandle_t resMutex = nullptr;
 // l'objet etait abandonne en silence et la telecommande restait sur « Enregistrement des
 // modifications sur votre hub Harmony ».
 static constexpr size_t HOT_MAX = 6144;   // put Settings mesure : ~550 octets compresses
+static constexpr size_t HOT_JSON_MAX = 12288;   // JSON decompresse (meme raison que HOT_MAX)
+#ifdef HARMONIE_TAMPONS_TAS
+// Avec le Bluetooth, le controleur reserve une zone fixe de la RAM statique (DRAM) : les grands
+// tampons passent dans le tas, alloues une fois au demarrage (hotAllouer, avant la tache radio).
+static uint8_t *hotBuf = nullptr;
+static uint8_t *hotJson = nullptr;
+static bool hotAllouer() {
+  if (!hotBuf) hotBuf = static_cast<uint8_t *>(malloc(HOT_MAX));
+  if (!hotJson) hotJson = static_cast<uint8_t *>(malloc(HOT_JSON_MAX));
+  return hotBuf != nullptr && hotJson != nullptr;
+}
+static bool hotTamponsPrets() { return hotBuf != nullptr && hotJson != nullptr; }
+#else
 static uint8_t hotBuf[HOT_MAX];
+static uint8_t hotJson[HOT_JSON_MAX];
+static bool hotAllouer() { return true; }
+static bool hotTamponsPrets() { return true; }
+#endif
 static size_t hotLong = 0;
 static bool hotEnCours = false;
 static uint8_t hotIdxAttendu = 0;   // index (4 bits) du prochain fragment de suite
@@ -69,7 +86,6 @@ static uint32_t hotVersionConfig = 100;
 static void hotVersionInit() { hotVersionConfig = 1000 + (esp_random() % 1000000); }
 // HARMONIE_DISCOVERY_URI : defini dans provision_core.h (forme enregistree par la telecommande).
 static uint8_t hotSeqDistant = 0;
-static uint8_t hotJson[12288];   // JSON decompresse (meme raison que HOT_MAX)
 static void hotEmettreIR(const uint8_t *b, size_t n);
 
 static void aqAjouterOctets(const uint8_t *t, uint8_t n) {
@@ -357,6 +373,9 @@ static void hotEmettreObjet(uint32_t typeObj, const char *json, size_t nj) {
 
 // Appareils de l'activite en cours de demarrage (notifications de progression).
 static constexpr uint8_t HOT_PROGRES_MAX = 16;
+// Un seul decompresseur (~11 Ko) pour tout le hub : il ne sert que dans la tache radio, une
+// decompression apres l'autre (requete entrante, lecture de l'ActivityList).
+static tinfl_decompressor hotDec;
 static uint32_t hotProgresDevs[HOT_PROGRES_MAX];
 static uint8_t hotProgresNb = 0, hotProgresEnvoyes = 0;
 static uint32_t hotProgresVu = 0, hotProgresDernier = 0;
@@ -368,7 +387,7 @@ static uint8_t hotAppareilsActivite(const char *id, uint32_t *out, uint8_t cap) 
   if (r == nullptr || !r->pret || r->rawLen == 0) return 0;
   uint8_t *j = static_cast<uint8_t *>(malloc(r->rawLen + 1));
   if (j == nullptr) return 0;
-  static tinfl_decompressor dec;
+  tinfl_decompressor &dec = hotDec;
   tinfl_init(&dec);
   size_t entree = r->defLen, n = r->rawLen;
   // flux deflate non final (vide avec Z_SYNC_FLUSH) : NEEDS_MORE_INPUT une fois tout sorti
@@ -558,11 +577,11 @@ static void hotTraiterObjet() {
     hotEmettreCharge(type, compteur, rep, nj + 1);
     return;
   }
-  // decompresseur statique : tinfl_decompress_mem_to_mem le placerait sur la
+  // decompresseur partage (hotDec) : tinfl_decompress_mem_to_mem le placerait sur la
   // pile (~11 Ko) et ferait deborder la pile de loopTask (8 Ko)
-  static tinfl_decompressor dec;
+  tinfl_decompressor &dec = hotDec;
   tinfl_init(&dec);
-  size_t entree = lg, n = sizeof(hotJson) - 1;
+  size_t entree = lg, n = HOT_JSON_MAX - 1;
   const tinfl_status st = tinfl_decompress(&dec, hotBuf + i, &entree, hotJson, hotJson, &n,
                                            TINFL_FLAG_PARSE_ZLIB_HEADER |
                                            TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
@@ -794,7 +813,7 @@ static void hotFinTrame() {
 
 /// Appelee pour chaque trame recue une fois la telecommande appairee.
 static void hotRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
-  if (pipe == 0 || n != 32 || (p[1] & 0x1F) != 0x12) return;
+  if (pipe == 0 || n != 32 || (p[1] & 0x1F) != 0x12 || !hotTamponsPrets()) return;
   const uint8_t h = p[3];
   if ((h & 0xE0) == 0x20) {
     // premier fragment : une reemission du meme debut (ACK perdu) ne doit pas tout relancer
