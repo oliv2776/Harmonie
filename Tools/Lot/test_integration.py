@@ -19,6 +19,7 @@ for nom in ("voluptuous", "homeassistant", "homeassistant.components", "homeassi
             "homeassistant.helpers.entity_registry"):
     sys.modules[nom] = MagicMock()
 sys.modules["homeassistant.components"].frontend = MagicMock()
+sys.modules["homeassistant.core"].callback = lambda f: f   # décorateur transparent : méthodes testables
 
 dossier = os.path.join(ICI, "..", "..", "custom_components", "harmonie")
 spec = importlib.util.spec_from_file_location("harmonie", os.path.join(dossier, "__init__.py"),
@@ -48,6 +49,37 @@ class Tests(unittest.TestCase):
             await asyncio.sleep(0.5)
         asyncio.run(run())
         return actions, [(e["clics"], e["long"]) for e in evts]
+
+    def test_reconnexion_du_hub_ne_rejoue_pas_la_touche(self):
+        """Le hub republie « Commande reçue » à chaque reconnexion de l'API : pas un appui."""
+        act = sys.modules["harmonie.activites"]
+        act.STATE_UNAVAILABLE, act.STATE_UNKNOWN = "unavailable", "unknown"
+        act._est_capteur = lambda *a, **k: True
+        hass = MagicMock()
+        a = act.Activites(hass, lambda: {"devices": [], "activities": []}, lambda: {})
+        ent = "sensor.hub" + act.SUFFIXE_COMMANDE
+
+        def etat(v):
+            return types.SimpleNamespace(state=v)
+
+        def evt(ancien, nouveau):
+            a._commande(types.SimpleNamespace(data={"entity_id": ent, "old_state": ancien and etat(ancien),
+                                                     "new_state": etat(nouveau)}))
+
+        def appuis():
+            return sum(1 for c in hass.bus.async_fire.call_args_list if c.args[0] == act.EVENEMENT_TOUCHE)
+
+        evt(None, "1|brut:00")                 # chargement de l'entité : pas un appui
+        self.assertEqual(appuis(), 0)
+        evt("1|brut:00", "2|brut:00")          # vrai appui
+        self.assertEqual(appuis(), 1)
+        evt("2|brut:00", "unavailable")        # coupure de l'API
+        evt("unavailable", "2|brut:00")        # reconnexion : même valeur republiée
+        self.assertEqual(appuis(), 1)
+        evt("unavailable", "3|brut:00")        # appui fait pendant la coupure : il compte
+        self.assertEqual(appuis(), 2)
+        evt("3|brut:00", "4|brut:00")
+        self.assertEqual(appuis(), 3)
 
     def test_geste_bref_sans_attente(self):
         a, e = self._gestes([(0, "press"), (0.1, "release")], {"court": "c"})

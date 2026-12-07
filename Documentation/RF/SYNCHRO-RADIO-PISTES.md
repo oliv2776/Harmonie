@@ -577,3 +577,16 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   après 5 min sans qu'il y ait de problème.
 - Releases : workflow `release.yml`, une release GitHub (non pré-version) par tag `v*`, pour
   que HACS propose la mise à jour. Le tag doit égaler la version de `manifest.json`.
+
+## 2026-12-07 — v0.9.28 : dernière touche rejouée à chaque reconnexion de l'API
+
+- Constat (historique HA) : la connexion API entre HA et le hub tombe toutes les ~95 s depuis au
+  moins le 2026-12-06 13h (710 coupures en 19 h), rétablie en 0,2 à 1,3 s : ce ne sont pas des
+  redémarrages de l'ESP32. 95 s correspond au délai de garde de HA (pas de réponse aux pings
+  pendant 90 s). Cause non trouvée ; à chercher dans le journal du hub. Avertissements HA la nuit :
+  « Timeout waiting for DeviceCapabilitiesResponse after 10.0s ».
+- Effet de bord corrigé : à chaque reconnexion, HA reçoit de nouveau la dernière valeur de
+  « Commande reçue » (indisponible → même valeur) et l'intégration rejouait la dernière touche.
+  Elle est maintenant ignorée (test `test_reconnexion_du_hub_ne_rejoue_pas_la_touche`).
+- Workflow release.yml : crée lui-même le tag v<version> et la release (non pré-version) au
+  push sur main quand la version de manifest.json n'a pas encore de release.

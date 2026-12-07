@@ -309,7 +309,15 @@ class Activites:
         etat = event.data.get("new_state")
         if etat is None or etat.state in (STATE_UNKNOWN, STATE_UNAVAILABLE, "") or "|" not in etat.state:
             return
-        if event.data.get("old_state") is None:      # (re)chargement de l'entité, pas un appui
+        ancien = event.data.get("old_state")
+        deja_vue = etat.state == getattr(self, "_derniere_commande", None)
+        self._derniere_commande = etat.state
+        if ancien is None:      # (re)chargement de l'entité, pas un appui
+            return
+        # Reconnexion du hub à Home Assistant : il republie la dernière valeur du capteur
+        # (indisponible → même valeur). Ce n'est pas un appui : sans ce filtre, la dernière
+        # touche était rejouée à chaque reconnexion de l'API (toutes les ~95 s le 2026-12-07).
+        if ancien.state == STATE_UNAVAILABLE and deja_vue:
             return
         ids = self._ids()
         appareil, commande, infos = touche(self._config(), ids, etat.state,

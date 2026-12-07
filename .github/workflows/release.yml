@@ -1,26 +1,40 @@
-# Release GitHub pour chaque tag de version (v0.9.27…) : HACS ne propose une mise à jour
-# que pour une release publiée (pas un simple tag, ni une pré-version sauf option « bêta »).
+# Release GitHub pour chaque version : HACS ne propose une mise à jour que pour une release
+# publiée (pas un simple tag, ni une pré-version sauf option « bêta »).
+# - push sur main : si la version de manifest.json n'a pas encore de release, le tag v<version>
+#   et sa release sont créés ici (le tag n'a pas à être poussé à la main) ;
+# - push d'un tag v* : release de ce tag, s'il égale la version du manifest.
 name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
+
+concurrency: release
 
 jobs:
   release:
-    name: Publier la release du tag
+    name: Publier la release de la version
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - name: Version du manifest identique au tag
+      - name: Tests rapides
         run: |
-          v=$(python3 -c "import json; print(json.load(open('custom_components/harmonie/manifest.json'))['version'])")
-          test "v$v" = "$GITHUB_REF_NAME" || { echo "manifest.json ($v) ≠ tag ($GITHUB_REF_NAME)"; exit 1; }
-      - name: Créer la release
+          for t in Tools/Lot/test_lot.py Tools/Lot/test_integration.py Tools/Hub/test_*.py; do python3 -I "$t"; done
+          cd esphome/tests && g++ -std=c++17 -o /tmp/to test_outbox.cpp && /tmp/to
+      - name: Créer la release si elle manque
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --latest
+          v=$(python3 -c "import json; print(json.load(open('custom_components/harmonie/manifest.json'))['version'])")
+          tag="v$v"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "manifest.json ($v) ≠ tag ($GITHUB_REF_NAME)"; exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "release $tag déjà publiée"; exit 0
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --generate-notes --latest
