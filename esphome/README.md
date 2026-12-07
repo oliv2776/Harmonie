@@ -21,6 +21,9 @@ tout seul dans Home Assistant (module ESPHome), sans logiciel sur le Mac ni brok
 | Activité en cours | texte | Id- de l'activité lancée depuis la télécommande, ou « aucune » |
 | Commande reçue | texte | dernier appui transmis par la télécommande (`n|brut:<hex>`), décodé par l'intégration |
 | Redémarrer le hub | bouton | redémarre l'ESP32 (les ressources, gardées en RAM, sont à resynchroniser) |
+| PC Bluetooth connecté | capteur binaire | avec `bluetooth_pc: true` : un PC est connecté au clavier Bluetooth du hub |
+| Bluetooth (journal) | texte | avec `bluetooth_pc: true` : dernière étape Bluetooth (démarrage, appairage, connexion) |
+| Mémoire libre / Plus grand bloc libre | capteurs | mémoire de l'ESP32, à surveiller avec le Bluetooth |
 
 ## Installation
 1. Copier `secrets.example.yaml` en `secrets.yaml` (ignoré par git) et le remplir : le Wi-Fi
@@ -84,3 +87,22 @@ Valeurs réglables : `HARMONIE_ACCOUNT_ID`, `HARMONIE_REMOTE_ID`, `HARMONIE_EMAI
 
 Test hôte (sans ESP32) : `cd esphome/tests && g++ -std=c++11 -o /tmp/tp test_provision.cpp && /tmp/tp`.
 Mode hub vérifié sur la télécommande, avec le firmware ESPHome comme avec le contrôleur PlatformIO.
+
+## Clavier Bluetooth vers un PC (`bluetooth_pc: true`)
+
+Le hub se présente aussi comme un clavier Bluetooth Low Energy (« Harmonie ») avec touches
+multimédia, pour un PC media center sous Linux ou Windows. Pile NimBLE, BLE seul : la mémoire du
+Bluetooth classique est rendue au démarrage. Un seul PC connecté à la fois ; plusieurs peuvent rester
+appairés (3 au plus), le premier qui se reconnecte est servi.
+
+1. `bluetooth_pc: true` sous `harmonie_hub:` et les actions `ble_touche`, `ble_appairer`,
+   `ble_oublier` (voir `harmonie-hub.yaml`), puis reflasher. Le Bluetooth démarre 8 s après le boot.
+2. Panneau Harmonie → Appareils → Ajouter → **PC Bluetooth** → « Rendre le hub visible (2 min) »,
+   puis sur le PC : ajouter un appareil Bluetooth → « Harmonie ».
+3. Ajouter le PC à une activité ; ses touches passent par le service `harmonie.bt_touche`
+   (`touche` : haut, bas, gauche, droite, ok, retour, menu, accueil, lecture_pause, stop, suivant,
+   precedent, avance, recul, volume_plus, volume_moins, muet, plein_ecran, espace, page_haut,
+   page_bas, f1…f4).
+
+Hors de la fenêtre d'appairage, le hub n'est visible que des PC déjà appairés. Consoles (PS4, Switch,
+Wii) : non prises en charge, elles demandent le Bluetooth classique, bien plus gourmand en mémoire.

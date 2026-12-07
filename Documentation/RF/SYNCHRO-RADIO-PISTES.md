@@ -614,3 +614,20 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   WebKit ; identifiants `com.local.harmonieinde` / `com.local.harmonienatif`, exécutables
   `HarmonieInde` / `HarmonieNatif` ; variables `HARMONIE_*` (anciennes `HARMONY_*` acceptées).
 - Plus d'avertissement de troncature dans resource_core.h (nom de fichier à la taille de la source).
+
+## 2026-12-07 — branche bluetooth-pc : clavier BLE vers un PC media center
+
+- Choix : PC seulement (Linux / Windows), en BLE avec NimBLE. Les consoles demandent le Bluetooth
+  classique (Bluedroid + contrôleur BR/EDR), bien plus lourd ; c'est la pile elle-même qui coûte
+  la mémoire, pas le nombre de connexions (quelques Ko par connexion).
+- Cause probable des plantages en boucle de v0.9.22 : `btNoter()` s'appelait elle-même
+  (`btNoter("%s", t)` dans son propre corps) → débordement de pile à la première ligne de journal.
+- `bt_pc.h` : HID over GATT (service 0x1812, carte de rapports clavier + Consumer, rapport de
+  voyants), batterie 0x180F, informations 0x180A (PnP). Appairage « juste ça marche » avec liaison
+  gardée en NVS ; annonces toutes les 100-200 ms, visibles de tous seulement pendant la fenêtre
+  d'appairage. Une connexion (`CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1`), 3 liaisons.
+- `bleInUse()` vrai : le cœur Arduino 3.3 garde la mémoire BLE et rend celle du Bluetooth classique.
+- Démarrage différé de 8 s ; chaque échec est écrit dans « Bluetooth (journal) » sans bloquer le hub.
+- CI : seconde compilation avec `bluetooth_pc: true` (taille RAM / Flash dans le journal).
+- À vérifier sur le matériel : mémoire libre après activation, appairage Windows et Linux,
+  stabilité de la radio de la télécommande et du Wi-Fi avec le BLE actif.

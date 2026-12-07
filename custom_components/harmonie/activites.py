@@ -74,6 +74,8 @@ def appel_service(appareil: dict, commande: str, donnees: dict | None = None) ->
         code = "ha:light.turn_on"
     else:
         code = next((c.get("keycode", "") for c in appareil.get("commands", []) if c.get("name") == commande), "")
+    if code.startswith("bt:") and code[3:]:     # PC Bluetooth : touche envoyée par le hub (clavier BLE)
+        return "harmonie", "bt_touche", {"touche": code[3:]}
     if not code.startswith("ha:") or "." not in code[3:]:
         return None
     domaine, service = code[3:].split(".", 1)

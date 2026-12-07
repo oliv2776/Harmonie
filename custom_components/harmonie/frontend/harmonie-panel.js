@@ -8,6 +8,7 @@ const ICONS = {
   projector: "M3 8h18v8H3zM15 12a2 2 0 104 0 2 2 0 00-4 0M6 16v2M18 16v2",
   thermo: "M10 14V5a2 2 0 014 0v9a4 4 0 11-4 0z",
   tv: "M3 5h18v12H3zM8 21h8M12 17v4",
+  pc: "M4 4h16v11H4zM2 19h20M9 15v4M15 15v4",
   pad: "M3 8h18v9H3zM8 11v3M6.5 12.5h3",
   music: "M9 18V6l10-2v12M6.5 20a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM16.5 18a2.5 2.5 0 100-5 2.5 2.5 0 000 5z",
   film: "M3 4h18v16H3zM7 4v16M17 4v16",
@@ -21,7 +22,7 @@ function devKind(d) {
   if (d.type === "ha") return ({ switch: "plug", fan: "fan", cover: "blinds", climate: "thermo" })[(d.ha_entity || "").split(".")[0]] || "lamp";
   return ({ 1: "tv", 2: "film", 3: "music", 4: "film" })[d.type] || "pad";
 }
-const DEV_ICONS = [["tv", "Télévision"], ["film", "Lecteur"], ["pad", "Boîtier"], ["music", "Audio"], ["speaker", "Enceinte"], ["projector", "Projecteur"],
+const DEV_ICONS = [["tv", "Télévision"], ["pc", "Ordinateur"], ["film", "Lecteur"], ["pad", "Boîtier"], ["music", "Audio"], ["speaker", "Enceinte"], ["projector", "Projecteur"],
   ["lamp", "Lumière"], ["plug", "Prise"], ["fan", "Ventilateur"], ["blinds", "Volet"], ["thermo", "Chauffage"]];
 const BOOLS = { TwelveHourClock: "Horloge 12 heures", IsWiFiEnabled: "Wi-Fi", ScreenLockFlag: "Verrouillage de l'écran",
   EditLock: "Verrouillage de l'édition", HapticFlag: "Retour haptique", AccelFlag: "Capteur de mouvement",
@@ -857,14 +858,53 @@ class HarmoniePanel extends HTMLElement {
       commands: C.map(c => ({ name: c, keycode: "ha:" + dom + "." + svc[c] })), inputs: [],
       power: { type: off ? "discrete" : "", on: on ? [on] : [], off: off ? [off] : [], toggle: C.includes("Basculer") ? ["Basculer"] : [] } };
   }
+  // PC media center piloté par le Bluetooth du hub (option « bluetooth_pc: true ») : le hub se
+  // présente comme un clavier BLE ; chaque commande « bt:<touche> » passe par harmonie.bt_touche.
+  _addBtDevice() {
+    const st = (this._hass || {}).states || {};
+    const capteur = Object.keys(st).find(e => /^binary_sensor\..*_pc_bluetooth_connecte$/.test(e));
+    const B = this._bt = this._bt || { nom: "PC media center", msg: "" };
+    const T = [["Haut", "haut"], ["Bas", "bas"], ["Gauche", "gauche"], ["Droite", "droite"], ["OK", "ok"], ["Retour", "retour"],
+      ["Menu", "menu"], ["Accueil", "accueil"], ["Lecture/Pause", "lecture_pause"], ["Stop", "stop"], ["Suivant", "suivant"],
+      ["Précédent", "precedent"], ["Avance rapide", "avance"], ["Retour rapide", "recul"], ["Volume +", "volume_plus"],
+      ["Volume -", "volume_moins"], ["Muet", "muet"], ["Plein écran", "plein_ecran"], ["Espace", "espace"], ["Page précédente", "page_haut"],
+      ["Page suivante", "page_bas"]];
+    const fermer = () => { this._adding = false; this._bt = null; this._render(); };
+    const appairer = async () => {
+      try {
+        await this._hass.callService("harmonie", "bt_appairer", { secondes: 120 });
+        B.msg = "Le hub est visible 2 minutes : sur le PC, ajoutez un appareil Bluetooth et choisissez « Harmonie ».";
+      } catch (e) { B.msg = "Échec : " + (e.message || e); }
+      this._render();
+    };
+    const ajouter = () => {
+      this._cfg.devices.push({ id: uid(), name: B.nom.trim() || "PC media center", maker: "Bluetooth", model: "Clavier BLE", type: "ha", icon: "pc",
+        ha_entity: capteur, commands: T.map(([n, k]) => ({ name: n, keycode: "bt:" + k })), inputs: [], power: { type: "", on: [], off: [], toggle: [] } });
+      this._adding = false; this._bt = null; this._save();
+    };
+    if (!capteur) return h("div", { class: "pick" }, h("p", { class: "warn" },
+      "Le Bluetooth du hub n'est pas activé. Dans le YAML ESPHome du hub, mettez « bluetooth_pc: true » sous harmonie_hub et ajoutez les actions ble_touche, ble_appairer et ble_oublier (voir esphome/harmonie-hub.yaml du dépôt), puis reflashez."),
+      h("button", { class: "danger", onclick: fermer }, "Annuler"));
+    const conn = st[capteur].state === "on";
+    const nom = h("input", { value: B.nom, "aria-label": "Nom de l'appareil" });
+    nom.addEventListener("input", () => { B.nom = nom.value; });
+    return h("div", { class: "pick" },
+      h("small", {}, "Nom"), nom,
+      h("p", { class: "mut" }, conn ? "Un PC est connecté au hub." : "Aucun PC connecté. Appairez-le une fois : il se reconnecte ensuite tout seul au hub."),
+      h("button", { onclick: appairer }, "Rendre le hub visible (2 min)"),
+      B.msg ? h("p", { class: "mut", role: "status" }, B.msg) : null,
+      h("p", { class: "mut" }, "Linux ou Windows : le hub se présente comme un clavier avec touches multimédia. Un seul PC connecté à la fois."),
+      h("div", { class: "wnav" }, h("button", { class: "danger", onclick: fermer }, "Annuler"),
+        h("button", { class: "pri", onclick: ajouter }, "Ajouter le PC")));
+  }
   // Fenêtre modale : fond assombri, Échap ou clic à côté pour fermer.
   _addDialog() {
     const close = () => { this._adding = false; this._ar = null; this._haf = null; this._render(); };
     const tab = (k, l) => h("button", { class: "chip" + (this._addTab === k ? " on" : ""), onclick: () => { this._addTab = k; this._render(); } }, l);
-    const body = this._addTab === "ha" ? this._addHaDevice() : this._addDevice();
+    const body = this._addTab === "ha" ? this._addHaDevice() : this._addTab === "bt" ? this._addBtDevice() : this._addDevice();
     const dlg = h("div", { class: "dlg", role: "dialog", "aria-modal": "true", "aria-label": "Ajouter un appareil" },
       h("div", { class: "dhd" }, h("h2", {}, "Ajouter un appareil"), h("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕")),
-      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)")), body);
+      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)"), tab("bt", "PC Bluetooth")), body);
     const ovl = h("div", { class: "ovl", onclick: e => { if (e.target === ovl) close(); } }, dlg);
     this._installEsc();
     return ovl;

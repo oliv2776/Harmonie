@@ -50,6 +50,19 @@ api:
     - action: ressources_effacer
       then:
         - lambda: 'id(hub)->ressources_effacer();'
+    # Clavier Bluetooth vers un PC (bluetooth_pc: true plus bas) ; sans l'option, elles ne font
+    # qu'ecrire un avertissement dans le journal
+    - action: ble_touche
+      variables: {touche: string, duree_ms: int}
+      then:
+        - lambda: 'id(hub)->ble_touche(touche, duree_ms);'
+    - action: ble_appairer
+      variables: {secondes: int}
+      then:
+        - lambda: 'id(hub)->ble_appairer(secondes);'
+    - action: ble_oublier
+      then:
+        - lambda: 'id(hub)->ble_oublier();'
 # Heure et fuseau fournis par Home Assistant : le hub les transmet a la telecommande
 # (harmony.engine?getTime), qui regle ainsi son horloge.
 time:
@@ -90,6 +103,9 @@ harmonie_hub:
   csn_pin: 5
   transmitter: ir_tx
   forward_ir: true      # rejoue aussi sur la LED IR les ordres IR de la telecommande
+  # true : le hub devient aussi un clavier Bluetooth (BLE) pour un PC media center ; un seul PC
+  # connecte a la fois. Surveiller « Memoire libre » apres l'activation.
+  bluetooth_pc: false
   # Identite du compte : celle que la telecommande a deja enregistree (lue par USB avec
   # Harmonie indé, ou dans la reponse getProvisionInfo). Sans elle, pas de synchro radio.
   account_id: !secret harmonie_account_id
@@ -116,3 +132,16 @@ number:
 button:
   - platform: restart
     name: "Redémarrer le hub"
+
+# Memoire du hub, vue dans Home Assistant (a surveiller avec le Bluetooth)
+debug:
+  update_interval: 60s
+
+sensor:
+  - platform: debug
+    free:
+      name: "Mémoire libre"
+      entity_category: diagnostic
+    block:
+      name: "Plus grand bloc libre"
+      entity_category: diagnostic

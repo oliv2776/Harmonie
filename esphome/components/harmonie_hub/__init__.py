@@ -32,6 +32,9 @@ CONF_ACTIVITY = "activity"
 CONF_COMMAND = "command"
 CONF_REPAIR = "repair"
 CONF_REMOTE_STATE = "remote_state"
+CONF_BLUETOOTH_PC = "bluetooth_pc"
+CONF_BT_CONNECTED = "bt_connected"
+CONF_BT_JOURNAL = "bt_journal"
 CONF_TEST_IR = "test_ir"
 CONF_ACCOUNT_ID = "account_id"
 CONF_REMOTE_ID = "remote_id"
@@ -50,6 +53,15 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_CSN_PIN, default=5): cv.int_range(0, 39),
         cv.Optional(CONF_TRANSMITTER): cv.use_id(remote_transmitter.RemoteTransmitterComponent),
         cv.Optional(CONF_FORWARD_IR, default=True): cv.boolean,
+        # Clavier Bluetooth Low Energy vers un PC media center (NimBLE, BLE seul). Desactive :
+        # aucun code Bluetooth n'est compile et la memoire reste celle d'avant.
+        cv.Optional(CONF_BLUETOOTH_PC, default=False): cv.boolean,
+        cv.Optional(CONF_BT_CONNECTED, default={"name": "PC Bluetooth connecté"}): binary_sensor.binary_sensor_schema(
+            device_class="connectivity", icon="mdi:bluetooth"
+        ),
+        cv.Optional(CONF_BT_JOURNAL, default={"name": "Bluetooth (journal)"}): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:bluetooth-settings"
+        ),
         cv.Optional(CONF_ACCOUNT_ID): _texte_simple,
         cv.Optional(CONF_REMOTE_ID): _texte_simple,
         cv.Optional(CONF_EMAIL): _texte_simple,
@@ -110,6 +122,33 @@ async def to_code(config):
     cg.add_define("USE_API_HOMEASSISTANT_SERVICES")
     cg.add_library("SPI", None)
     cg.add_library("Preferences", None)  # mémorisation du mode hub (NVS)
+
+    if config[CONF_BLUETOOTH_PC]:
+        from esphome.components.esp32 import add_idf_sdkconfig_option, request_bluetooth
+        request_bluetooth()                      # composant « bt » d'ESP-IDF (exclu par defaut)
+        try:
+            from esphome.components.esp32 import request_software_coexistence
+            request_software_coexistence()       # Wi-Fi et Bluetooth sur la meme antenne
+        except ImportError:
+            pass
+        cg.add_define("HARMONIE_BT_PC")
+        # BLE seul avec NimBLE (plus leger que Bluedroid), peripherique seulement, une connexion.
+        for k, v in (("CONFIG_BT_ENABLED", True),
+                     ("CONFIG_BT_NIMBLE_ENABLED", True), ("CONFIG_BT_BLUEDROID_ENABLED", False),
+                     ("CONFIG_BTDM_CTRL_MODE_BLE_ONLY", True), ("CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY", False),
+                     ("CONFIG_BTDM_CTRL_MODE_BTDM", False), ("CONFIG_BTDM_CTRL_BLE_MAX_CONN", 1),
+                     ("CONFIG_BT_NIMBLE_ROLE_CENTRAL", False), ("CONFIG_BT_NIMBLE_ROLE_OBSERVER", False),
+                     ("CONFIG_BT_NIMBLE_ROLE_PERIPHERAL", True), ("CONFIG_BT_NIMBLE_ROLE_BROADCASTER", True),
+                     ("CONFIG_BT_NIMBLE_MAX_CONNECTIONS", 1), ("CONFIG_BT_NIMBLE_MAX_BONDS", 3),
+                     ("CONFIG_BT_NIMBLE_MAX_CCCDS", 8), ("CONFIG_BT_NIMBLE_NVS_PERSIST", True),
+                     ("CONFIG_BT_NIMBLE_SECURITY_ENABLE", True), ("CONFIG_BT_NIMBLE_SM_SC", True),
+                     ("CONFIG_BT_NIMBLE_SM_LEGACY", True), ("CONFIG_BT_NIMBLE_PINNED_TO_CORE_0", True),
+                     ("CONFIG_BT_NIMBLE_LOG_LEVEL_NONE", True)):
+            add_idf_sdkconfig_option(k, v)
+        sens = await binary_sensor.new_binary_sensor(config[CONF_BT_CONNECTED])
+        cg.add(var.set_bt_connected_sensor(sens))
+        sens = await text_sensor.new_text_sensor(config[CONF_BT_JOURNAL])
+        cg.add(var.set_bt_journal_sensor(sens))
 
     if CONF_TRANSMITTER in config:
         tx = await cg.get_variable(config[CONF_TRANSMITTER])

@@ -209,6 +209,7 @@ static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return
 #define HARMONIE_CORE_CONTEXT
 #include "unifying_core.h"
 #include "hot_core.h"
+#include "bt_pc.h"
 
 static void stopRf() {
   hubPairMode = false;
@@ -359,6 +360,31 @@ void HarmonieHub::ressources_effacer() {
   if (!ok) ESP_LOGW("harmonie_hub", "ressources : effacement refuse (emission en cours)");
 }
 
+void HarmonieHub::ble_touche(const std::string &touche, int duree_ms) {
+#ifdef HARMONIE_BT_PC
+  if (!harmonie_bt_touche(touche.c_str(), duree_ms > 0 ? duree_ms : 60))
+    ESP_LOGW(TAG, "Bluetooth : touche %s non envoyee (aucun PC connecte ou touche inconnue)", touche.c_str());
+#else
+  ESP_LOGW(TAG, "Bluetooth PC desactive (bluetooth_pc: true dans le YAML)");
+#endif
+}
+
+void HarmonieHub::ble_appairer(int secondes) {
+#ifdef HARMONIE_BT_PC
+  harmonie_bt_appairer(secondes > 0 ? secondes : 120);
+#else
+  ESP_LOGW(TAG, "Bluetooth PC desactive (bluetooth_pc: true dans le YAML)");
+#endif
+}
+
+void HarmonieHub::ble_oublier() {
+#ifdef HARMONIE_BT_PC
+  harmonie_bt_oublier();
+#else
+  ESP_LOGW(TAG, "Bluetooth PC desactive (bluetooth_pc: true dans le YAML)");
+#endif
+}
+
 void HarmonieHub::request_repair() {
   ESP_LOGI(TAG, "Mode appairage demande (60 s, liaison actuelle conservee si rien ne s'appaire)");
   g_pair_req = true;
@@ -421,6 +447,22 @@ void HarmonieHub::set_activity_delay_ms(uint32_t ms) {
 }
 
 void HarmonieHub::loop() {
+#ifdef HARMONIE_BT_PC
+  // Bluetooth demarre 8 s apres le boot : le Wi-Fi et l'API ont deja pris leur memoire, et
+  // un echec ne bloque pas le reste du hub (il est seulement note dans le journal).
+  if (!bt_lance_ && millis() > 8000) {
+    bt_lance_ = true;
+    harmonie_bt_demarrer();
+  }
+  if (bt_journal_) {
+    char j[112];
+    if (harmonie_bt_journal(bt_journal_vu_, j, sizeof(j))) bt_journal_->publish_state(j);
+  }
+  if (bt_connected_ && last_bt_connected_ != (int) harmonie_bt_connecte()) {
+    last_bt_connected_ = harmonie_bt_connecte();
+    bt_connected_->publish_state(last_bt_connected_);
+  }
+#endif
   // Activite demandee par la telecommande (tache radio) -> capteur « Activite en cours ».
   // Le compteur est relu apres la copie : si la tache radio l'a change entre-temps, on
   // recommencera au prochain passage.
