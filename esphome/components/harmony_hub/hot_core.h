@@ -505,9 +505,13 @@ static void aqPomper() {
   hotNotifAvancer();
   RES_VERROU();
   const uint32_t ms = millis();
+  const uint32_t abandons = hotOut.abandons();
   hotOut.tic(ms);
   while (hotOut.actif() && aqNb < NIVEAU && hotOut.suivante(adr, t, ms)) aqAjouterOctets(t, 32);
+  const bool abandon = hotOut.abandons() != abandons;
   RES_DEVERROU();
+  if (abandon)
+    Serial.println(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"reponse longue abandonnee : plus d'accuse de la telecommande\"}"));
 }
 
 static void hotTraiterObjet() {
@@ -915,8 +919,7 @@ static void hotReprendreLiaison() {
   if (a == 0 || c == 0) {
     // rien de memorise (ex. apres un flash) : adresse d'appairage par defaut et
     // balayage des canaux jusqu'a entendre la telecommande
-    startHubLink(nullptr);
-    hpVerrouille = false;
+    startHubLink(nullptr, false);
     Serial.println(F("{\"event\":\"HUBLINK_RECHERCHE\",\"info\":\"balayage des canaux\"}"));
     return;
   }

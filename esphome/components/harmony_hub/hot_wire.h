@@ -1,5 +1,5 @@
 // Briques « sur le fil » du protocole HOT, sans aucune dependance a Arduino :
-// testables sur PC (esphome/tests/test_resources.cpp + Tools/Hub/test_resources.py).
+// testables sur PC (esphome/tests/resources_cli.cpp + Tools/Hub/test_resources.py, esphome/tests/test_outbox.cpp).
 //
 //  * varints LEB128, CRC-32/BZIP2, Adler-32 (et sa combinaison) ;
 //  * HotOutbox : un objet HOT assemble a partir de plusieurs morceaux de memoire,
@@ -87,12 +87,24 @@ class HotOutbox {
  public:
   static constexpr uint8_t MAX_SEG = 8;
 
-  void reset() { nseg_ = 0; flux_ = 0; hdrN_ = 0; frame_ = 0; nframes_ = 0; actif_ = false; attente_ = false; }
+  void reset() {
+    nseg_ = 0; flux_ = 0; hdrN_ = 0; frame_ = 0; nframes_ = 0; actif_ = false; attente_ = false;
+    renvoisSuite_ = 0;
+  }
   bool actif() const { return actif_; }
   size_t trames() const { return nframes_; }
   size_t restantes() const { return actif_ ? nframes_ - frame_ : 0; }
   bool enAttente() const { return actif_ && attente_; }
   uint32_t renvois() const { return renvois_; }
+  /// Emissions abandonnees depuis le demarrage (la telecommande n'accusait plus rien).
+  uint32_t abandons() const { return abandons_; }
+
+  /// Renvois de la meme fenetre sans aucun accuse valide entre deux : au-dela, la telecommande
+  /// a abandonne l'echange (redemarrage, perte radio). Sans cette limite, la fenetre etait
+  /// renvoyee indefiniment et, l'emission restant active, le hub refusait toute autre reponse
+  /// longue jusqu'a son redemarrage. Au moins 20 x 300 ms = 6 s : au-dela des 5 s que la
+  /// telecommande attend une reponse.
+  static constexpr uint32_t MAX_RENVOIS_SUITE = 20;
 
   /// Accuse de la telecommande (paquet 0x40 recu d'elle) : la fenetre suivante peut partir.
   /// `ack` = varint porte par l'accuse : numero de la derniere fenetre que la telecommande a
@@ -102,7 +114,8 @@ class HotOutbox {
   bool accuse(uint32_t ack, uint32_t ms = 0) {
     if (!attente_) return true;
     attente_ = false;
-    if (ack != seqFen_) { frame_ = fenFrame_; pos_ = fenPos_; ++renvois_; return false; }
+    if (ack != seqFen_) { renvoyer(); return false; }
+    renvoisSuite_ = 0;
     tLibre_ = ms + pauseMs;
     return true;
   }
@@ -115,10 +128,8 @@ class HotOutbox {
   /// trame perdue (etat RecvDrop) elle ignore tout jusqu'au prochain 0x40.
   void tic(uint32_t ms) {
     if (!actif_ || !attente_ || ms - tAttente_ < DELAI_ACK_MS) return;
-    frame_ = fenFrame_;
-    pos_ = fenPos_;
     attente_ = false;
-    ++renvois_;
+    renvoyer();
   }
 
   /// Ajoute un morceau du flux zlib (la memoire doit rester valide jusqu'a la fin de l'emission).
@@ -164,6 +175,7 @@ class HotOutbox {
     fenPos_ = 0;
     attente_ = false;
     renvois_ = 0;
+    renvoisSuite_ = 0;
     actif_ = true;
   }
 
@@ -223,6 +235,17 @@ class HotOutbox {
   static constexpr size_t FENETRE = HOT_FENETRE;
   static bool fenetre(size_t f) { return FENETRE != 0 && (f % (FENETRE ? FENETRE : 1)) == 0; }
 
+  /// Repart du debut de la fenetre en cours, ou abandonne l'emission apres trop d'echecs.
+  void renvoyer() {
+    frame_ = fenFrame_;
+    pos_ = fenPos_;
+    ++renvois_;
+    if (++renvoisSuite_ > MAX_RENVOIS_SUITE) {
+      reset();
+      ++abandons_;
+    }
+  }
+
   /// Copie `n` octets du flux zlib a partir de `off`.
   void lireFlux(size_t off, uint8_t *dst, size_t n) const {
     for (size_t k = 0; k < n; ++k) {
@@ -244,6 +267,7 @@ class HotOutbox {
   bool attente_ = false;
   uint8_t seqFen_ = 0;
   uint32_t tAttente_ = 0, renvois_ = 0, tLibre_ = 0;
+  uint32_t renvoisSuite_ = 0, abandons_ = 0;
   uint32_t ack_ = 0;
   bool actif_ = false;
 };
