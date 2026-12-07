@@ -59,6 +59,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(act.appel_service(pc, "Lecture/Pause"), ("harmonie", "bt_touche", {"touche": "lecture_pause"}))
         self.assertIsNone(act.appel_service(pc, "Inconnue"))
 
+    def test_touches_physiques_bluetooth(self):
+        """Activité avec un appareil Bluetooth : flèches, OK, volume… de la télécommande vers son clavier."""
+        lot = sys.modules["harmonie.lot"]
+        mac = {"id": "mac", "type": "ha", "ha_entity": "binary_sensor.hub_bluetooth_connecte",
+               "commands": [{"name": "Haut", "keycode": "bt:haut"}, {"name": "OK", "keycode": "bt:ok"},
+                            {"name": "Volume +", "keycode": "bt:volume_plus"}, {"name": "Muet", "keycode": "bt:muet"}]}
+        cfg = {"devices": [mac], "activities": []}
+        t = lot.touches_activite(cfg, {"steps": [{"device": "mac"}]})
+        self.assertEqual(t["DirectionUp"], (mac, "Haut"))
+        self.assertEqual(t["Select"], (mac, "OK"))
+        self.assertEqual(t["VolumeUp"], (mac, "Volume +"))
+        self.assertEqual(t["VolumeMute"], (mac, "Muet"))
+        self.assertNotIn("DirectionDown", t)       # pas de commande « bt:bas » dans cet appareil
+
     def test_reconnexion_du_hub_ne_rejoue_pas_la_touche(self):
         """Le hub republie « Commande reçue » à chaque reconnexion de l'API : pas un appui."""
         act = sys.modules["harmonie.activites"]

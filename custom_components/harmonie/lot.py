@@ -480,6 +480,14 @@ COULEURS = {
 }
 # Touches physiques de l'activité pour une lumière : volume → luminosité.
 TOUCHES_LUMIERE = {"VolumeUp": "Luminosité +", "VolumeDown": "Luminosité -", "VolumeMute": "Basculer"}
+# Touches physiques → touche du clavier Bluetooth du hub (commandes « bt:<touche> » du panneau)
+TOUCHES_BT = {"DirectionUp": "haut", "DirectionDown": "bas", "DirectionLeft": "gauche",
+              "DirectionRight": "droite", "Select": "ok", "Exit": "retour", "PrevChannel": "retour",
+              "Menu": "menu", "Home": "accueil", "Guide": "menu", "Info": "plein_ecran",
+              "Play": "lecture_pause", "Pause": "lecture_pause", "Stop": "stop",
+              "FastForward": "avance", "Rewind": "recul", "ChannelUp": "suivant",
+              "ChannelDown": "precedent", "VolumeUp": "volume_plus", "VolumeDown": "volume_moins",
+              "VolumeMute": "muet"}
 
 
 def _appareils_etapes(cfg: dict, act: dict) -> list[dict]:
@@ -513,15 +521,22 @@ def boutons_activite(cfg: dict, act: dict) -> list[tuple[dict, str]]:
 
 
 def touches_activite(cfg: dict, act: dict) -> dict[str, tuple[dict, str]]:
-    """Touches physiques d'une activité créée dans HA : nom de touche → (appareil, commande)."""
+    """Touches physiques d'une activité créée dans HA : nom de touche → (appareil, commande).
+    Lumière : volume → luminosité. Appareil Bluetooth du hub (PC, Mac, PS4) : flèches, OK,
+    retour, lecture, volume… vers son clavier. Le premier appareil des étapes l'emporte."""
     out: dict[str, tuple[dict, str]] = {}
-    noms = None
     for d in _appareils_etapes(cfg, act):
         if _est_lumiere(d):
             noms = {c.get("name") for c in d.get("commands", [])}
             for touche, cmd in TOUCHES_LUMIERE.items():
                 if cmd in noms and touche not in out:
                     out[touche] = (d, cmd)
+        elif d.get("type") == "ha":
+            bt = {str(c.get("keycode"))[3:]: c.get("name") for c in d.get("commands", [])
+                  if str(c.get("keycode") or "").startswith("bt:") and c.get("name")}
+            for touche, cle in TOUCHES_BT.items():
+                if cle in bt and touche not in out:
+                    out[touche] = (d, bt[cle])
     return out
 
 

@@ -97,6 +97,9 @@ remote_transmitter:
   id: ir_tx
   pin: GPIO26
   carrier_duty_percent: 50%
+  # emission en tache de fond (defaut d'ESPHome depuis 2025.11, deja utilise jusqu'ici) ;
+  # explicite pour faire taire l'avertissement de compilation
+  non_blocking: true
 
 harmonie_hub:
   id: hub

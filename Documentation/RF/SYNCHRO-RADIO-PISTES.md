@@ -659,3 +659,13 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   aussi pour clignoter.
 - Panneau : type « Mac » dans l'onglet Bluetooth.
 - Branche bluetooth-pc fusionnée dans main puis supprimée.
+
+### v0.10.1
+
+- Activité avec le Mac : les touches physiques de la télécommande ne faisaient rien.
+  `lot.touches_activite` ne connaissait que les lumières (volume → luminosité). Ajout de
+  `TOUCHES_BT` : flèches, OK, Exit/Prec → retour, Menu, Home, Info → plein écran, lecture, stop,
+  avance/recul, chaîne ± → suivant/précédent, volume, muet, vers les commandes « bt:… » de
+  l'appareil. La carte de touches de l'activité est générée à la synchro : resynchroniser la
+  télécommande.
+- YAML : `non_blocking: true` explicite sur remote_transmitter (avertissement d'ESPHome 2025.11).
