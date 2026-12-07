@@ -73,7 +73,10 @@ time:
 ota:
   - platform: esphome   # mises a jour sans fil (ajouter « password: » pour les proteger)
 wifi:
-  power_save_mode: none   # pas de veille : le Wi-Fi decrochait pendant les transferts radio
+  # none : pas de veille, le Wi-Fi decrochait pendant les transferts radio. Avec le Bluetooth
+  # (bluetooth: ble ou classique), mettre light : ESP-IDF exige la veille du modem pour partager
+  # la radio, sinon le hub disparait de Home Assistant des qu'un appareil est connecte.
+  power_save_mode: none
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   # Adresse du hub pour les mises a jour sans fil. Necessaire au premier flash apres le
@@ -110,7 +113,7 @@ harmonie_hub:
   # Clavier Bluetooth du hub, un appareil connecte a la fois. aucun : desactive.
   # ble : PC media center (Linux, Windows), le plus leger. classique : PC et PS4.
   # Surveiller « Memoire libre » apres l'activation.
-  bluetooth: aucun
+  bluetooth: aucun     # ble ou classique : passer aussi wifi > power_save_mode a light
   # Identite du compte : celle que la telecommande a deja enregistree (lue par USB avec
   # Harmonie indé, ou dans la reponse getProvisionInfo). Sans elle, pas de synchro radio.
   account_id: !secret harmonie_account_id

@@ -217,6 +217,19 @@ static void btHid(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param) {
       if (param->register_app.in_use) {        // appareil deja appaire : on s'y reconnecte
         memcpy(btHote, param->register_app.bd_addr, sizeof(esp_bd_addr_t));
         btHoteConnu = true;
+      } else {
+        // Bluedroid ne garde pas toujours le « cable virtuel » au redemarrage (vu avec un Mac :
+        // « appareil connu : non » apres chaque flash) ; la liaison, elle, est en NVS. On reprend
+        // le dernier appareil lie.
+        int n = esp_bt_gap_get_bond_device_num();
+        if (n > 0) {
+          esp_bd_addr_t liste[4];
+          if (n > 4) n = 4;
+          if (esp_bt_gap_get_bond_device_list(&n, liste) == ESP_OK && n > 0) {
+            memcpy(btHote, liste[n - 1], sizeof(esp_bd_addr_t));
+            btHoteConnu = true;
+          }
+        }
       }
       btNoter("pret (appareil connu : %s)", btHoteConnu ? "oui" : "non");
       if (btHoteConnu) {

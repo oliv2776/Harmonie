@@ -105,6 +105,26 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.COMPONENT_SCHEMA)
 
 
+def _wifi_compatible_bluetooth(config):
+    """Wi-Fi et Bluetooth partagent la radio de l'ESP32 : la coexistence ne marche qu'avec la
+    veille du modem Wi-Fi (exigence d'ESP-IDF). Avec « power_save_mode: none », le Wi-Fi
+    perdait la main des que le Mac etait connecte, et le hub disparaissait de Home Assistant."""
+    if config[CONF_BLUETOOTH] == "aucun":
+        return config
+    import esphome.final_validate as fv
+    wifi = fv.full_config.get().get("wifi") or {}
+    if str(wifi.get("power_save_mode", "LIGHT")).upper() == "NONE":
+        raise cv.Invalid(
+            "bluetooth: %s demande « power_save_mode: light » sous wifi: (avec none, le Wi-Fi "
+            "decroche des qu'un appareil Bluetooth est connecte)" % config[CONF_BLUETOOTH],
+            path=[CONF_BLUETOOTH],
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _wifi_compatible_bluetooth
+
+
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)

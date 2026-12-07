@@ -669,3 +669,13 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   l'appareil. La carte de touches de l'activité est générée à la synchro : resynchroniser la
   télécommande.
 - YAML : `non_blocking: true` explicite sur remote_transmitter (avertissement d'ESPHome 2025.11).
+
+### v0.10.2
+
+- Hub injoignable depuis Home Assistant quelques minutes après chaque connexion du Mac (22:00 et
+  22:12 ; « Timeout waiting for DeviceInfoResponse »). Le YAML avait `power_save_mode: none` :
+  la coexistence Wi-Fi + Bluetooth d'ESP-IDF exige la veille du modem Wi-Fi. La compilation
+  refuse maintenant `bluetooth: ble|classique` avec `power_save_mode: none`.
+- « appareil connu : non » après chaque redémarrage : Bluedroid ne rend pas le câble virtuel
+  (`register_app.in_use` faux) alors que la liaison est en NVS. On reprend le dernier appareil
+  de la liste des liaisons, puis rappel automatique.

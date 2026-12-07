@@ -103,8 +103,11 @@ Dans les deux modes, la mémoire de l'autre type de Bluetooth est rendue au dém
 tampons radio du hub passent dans le tas. Le Bluetooth démarre 8 s après le boot ; un échec est écrit
 dans « Bluetooth (journal) » sans bloquer le hub.
 
-1. `bluetooth: ble` ou `classique` sous `harmonie_hub:` et les actions `bt_touche`, `bt_appairer`,
-   `bt_oublier` (voir `harmonie-hub.yaml`), puis reflasher. Surveiller « Mémoire libre ».
+1. `bluetooth: ble` ou `classique` sous `harmonie_hub:`, `power_save_mode: light` sous `wifi:`
+   (ESP-IDF exige la veille du modem quand Wi-Fi et Bluetooth partagent la radio ; avec `none`, le
+   hub disparaît de Home Assistant dès qu'un appareil est connecté, et la compilation le refuse)
+   et les actions `bt_touche`, `bt_appairer`, `bt_oublier` (voir `harmonie-hub.yaml`), puis
+   reflasher. Surveiller « Mémoire libre ».
 2. Panneau Harmonie → Appareils → Ajouter → **Bluetooth (PC, Mac, PS4)** → « Rendre le hub visible
    (2 min) », puis appairer « Harmonie » depuis le PC ou la PS4 (Paramètres → Périphériques →
    Périphériques Bluetooth).
