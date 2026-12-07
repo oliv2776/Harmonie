@@ -46,6 +46,8 @@ jobs:
           import re
           s = open("harmonie-hub.yaml", encoding="utf-8").read()
           s = re.sub(r"type: git\n\s+url: .*\n\s+ref: .*\n\s+path: esphome/components", "type: local\n      path: components", s)
+          s = re.sub(r"bluetooth: \w+", "bluetooth: aucun", s)
+          s = re.sub(r"\n  use_address: .*", "", s)
           open("ci.yaml", "w", encoding="utf-8").write(s)
           PY
       - name: Compiler

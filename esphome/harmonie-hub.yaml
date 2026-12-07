@@ -19,10 +19,11 @@ logger:
   # 2,6 s ; la telecommande n'attend que 5 s par reponse et abandonnait la synchro a 48 %.
   level: INFO
 api:
-  # Cle de chiffrement generee par le hub au premier demarrage ; Home Assistant la recupere
-  # a l'ajout de l'appareil et l'inscrit ici (forme « encryption: » seule, pas « {} » :
-  # le Device Builder ne sait pas y ajouter la cle, et un reflash changerait la cle).
+  # Cle de chiffrement de l'API dans secrets.yaml (api_key) : ce fichier se copie alors tel
+  # quel sans perdre la cle (une cle changee couperait le hub de Home Assistant). Reprendre
+  # la valeur « key: » de l'ancien YAML du hub.
   encryption:
+    key: !secret api_key
   # Poussee des ressources par Home Assistant (service harmonie.synchroniser) :
   # visibles dans HA sous esphome.<nom>_ressource_debut / _morceau / _fin / _effacer.
   actions:
@@ -75,15 +76,15 @@ wifi:
   power_save_mode: none   # pas de veille : le Wi-Fi decrochait pendant les transferts radio
   ssid: !secret wifi_ssid
   password: !secret wifi_password
-  # Hub flashé avant le renommage (ancien nom harmony-hub) : pour le SEUL premier flash,
-  # décommenter la ligne suivante (ou mettre l'adresse IP du hub), puis la retirer.
-  # use_address: harmony-hub.local
+  # Adresse du hub pour les mises a jour sans fil. Necessaire au premier flash apres le
+  # renommage (ancien nom harmony-hub) ; peut rester tant que le hub garde cette adresse IP.
+  use_address: 192.168.10.142
 
 external_components:
   - source:
       type: git
       url: https://github.com/oliv2776/Harmonie
-      ref: main
+      ref: bluetooth-pc   # branche de test du Bluetooth (remettre main apres la fusion)
       path: esphome/components
     # sans refresh, ESPHome garde sa copie du composant un jour entier : un reflash juste
     # après une mise à jour du dépôt reprendrait l'ancien code
@@ -106,7 +107,7 @@ harmonie_hub:
   # Clavier Bluetooth du hub, un appareil connecte a la fois. aucun : desactive.
   # ble : PC media center (Linux, Windows), le plus leger. classique : PC et PS4.
   # Surveiller « Memoire libre » apres l'activation.
-  bluetooth: aucun
+  bluetooth: classique
   # Identite du compte : celle que la telecommande a deja enregistree (lue par USB avec
   # Harmonie indé, ou dans la reponse getProvisionInfo). Sans elle, pas de synchro radio.
   account_id: !secret harmonie_account_id
