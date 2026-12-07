@@ -149,25 +149,29 @@ static void harmony_on_brut(const uint8_t *d, size_t n) {
 
 // Reglages modifies sur la telecommande (put Settings, tache radio) -> evenement Home
 // Assistant « esphome.harmonie_reglages » envoye par loop(). Le dernier envoi l'emporte.
+// Copie allouee a la reception et liberee apres l'envoi : ni tampon fixe de 12 Ko, ni seconde
+// copie dans une std::string (24 Ko de tas gagnes en dehors des changements de reglages).
 static constexpr size_t REGLAGES_MAX = 12288;
-#ifdef HARMONIE_TAMPONS_TAS
-static char *g_reglages = nullptr;   // dans le tas (voir hotAllouer)
-#else
-static char g_reglages[REGLAGES_MAX];
-#endif
-static volatile bool g_reglages_pret = false;
+static char *g_reglages = nullptr;   // en attente d'envoi (nullptr : rien)
 static portMUX_TYPE g_reglages_mux = portMUX_INITIALIZER_UNLOCKED;
 static void harmony_on_put(const char *nom, const uint8_t *json, size_t n) {
-  if (strcmp(nom, "Settings") != 0 || g_reglages == nullptr) return;
+  if (strcmp(nom, "Settings") != 0) return;
   if (n >= REGLAGES_MAX) {
     ESP_LOGW(TAG, "Reglages de la telecommande trop longs (%u octets) : non transmis", static_cast<unsigned>(n));
     return;
   }
+  char *copie = static_cast<char *>(malloc(n + 1));
+  if (copie == nullptr) {
+    ESP_LOGW(TAG, "Reglages de la telecommande : memoire insuffisante (%u octets)", static_cast<unsigned>(n));
+    return;
+  }
+  memcpy(copie, json, n);
+  copie[n] = '\0';
   portENTER_CRITICAL(&g_reglages_mux);
-  memcpy(g_reglages, json, n);
-  g_reglages[n] = '\0';
-  g_reglages_pret = true;
+  char *ancienne = g_reglages;
+  g_reglages = copie;
   portEXIT_CRITICAL(&g_reglages_mux);
+  free(ancienne);   // pas encore envoyee : remplacee par la plus recente
 }
 
 // Fuseau d'ESPHome (composant time, fourni par Home Assistant) remis en texte POSIX pour
@@ -303,8 +307,7 @@ void HarmonieHub::setup() {
   hotVersionInit();
 #ifdef HARMONIE_TAMPONS_TAS
   // avant la tache radio et le Wi-Fi : le tas est encore peu fragmente
-  g_reglages = static_cast<char *>(malloc(REGLAGES_MAX));
-  if (!hotAllouer() || g_reglages == nullptr) ESP_LOGE(TAG, "memoire insuffisante pour les tampons radio");
+  if (!hotAllouer()) ESP_LOGE(TAG, "memoire insuffisante pour les tampons radio");
 #else
   hotAllouer();
 #endif
@@ -492,27 +495,31 @@ void HarmonieHub::loop() {
       activity_->publish_state(active ? id : "aucune");
     }
   }
-  if (g_reglages_pret) {
+  if (g_reglages != nullptr) {
 #ifdef USE_API_HOMEASSISTANT_SERVICES
     if (esphome::api::global_api_server && esphome::api::global_api_server->is_connected()) {
-      static std::string copie;
       portENTER_CRITICAL(&g_reglages_mux);
-      copie.assign(g_reglages);
-      g_reglages_pret = false;
+      char *copie = g_reglages;
+      g_reglages = nullptr;
       portEXIT_CRITICAL(&g_reglages_mux);
       ESP_LOGI(TAG, "Reglages de la telecommande transmis a Home Assistant (%u octets)",
-               static_cast<unsigned>(copie.size()));
+               static_cast<unsigned>(strlen(copie)));
       esphome::api::HomeassistantActionRequest req;
       req.service = esphome::ProgmemStringRef(esphome::StringRef("esphome.harmonie_reglages"));
       req.is_event = true;
       req.data.init(1);
       auto &kv = req.data.emplace_back();
       kv.key = esphome::ProgmemStringRef(esphome::StringRef("json"));
-      kv.value = esphome::ProgmemStringRef(esphome::StringRef(copie));
-      esphome::api::global_api_server->send_homeassistant_action(req);
+      kv.value = esphome::ProgmemStringRef(esphome::StringRef(copie, strlen(copie)));
+      esphome::api::global_api_server->send_homeassistant_action(req);   // serialise ici
+      free(copie);
     }
 #else
-    g_reglages_pret = false;
+    portENTER_CRITICAL(&g_reglages_mux);
+    char *copie = g_reglages;
+    g_reglages = nullptr;
+    portEXIT_CRITICAL(&g_reglages_mux);
+    free(copie);
 #endif
   }
   CmdMsg c;

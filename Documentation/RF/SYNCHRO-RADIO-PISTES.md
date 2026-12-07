@@ -697,3 +697,29 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   publié juste après « indisponible » est ignoré, et l'activité en cours est gardée.
 - Limite connue : après un redémarrage du hub, un vrai « Off » ne change pas l'état du capteur,
   qui vaut déjà « aucune ». Home Assistant ne voit donc pas cet arrêt.
+
+### v0.10.5 — mémoire avec le Bluetooth
+
+Bilan du 2026-12-07 (D1 mini ESP32, sans PSRAM) :
+
+| Poste | Mémoire | Remarque |
+|---|---|---|
+| Contrôleur BT (BR/EDR) | ~56 Ko de DRAM statique | fixe ; DRAM 180,7 → 124,6 Ko |
+| Bluedroid + HID | ~45 Ko de tas | 110 Ko libres avant le démarrage du BT, 65 Ko après |
+| Ressources poussées par HA | ~34 Ko de tas | gardées en RAM après une synchro (65 → 31 Ko libres) |
+| Wi-Fi (réglages ESPHome) | 16 tampons RX × 1,6 Ko permanents | plus jusqu'à 64 dynamiques |
+| lwIP (réglages ESPHome) | fenêtre TCP de 64 Ko | HA peut remplir 64 Ko de tas pendant une poussée |
+| Réglages de la télécommande | 12 Ko fixes + copie std::string | |
+| hotJson / hotBuf | 12 Ko + 6 Ko | |
+
+Changements, avec le Bluetooth seulement :
+- Réseau ramené vers les valeurs par défaut d'ESP-IDF :
+  - Wi-Fi : 8 tampons RX statiques, 16 dynamiques en RX comme en TX, fenêtres AMPDU de 6 ;
+  - lwIP : fenêtre TCP et tampon d'envoi de 5744 octets, boîte de réception de 16.
+  - Gain : ~13 Ko permanents, et surtout plus de pic de 64 Ko pendant une synchro.
+  - Les `sdkconfig_options` mises par l'utilisateur l'emportent.
+- Réglages de la télécommande : copie allouée à la réception puis libérée après l'envoi à HA,
+  au lieu de 12 Ko fixes et d'une std::string. Gain : ~12 Ko et plus, selon la taille des
+  réglages.
+- Piste suivante, la plus grosse : les ressources (~34 Ko) gardées en flash (NVS, partition de
+  436 Ko par défaut) au lieu de la RAM. Autre piste : `bluetooth: ble` pour le Mac et les PC.

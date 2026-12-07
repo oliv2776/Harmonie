@@ -2,6 +2,7 @@
 import voluptuous as vol
 
 import esphome.codegen as cg
+from esphome.coroutine import CoroPriority, coroutine_with_priority
 import esphome.config_validation as cv
 from esphome.components import binary_sensor, button, event, remote_transmitter, sensor, text_sensor
 from esphome.const import (
@@ -105,6 +106,35 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.COMPONENT_SCHEMA)
 
 
+# Reseau sobre quand le Bluetooth occupe la memoire. ESPHome regle le Wi-Fi et lwIP pour le debit
+# (16 tampons de reception Wi-Fi alloues des le demarrage, jusqu'a 64 tampons dynamiques, fenetre
+# TCP de 64 Ko) : un hub n'en a pas besoin, et pendant une synchro Home Assistant pouvait ainsi
+# remplir jusqu'a 64 Ko de tas avec ses envois, de quoi faire tomber le hub avec le Bluetooth.
+# On revient aux valeurs par defaut d'ESP-IDF (ou en dessous). Un reglage mis par l'utilisateur
+# dans esp32 > framework > sdkconfig_options l'emporte.
+RESEAU_SOBRE = (
+    ("CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM", 8),     # ESPHome : 16 (1,6 Ko chacun, permanents)
+    ("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM", 16),   # ESPHome : 64
+    ("CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM", 16),   # ESPHome : 64
+    ("CONFIG_ESP_WIFI_RX_BA_WIN", 6),                # ESPHome : 32 (defaut ESP-IDF : 6)
+    ("CONFIG_ESP_WIFI_TX_BA_WIN", 6),                # ESPHome : 32 (defaut ESP-IDF : 6)
+    ("CONFIG_LWIP_TCP_WND_DEFAULT", 5744),           # ESPHome : 65534 (4 segments de 1436)
+    ("CONFIG_LWIP_TCP_SND_BUF_DEFAULT", 5744),       # ESPHome : 65534
+    ("CONFIG_LWIP_TCP_RECVMBOX_SIZE", 16),           # ESPHome : 64
+)
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _reseau_sobre():
+    from esphome.components.esp32 import add_idf_sdkconfig_option
+    from esphome.core import CORE
+    esp32 = CORE.config.get("esp32") or {}
+    utilisateur = (esp32.get("framework") or {}).get("sdkconfig_options") or {}
+    for k, v in RESEAU_SOBRE:
+        if k not in utilisateur:
+            add_idf_sdkconfig_option(k, v)
+
+
 def _wifi_compatible_bluetooth(config):
     """Wi-Fi et Bluetooth partagent la radio de l'ESP32 : la coexistence ne marche qu'avec la
     veille du modem Wi-Fi (exigence d'ESP-IDF). Avec « power_save_mode: none », le Wi-Fi
@@ -186,6 +216,8 @@ async def to_code(config):
                        ("CONFIG_BT_BLUEDROID_PINNED_TO_CORE_0", True), ("CONFIG_BTDM_CTRL_PINNED_TO_CORE_0", True))
         for k, v in (("CONFIG_BT_ENABLED", True),) + options:
             add_idf_sdkconfig_option(k, v)
+        from esphome.core import CORE
+        CORE.add_job(_reseau_sobre)
         sens = await binary_sensor.new_binary_sensor(config[CONF_BT_CONNECTED])
         cg.add(var.set_bt_connected_sensor(sens))
         sens = await text_sensor.new_text_sensor(config[CONF_BT_JOURNAL])
