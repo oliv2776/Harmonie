@@ -334,19 +334,8 @@ static bool attendre_sortie_libre(uint32_t ms) {
   return true;
 }
 
-// Synchro poussee par Home Assistant : le Bluetooth classique (Bluedroid, ~50 Ko de tas) est mis
-// en pause, sinon les ressources ne tiennent pas en memoire (hub tombe pendant la synchro du
-// 2026-12-07 a 22:12). Il repart quand la telecommande a fini de les telecharger (loop()).
-void HarmonieHub::bt_pause_synchro_() {
-#ifdef HARMONIE_BT
-  bt_synchro_t_ = ::millis() | 1;
-  harmonie_bt_pause();
-#endif
-}
-
 bool HarmonieHub::ressource_debut(const std::string &nom, const std::string &etag, const std::string &hetag,
                                  int max_age, int def_len, int raw_len, int64_t adler) {
-  bt_pause_synchro_();
   attendre_sortie_libre(5000);
   RES_VERROU();
   const bool ok = def_len > 0 && raw_len > 0 && resDebut(nom.c_str(), etag.c_str(), hetag.c_str(), max_age, def_len,
@@ -376,7 +365,6 @@ bool HarmonieHub::ressource_fin(const std::string &nom) {
 }
 
 void HarmonieHub::ressources_effacer() {
-  bt_pause_synchro_();
   attendre_sortie_libre(5000);
   RES_VERROU();
   const bool ok = !hotOut.actif();
@@ -428,7 +416,6 @@ void HarmonieHub::send_ir_(const IrMsg &m) {
 }
 
 void HarmonieHub::synchroniser_telecommande() {
-  bt_pause_synchro_();
   hotSyncDemander();
   ESP_LOGI(TAG, "synchro de la telecommande demandee (envoyee a son prochain echange radio)");
 }
@@ -476,19 +463,9 @@ void HarmonieHub::loop() {
 #ifdef HARMONIE_BT
   // Bluetooth demarre 8 s apres le boot : le Wi-Fi et l'API ont deja pris leur memoire, et
   // un echec ne bloque pas le reste du hub (il est seulement note dans le journal).
-  if (!bt_lance_ && millis() > 8000 && bt_synchro_t_ == 0) {
+  if (!bt_lance_ && millis() > 8000) {
     bt_lance_ = true;
     harmonie_bt_demarrer();
-  }
-  // Reprise apres une synchro : 90 s sans poussee de Home Assistant, et la telecommande ne
-  // telecharge plus rien depuis 60 s (hotSyncDepuis, tache radio). Meme horloge (::millis).
-  if (bt_synchro_t_ != 0) {
-    const uint32_t m = ::millis();
-    const bool telecommande = hotSyncDepuis != 0 && m - hotSyncDepuis < 60000;
-    if (m - bt_synchro_t_ > 90000 && !telecommande) {
-      bt_synchro_t_ = 0;
-      harmonie_bt_reprendre();
-    }
   }
   if (bt_journal_) {
     char j[112];

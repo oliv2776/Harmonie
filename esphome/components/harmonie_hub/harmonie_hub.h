@@ -81,8 +81,6 @@ class HarmonieHub : public Component {
   int last_bt_connected_{-1};
   uint32_t bt_journal_vu_{0};
   bool bt_lance_{false};
-  uint32_t bt_synchro_t_{0};      // derniere poussee de Home Assistant (::millis), 0 = aucune
-  void bt_pause_synchro_();
   uint32_t cmd_n_{0};
   uint32_t act_vu_{0xFFFFFFFF};   // force une premiere publication (« aucune ») au demarrage
   uint32_t last_status_{0};

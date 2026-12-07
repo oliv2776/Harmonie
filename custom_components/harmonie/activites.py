@@ -378,6 +378,12 @@ class Activites:
         v = _valeur(event.data.get("new_state"))
         if v is None:        # hub hors ligne : on ne touche à rien
             return
+        # Redémarrage du hub : il a perdu l'activité et publie « aucune » en revenant, alors que
+        # la télécommande la poursuit. Ce n'est pas un « Off » : sans ce filtre, chaque
+        # redémarrage éteignait les appareils HA de l'activité (lumière du salon, 2026-12-07).
+        if v == AUCUNE and _valeur(event.data.get("old_state")) is None and self._courante is not None:
+            _LOGGER.info("Hub reconnecté sans activité : %s gardée", self._courante)
+            return
         nouvelle = None if v == AUCUNE else v
         if nouvelle == self._courante:
             return

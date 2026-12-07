@@ -153,3 +153,11 @@ sensor:
     block:
       name: "Plus grand bloc libre"
       entity_category: diagnostic
+
+# Cause du dernier redemarrage (plantage, chien de garde, flash...) : a regarder si le hub
+# redemarre tout seul
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "Raison du redémarrage"
+      entity_category: diagnostic

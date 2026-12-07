@@ -89,12 +89,6 @@ static volatile bool btConnexionEnCours = false;
 static volatile int64_t btConnexionT = 0;
 static volatile uint8_t btEssais = 0;
 static const BtTouche *volatile btAttente = nullptr;
-// Pause pendant une synchro de la telecommande : la pile Bluedroid (~50 Ko de tas) est arretee
-// pour laisser la place aux ressources poussees par Home Assistant, puis relancee. Le
-// controleur reste actif (sa memoire est statique) et les liaisons restent en NVS.
-static volatile bool btPause = false;
-static volatile bool btHoteActif = false;      // Bluedroid + profil HID demarres
-static volatile bool btDeinitFait = false;
 static volatile uint32_t btAttenteMs = 0;
 static volatile int64_t btAttenteT = 0;
 
@@ -140,7 +134,7 @@ static void btConnecter(const char *pourquoi) {
 }
 
 static void btReessayer(void *) {
-  if (btConnecte || !btHoteConnu || btFenetre || btPause || btEssais >= BT_ESSAIS_MAX) {
+  if (btConnecte || !btHoteConnu || btFenetre || btEssais >= BT_ESSAIS_MAX) {
     esp_timer_stop(btTimerReco);
     if (!btConnecte && btEssais >= BT_ESSAIS_MAX) btNoter("appareil injoignable : nouvel essai a la prochaine touche");
     return;
@@ -150,7 +144,7 @@ static void btReessayer(void *) {
 }
 
 static void btPlanifierReconnexion() {
-  if (!btTimerReco || !btHoteConnu || btFenetre || btPause) return;
+  if (!btTimerReco || !btHoteConnu || btFenetre) return;
   btEssais = 0;
   esp_timer_stop(btTimerReco);
   esp_timer_start_periodic(btTimerReco, BT_ESSAI_US);
@@ -274,9 +268,6 @@ static void btHid(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param) {
       esp_timer_stop(btTimerReco);
       btNoter("HID : cable virtuel debranche");
       break;
-    case ESP_HIDD_DEINIT_EVT:
-      btDeinitFait = true;
-      break;
     case ESP_HIDD_SET_PROTOCOL_EVT:
       btNoter("HID : protocole %s", param->set_protocol.protocol_mode == ESP_HIDD_BOOT_MODE ? "boot" : "rapport");
       break;
@@ -298,34 +289,6 @@ static void btHid(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param) {
   }
 }
 
-/// Demarre Bluedroid, le GAP et le profil HID (au demarrage, et a la reprise apres une pause).
-static bool btDemarrerHote() {
-  esp_err_t e;
-  esp_bluedroid_config_t bcfg = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
-  if ((e = esp_bluedroid_init_with_cfg(&bcfg)) != ESP_OK) { btNoter("bluedroid : %s", esp_err_to_name(e)); return false; }
-  if ((e = esp_bluedroid_enable()) != ESP_OK) {
-    btNoter("bluedroid : %s", esp_err_to_name(e));
-    esp_bluedroid_deinit();
-    return false;
-  }
-  esp_bt_gap_register_callback(btGap);
-  btNomEtClasse();
-  esp_bt_sp_param_t type = ESP_BT_SP_IOCAP_MODE;
-  esp_bt_io_cap_t iocap = ESP_BT_IO_CAP_NONE;        // « juste ca marche » : pas de code a saisir
-  esp_bt_gap_set_security_param(type, &iocap, sizeof(uint8_t));
-  esp_bt_pin_code_t pin = {};
-  esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_VARIABLE, 0, pin);
-  esp_bt_hid_device_register_callback(btHid);
-  if ((e = esp_bt_hid_device_init()) != ESP_OK) {
-    btNoter("HID : %s", esp_err_to_name(e));
-    esp_bluedroid_disable();
-    esp_bluedroid_deinit();
-    return false;
-  }
-  btHoteActif = true;
-  return true;
-}
-
 /// Demarre le Bluetooth classique et le profil HID (une fois, apres le Wi-Fi). Faux si echec.
 static bool harmonie_bt_demarrer() {
   esp_err_t e = esp_bt_controller_mem_release(ESP_BT_MODE_BLE);   // deja fait par Arduino en general
@@ -336,6 +299,17 @@ static bool harmonie_bt_demarrer() {
     btNoter("controleur : %s", esp_err_to_name(e));
     return false;
   }
+  esp_bluedroid_config_t bcfg = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
+  if ((e = esp_bluedroid_init_with_cfg(&bcfg)) != ESP_OK) { btNoter("bluedroid : %s", esp_err_to_name(e)); return false; }
+  if ((e = esp_bluedroid_enable()) != ESP_OK) { btNoter("bluedroid : %s", esp_err_to_name(e)); return false; }
+  esp_bt_gap_register_callback(btGap);
+  btNomEtClasse();
+  esp_bt_sp_param_t type = ESP_BT_SP_IOCAP_MODE;
+  esp_bt_io_cap_t iocap = ESP_BT_IO_CAP_NONE;        // « juste ca marche » : pas de code a saisir
+  esp_bt_gap_set_security_param(type, &iocap, sizeof(uint8_t));
+  esp_bt_pin_code_t pin = {};
+  esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_VARIABLE, 0, pin);
+
   btApp.name = "Harmonie";
   btApp.description = "Clavier Harmonie";
   btApp.provider = "Harmonie";
@@ -357,49 +331,14 @@ static bool harmonie_bt_demarrer() {
   a.callback = btEnvoyerAttente;
   a.name = "bt_attente";
   esp_timer_create(&a, &btTimerAttente);
-  if (!btDemarrerHote()) return false;
+  esp_bt_hid_device_register_callback(btHid);
+  if ((e = esp_bt_hid_device_init()) != ESP_OK) { btNoter("HID : %s", esp_err_to_name(e)); return false; }
   btNoter("Bluetooth classique demarre");
   return true;
 }
 
-/// Arrete Bluedroid pour rendre sa memoire pendant une synchro de la telecommande. Bloquant
-/// (jusqu'a ~3 s) : a appeler depuis la boucle ESPHome, jamais depuis un rappel Bluetooth.
-static void harmonie_bt_pause() {
-  if (btPause || !btHoteActif) return;
-  btPause = true;
-  btPret = false;
-  btFenetre = false;
-  btAttente = nullptr;
-  esp_timer_stop(btTimerReco);
-  esp_timer_stop(btTimerVisible);
-  esp_timer_stop(btTimerAttente);
-  btDeinitFait = false;
-  // le deinit du profil desenregistre l'application et ferme la liaison avec le Mac/PC
-  if (esp_bt_hid_device_deinit() == ESP_OK)
-    for (int i = 0; i < 60 && !btDeinitFait; ++i) vTaskDelay(pdMS_TO_TICKS(50));
-  const esp_err_t d = esp_bluedroid_disable();
-  const esp_err_t q = esp_bluedroid_deinit();
-  btConnecte = false;
-  btConnexionEnCours = false;
-  btHoteActif = q != ESP_OK;
-  if (q == ESP_OK) btNoter("en pause pendant la synchro de la telecommande");
-  else btNoter("pause impossible (%s / %s)", esp_err_to_name(d), esp_err_to_name(q));
-}
-
-/// Relance Bluedroid apres une synchro ; l'appareil connu est rappele (REGISTER_APP).
-static void harmonie_bt_reprendre() {
-  if (!btPause) return;
-  btPause = false;
-  if (btHoteActif) return;                  // la pause avait echoue : la pile tourne encore
-  if (btDemarrerHote()) btNoter("repris apres la synchro");
-  else btNoter("reprise impossible apres la synchro (memoire ?)");
-}
-
-static bool harmonie_bt_en_pause() { return btPause; }
-
 /// Rend le hub visible pour un nouvel appairage pendant `secondes`.
 static void harmonie_bt_appairer(uint32_t secondes) {
-  if (btPause) { btNoter("appairage : Bluetooth en pause (synchro en cours)"); return; }
   if (!btPret || !btTimerVisible) { btNoter("appairage : Bluetooth pas pret"); return; }
   btFenetre = true;                                  // pas de rappel de l'ancien appareil pendant ce temps
   esp_timer_stop(btTimerReco);
@@ -418,7 +357,6 @@ static bool harmonie_bt_touche(const char *nom, uint32_t ms) {
   for (const auto &x : BT_TOUCHES)
     if (strcmp(x.nom, nom) == 0) { t = &x; break; }
   if (t == nullptr) { btNoter("touche inconnue : %s", nom); return false; }
-  if (btPause) return false;
   if (!btConnecte) {
     if (!btPret || !btHoteConnu) return false;
     btAttente = t;
@@ -434,7 +372,6 @@ static bool harmonie_bt_touche(const char *nom, uint32_t ms) {
 
 /// Oublie les appareils appaires : il faudra appairer a nouveau.
 static void harmonie_bt_oublier() {
-  if (btPause) { btNoter("oubli impossible : Bluetooth en pause (synchro en cours)"); return; }
   if (btTimerReco) esp_timer_stop(btTimerReco);
   btAttente = nullptr;
   if (btPret) esp_bt_hid_device_virtual_cable_unplug();

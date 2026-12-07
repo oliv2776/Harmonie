@@ -73,6 +73,33 @@ class Tests(unittest.TestCase):
         self.assertEqual(t["VolumeMute"], (mac, "Muet"))
         self.assertNotIn("DirectionDown", t)       # pas de commande « bt:bas » dans cet appareil
 
+    def test_redemarrage_du_hub_n_eteint_pas_l_activite(self):
+        """Le hub redémarré publie « aucune » : l'activité HA n'est pas arrêtée pour autant."""
+        act = sys.modules["harmonie.activites"]
+        act.STATE_UNAVAILABLE, act.STATE_UNKNOWN = "unavailable", "unknown"
+        act._est_capteur = lambda *a, **k: True
+        hass = MagicMock()
+        a = act.Activites(hass, lambda: {"devices": [], "activities": []}, lambda: {})
+        lancees = []
+        a._appliquer = lambda anc, nouv: lancees.append((anc, nouv))
+        hass.async_create_task = lambda c: None
+
+        def evt(ancien, nouveau):
+            etat = lambda v: v and types.SimpleNamespace(state=v)
+            a._changement(types.SimpleNamespace(data={"entity_id": "sensor.hub_activite_en_cours",
+                                                      "old_state": etat(ancien), "new_state": etat(nouveau)}))
+
+        evt("aucune", "54050014")
+        self.assertEqual(lancees, [(None, "54050014")])
+        evt("54050014", "unavailable")          # le hub redémarre
+        evt("unavailable", "aucune")            # il revient sans activité
+        self.assertEqual(lancees, [(None, "54050014")])
+        self.assertEqual(a._courante, "54050014")
+        evt("aucune", "54050008")               # vraie demande suivante
+        self.assertEqual(lancees[-1], ("54050014", "54050008"))
+        evt("54050008", "aucune")               # vrai « Off »
+        self.assertEqual(lancees[-1], ("54050008", None))
+
     def test_reconnexion_du_hub_ne_rejoue_pas_la_touche(self):
         """Le hub republie « Commande reçue » à chaque reconnexion de l'API : pas un appui."""
         act = sys.modules["harmonie.activites"]

@@ -680,15 +680,20 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   (`register_app.in_use` faux) alors que la liaison est en NVS. On reprend le dernier appareil
   de la liste des liaisons, puis rappel automatique.
 
-### v0.10.3 — Bluetooth en pause pendant une synchro
+### v0.10.3 (retirée) et v0.10.4
 
-- Avec `bluetooth: classique`, 57 Ko libres et un plus grand bloc de 23,5 Ko : la synchro de 22:10
-  a fait tomber le hub (ressources poussées par HA en mémoire + Bluedroid). La télécommande n'a
-  donc jamais reçu la carte de touches de l'activité MacBook (touches physiques muettes : elle
-  n'envoie au hub que les touches de la carte de l'activité ; les touches d'écran y étaient déjà).
-- `ressources_effacer`, `ressource_debut` et `synchroniser_telecommande` mettent Bluedroid en pause
-  (`esp_bt_hid_device_deinit` puis `esp_bluedroid_disable/deinit`, contrôleur gardé) ; reprise
-  90 s après la dernière poussée et 60 s après la dernière ressource demandée par la télécommande.
-- Constat dans ESP-IDF 5.5 (btc_hd.c) : `btc_storage_set_hidd` est commenté, donc le « câble
-  virtuel » n'est jamais gardé et `register_app.in_use` est toujours faux au démarrage. D'où la
-  reprise par la liste des liaisons (v0.10.2).
+- v0.10.3 mettait Bluedroid en pause pendant une synchro (`esp_bt_hid_device_deinit`, puis
+  `esp_bluedroid_disable/deinit`). Essai du 2026-12-07 : à retirer.
+  - Le deinit du profil HID désenregistre l'application, ce qui débranche le « câble virtuel ».
+    Le Mac et le hub oublient alors la liaison : « appareil connu : non » après la pause, et le
+    Mac ne se reconnecte plus. Il faut le réappairer.
+  - La mémoire n'est presque pas revenue (51 Ko libres pendant la synchro), et le hub a quand
+    même redémarré environ 2 min 30 après chaque début de synchro (23:09:44, 23:12:15).
+- v0.10.4 : retour au comportement de v0.10.2. Pour synchroniser la télécommande avec
+  `bluetooth: classique`, passer le temps de la synchro à `bluetooth: aucun`. Cause des
+  redémarrages à établir : capteur « Raison du redémarrage » (debug) ajouté au YAML.
+- Lumière du salon éteinte à chaque redémarrage du hub : en revenant, il publie « aucune »
+  (activité perdue), et l'intégration l'interprétait comme un « Off ». Désormais, « aucune »
+  publié juste après « indisponible » est ignoré, et l'activité en cours est gardée.
+- Limite connue : après un redémarrage du hub, un vrai « Off » ne change pas l'état du capteur,
+  qui vaut déjà « aucune ». Home Assistant ne voit donc pas cet arrêt.

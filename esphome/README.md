@@ -122,10 +122,5 @@ Reconnexion (mode `classique`) : comme un vrai clavier, c'est le hub qui rappell
 (toutes les 15 s pendant 3 min après une coupure, puis à la touche suivante). Une touche envoyée
 pendant la reconnexion est gardée 10 s et envoyée dès que la liaison revient.
 
-Synchro de la télécommande (mode `classique`) : la pile Bluetooth occupe ~50 Ko de mémoire, la
-place qu'il faut aux ressources envoyées par Home Assistant. Le hub la met donc en pause dès que
-Home Assistant commence une synchro (le Mac ou le PC se déconnecte), puis la relance 90 s après la
-fin, quand la télécommande ne télécharge plus rien ; l'appareil connu est alors rappelé.
-
 Hors de la fenêtre d'appairage, le hub n'est visible que des appareils déjà appairés. Switch et Wii :
 pas encore (émulation de manette à écrire, en Bluetooth classique).
