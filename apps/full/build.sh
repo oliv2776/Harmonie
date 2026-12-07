@@ -1,16 +1,16 @@
 #!/bin/bash
-# Construit « Harmony Full » : application autonome, sans page web ni serveur.
+# Construit « Harmonie indé » : application autonome, sans page web ni serveur.
 set -e
 cd "$(dirname "$0")"
-APP="build/Harmony Full.app"
+APP="build/Harmonie indé.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" .cache .tmp
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Harmony Full</string>
-  <key>CFBundleDisplayName</key><string>Harmony Full</string>
+  <key>CFBundleName</key><string>Harmonie indé</string>
+  <key>CFBundleDisplayName</key><string>Harmonie indé</string>
   <key>CFBundleIdentifier</key><string>com.local.harmonyfull</string>
   <key>CFBundleExecutable</key><string>HarmonyFull</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

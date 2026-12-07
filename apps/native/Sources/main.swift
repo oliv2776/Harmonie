@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let clientVersion = "1.0.303"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        log("=== démarrage HarmonyNative (arm64, sans Rosetta) ===")
+        log("=== démarrage Harmonie natif (arm64, sans Rosetta) ===")
 
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -109,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         hid.onDevicesChanged = { [weak self] summary in
-            self?.window.title = "Harmony (natif arm64) — \(summary)"
+            self?.window.title = "Harmonie natif (arm64) — \(summary)"
         }
         hid.onDeviceReady = { [weak self] in
             guard let self else { return }
@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
-        window.title = "Harmony (natif arm64)"
+        window.title = "Harmonie natif (arm64)"
         window.contentView = webView
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -151,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "À propos", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quitter Harmony Native", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quitter Harmonie natif", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         let actionsItem = NSMenuItem()

@@ -1,4 +1,4 @@
-# Hub Harmony DIY — intégration ESPHome / Home Assistant
+# Hub Harmonie — intégration ESPHome / Home Assistant
 
 ![Schéma de câblage](../Documentation/images/hub-cablage.svg)
 

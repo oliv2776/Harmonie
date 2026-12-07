@@ -1,4 +1,4 @@
-"""Hub Harmony DIY : nRF24L01+ qui se fait passer pour un recepteur Logitech Unifying."""
+"""Hub Harmonie : nRF24L01+ qui se fait passer pour un recepteur Logitech Unifying."""
 import voluptuous as vol
 
 import esphome.codegen as cg

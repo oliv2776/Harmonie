@@ -74,16 +74,16 @@ jobs:
       contents: write          # publier la version téléchargeable
     steps:
       - uses: actions/checkout@v5
-      - name: Harmony Native
+      - name: Harmonie natif
         working-directory: apps/native
         run: ./build.sh
-      - name: Harmony Full
+      - name: Harmonie indé
         working-directory: apps/full
         run: ./build.sh
       - name: Archives (.zip, signature ad hoc)
         run: |
-          ditto -c -k --keepParent "apps/native/build/Harmony Native.app" Harmony-Native.zip
-          ditto -c -k --keepParent "apps/full/build/Harmony Full.app" Harmony-Full.zip
+          ditto -c -k --keepParent "apps/native/build/Harmonie natif.app" Harmonie-natif.zip
+          ditto -c -k --keepParent "apps/full/build/Harmonie indé.app" Harmonie-inde.zip
           ls -l Harmony-*.zip
       - uses: actions/upload-artifact@v4
         with:
@@ -96,6 +96,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete dernier --cleanup-tag --yes || true
-          gh release create dernier Harmony-Native.zip Harmony-Full.zip --prerelease \
+          gh release create dernier Harmonie-natif.zip Harmonie-inde.zip --prerelease \
             --target "$GITHUB_SHA" --title "Dernière version (main)" \
-            --notes "Applications Mac compilées par la CI (arm64, signature ad hoc, non notarisées). Après téléchargement : clic droit > Ouvrir, ou  xattr -dr com.apple.quarantine \"Harmony Native.app\"  dans le Terminal. Commit : $GITHUB_SHA"
+            --notes "Applications Mac compilées par la CI (arm64, signature ad hoc, non notarisées). Après téléchargement : clic droit > Ouvrir, ou  xattr -dr com.apple.quarantine \"Harmonie natif.app\"  dans le Terminal. Commit : $GITHUB_SHA"

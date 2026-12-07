@@ -9,9 +9,9 @@ sans logiciel sur le Mac.
   configuration doit naître côté serveur, ici Home Assistant.
 - Elle **réclame** ses ressources à chaque synchronisation : ActivityList, DeviceList,
   Context, Settings, ProtocolList (≈ 100 Ko JSON au total, dont DeviceList ≈ 86 Ko).
-  Harmony Full les produit déjà (`apps/full/Sources/Modele.swift`, `Repondeur.swift`).
+  Harmonie indé les produit déjà (`apps/full/Sources/Modele.swift`, `Repondeur.swift`).
 - Côté radio, ces demandes passent par `hot.1.proxy.resource?get/put` (observé, non implémenté).
-- Les codes IR viennent des bases publiques déjà converties par Harmony Full (`RechercheIR.swift`, `ArchiveIR.swift`).
+- Les codes IR viennent des bases publiques déjà converties par Harmonie indé (`RechercheIR.swift`, `ArchiveIR.swift`).
 
 ## Composants
 1. **Intégration personnalisée `harmonie`** (Python, dépôt `custom_components/`) :
@@ -21,7 +21,7 @@ sans logiciel sur le Mac.
    Touches, assistant d'ajout fabricant → type → modèle, sélecteur d'icônes, séquence
    d'allumage, actions Home Assistant comme « appareils » d'une activité.
 3. **Catalogue IR** : fichier statique généré par un script depuis les bases publiques
-   (même conversion que Harmony Full), servi par l'intégration.
+   (même conversion qu'Harmonie indé), servi par l'intégration.
 4. **Hub ESPHome** (`esphome/components/harmony_hub`) : reçoit la configuration par l'API
    ESPHome (action `pousser_ressource`), la garde en flash et la sert à la télécommande
    quand elle la demande par radio.

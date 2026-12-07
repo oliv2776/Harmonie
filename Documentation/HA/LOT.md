@@ -8,7 +8,7 @@ réclame et où Logitech la lui répondait :
 ```
 
 Six ressources : `ActivityList`, `DeviceList`, `MapList`, `ProtocolList`, `Settings`, `Context`.
-C'est aussi le format que Harmony Full importe (`Modele.importer`).
+C'est aussi le format qu'Harmonie indé importe (`Modele.importer`).
 
 ## Principe
 
@@ -38,7 +38,7 @@ suppression, ajout, commandes, réglages, fond d'écran ; l'entrée n'est jamais
 
 Non testé : un vrai lot (aucune capture réelle n'a été faite), le panneau dans un vrai
 Home Assistant, et le comportement de la télécommande avec un lot régénéré. Le champ
-`etag` est renouvelé à chaque génération, comme le fait Harmony Full.
+`etag` est renouvelé à chaque génération, comme le fait Harmonie indé.
 
 ## Limites connues
 

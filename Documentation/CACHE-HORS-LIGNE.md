@@ -1,7 +1,7 @@
 # Garder l'interface de Logitech hors ligne
 
 Objectif : si les serveurs de Logitech ferment, pouvoir encore ouvrir l'éditeur officiel
-(celui que charge Harmony Native).
+(celui que charge Harmonie natif).
 
 ## Ce qui est vérifié, et ce qui ne l'est pas
 
@@ -30,7 +30,7 @@ Un archiveur Python (bibliothèque standard), testé contre un faux site local
 
 ```bash
 # 1. Lister ce que Native charge réellement (modules chargés dynamiquement inclus)
-HARMONY_TRACE=1 apps/native/build/"Harmony Native.app"/Contents/MacOS/HarmonyNative
+HARMONY_TRACE=1 apps/native/build/"Harmonie natif.app"/Contents/MacOS/HarmonyNative
 #    se connecter, ouvrir l'éditeur, ouvrir quelques écrans, quitter, puis :
 grep -o 'https://[^" ]*myharmony[^" ]*' ~/Library/Logs/HarmonyNative.log | sort -u > urls.txt
 

@@ -18,7 +18,7 @@ L'image et sa vignette sont donc **deux ressources** distinctes à fournir.
 
 ## 2. Déposer l'image sur le service Logitech
 
-Se fait depuis la page authentifiée (application `Harmony Native`), par l'API
+Se fait depuis la page authentifiée (application `Harmonie natif`), par l'API
 de la page :
 
 ```js

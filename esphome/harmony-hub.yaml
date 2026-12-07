@@ -1,4 +1,4 @@
-# Hub Harmony DIY pour Home Assistant (ESP32 + nRF24L01+ + LED IR)
+# Hub Harmonie pour Home Assistant (ESP32 + nRF24L01+ + LED IR)
 # Premier flash : navigateur (https://web.esphome.io) ou module ESPHome de Home Assistant.
 # Secrets (secrets.yaml, jamais dans le depot ; voir secrets.example.yaml) : le Wi-Fi et
 # l'identite de la telecommande, rien d'autre.
@@ -7,7 +7,7 @@ substitutions:
 
 esphome:
   name: ${name}
-  friendly_name: Hub Harmony
+  friendly_name: Hub Harmonie
 
 esp32:
   board: esp32dev
@@ -88,7 +88,7 @@ harmony_hub:
   transmitter: ir_tx
   forward_ir: true      # rejoue aussi sur la LED IR les ordres IR de la telecommande
   # Identite du compte : celle que la telecommande a deja enregistree (lue par USB avec
-  # Harmony Full, ou dans la reponse getProvisionInfo). Sans elle, pas de synchro radio.
+  # Harmonie indé, ou dans la reponse getProvisionInfo). Sans elle, pas de synchro radio.
   account_id: !secret harmonie_account_id
   remote_id: !secret harmonie_remote_id
   email: !secret harmonie_email

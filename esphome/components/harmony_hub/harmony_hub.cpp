@@ -302,7 +302,7 @@ void HarmonyHub::setup() {
 }
 
 void HarmonyHub::dump_config() {
-  ESP_LOGCONFIG(TAG, "Harmony Hub (nRF24L01+ Unifying/HOT)");
+  ESP_LOGCONFIG(TAG, "Hub Harmonie (nRF24L01+ Unifying/HOT)");
   ESP_LOGCONFIG(TAG, "  CE: GPIO%u  CSN: GPIO%u", ce_pin_, csn_pin_);
   ESP_LOGCONFIG(TAG, "  Emetteur IR: %s", tx_ ? (forward_ir_ ? "oui" : "present, retransmission coupee") : "non");
 }

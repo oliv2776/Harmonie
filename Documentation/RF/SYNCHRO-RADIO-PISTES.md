@@ -590,3 +590,15 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   Elle est maintenant ignorée (test `test_reconnexion_du_hub_ne_rejoue_pas_la_touche`).
 - Workflow release.yml : crée lui-même le tag v<version> et la release (non pré-version) au
   push sur main quand la version de manifest.json n'a pas encore de release.
+
+## 2026-12-07 — v0.9.29 : le projet s'appelle Harmonie
+
+- Harmonie = ce projet ; Harmony = produits Logitech (télécommande, hub d'origine, Harmony
+  Desktop, myharmony.com, protocole `harmony.*`), qui gardent leur nom.
+- Noms visibles : « Hub Harmonie » (ESPHome, `friendly_name`), intégration et panneau HA
+  « Harmonie » (l'entrée HA existante est renommée au démarrage), « Harmonie natif »
+  (ex-Harmony Native), « Harmonie indé » (ex-Harmony Full), archives `Harmonie-natif.zip` et
+  `Harmonie-inde.zip` de la release « dernier ».
+- Identifiants gardés pour ne pas casser l'existant : composant `harmony_hub`, hôte
+  `harmony-hub`, dossiers de données et journaux `HarmonyFull` / `HarmonyNative`, identifiants
+  d'application, variables `HARMONY_*`.

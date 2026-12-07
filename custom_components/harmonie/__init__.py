@@ -1,4 +1,4 @@
-"""Panneau Harmony : configuration de la télécommande (activités, appareils) dans Home Assistant.
+"""Panneau Harmonie : configuration de la télécommande (activités, appareils) dans Home Assistant.
 
 Stockage, interface et génération des ressources à partir d'un lot capturé (`lot.py`),
 puis envoi au hub ESPHome (`hubpush.py`) : la télécommande les récupère par radio.
@@ -284,6 +284,9 @@ def reglages_recus(actuels: dict, liste: list) -> dict:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    # Le projet s'appelle Harmonie (Harmony = Logitech) : renomme l'entrée créée avant.
+    if entry.title in ("Harmony", "Harmony (télécommande DIY)"):
+        hass.config_entries.async_update_entry(entry, title="Harmonie")
     store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
     state = {"store": store, "data": await store.async_load() or dict(EMPTY)}
     hass.data[DOMAIN] = state
@@ -292,7 +295,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         [StaticPathConfig(URL_BASE, str(Path(__file__).parent / "frontend"), False)])
     await panel_custom.async_register_panel(
         hass, webcomponent_name="harmonie-panel", frontend_url_path="harmonie",
-        module_url=f"{URL_BASE}/harmonie-panel.js?v={_version_panneau()}", sidebar_title="Harmony",
+        module_url=f"{URL_BASE}/harmonie-panel.js?v={_version_panneau()}", sidebar_title="Harmonie",
         sidebar_icon="mdi:remote", require_admin=True)
 
     @websocket_api.require_admin

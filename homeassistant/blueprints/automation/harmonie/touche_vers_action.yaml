@@ -1,8 +1,8 @@
 blueprint:
-  name: Touche Harmony → action
+  name: Touche Harmonie → action
   description: >
     Déclenche des actions quand une touche précise de la télécommande Harmony
-    est reçue par le Hub Harmony DIY. Pour connaître le code d'une touche :
+    est reçue par le Hub Harmonie. Pour connaître le code d'une touche :
     appuyez dessus et lisez « Dernier code reçu » sur la page de l'appareil.
   domain: automation
   author: oliv2776

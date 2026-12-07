@@ -10,7 +10,7 @@ session, d'où ce programme unique.
     python3 tools/Hub/pousser_serie.py --port /dev/cu.usbserial-110 --lot lot.json \\
         [--etags etags-servis.json] --journal hub.log --commandes commandes.txt
 
---etags : table {« Account/…/ActivityList »: etag} (celle que Harmony Full enregistre dans
+--etags : table {« Account/…/ActivityList »: etag} (celle qu'Harmonie indé enregistre dans
   etags-servis.json). Elle remplace l'etag du lot, pour que le hub annonce la version que la
   télécommande détient déjà (réponse 304 tant que rien ne change).
 --commandes : fichier surveillé ; chaque nouvelle ligne est envoyée telle quelle à l'ESP32

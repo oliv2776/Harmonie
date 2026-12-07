@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests du module `custom_components/harmonie/lot.py` (sans Home Assistant).
 
-Le lot d'exemple est SYNTHÉTIQUE : il reprend les champs que lit et écrit Harmony Full
+Le lot d'exemple est SYNTHÉTIQUE : il reprend les champs que lit et écrit Harmonie indé
 (`Modele.swift`), pas une vraie capture. Lancer : python3 -I Tools/Lot/test_lot.py
 """
 import copy

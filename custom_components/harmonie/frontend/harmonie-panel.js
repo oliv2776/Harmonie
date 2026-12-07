@@ -1,4 +1,4 @@
-// Panneau Harmony pour Home Assistant (composant web sans dépendance).
+// Panneau Harmonie pour Home Assistant (composant web sans dépendance).
 // Tout le texte saisi passe par textContent / value : jamais d'innerHTML.
 const ICONS = {
   speaker: "M7 3h10v18H7zM12 8a1 1 0 100-2 1 1 0 000 2zM12 18a3 3 0 100-6 3 3 0 000 6z",
@@ -209,7 +209,7 @@ class HarmoniePanel extends HTMLElement {
       });
       return b;
     }));
-    const head = h("header", {}, h("h1", {}, "Harmony", this._local ? h("small", {}, "  · aperçu, données locales à ce navigateur") : null),
+    const head = h("header", {}, h("h1", {}, "Harmonie", this._local ? h("small", {}, "  · aperçu, données locales à ce navigateur") : null),
       h("div", { class: "right" },
         h("button", { class: "sec", disabled: !(this._undo || []).length, title: "Défaire la dernière modification", onclick: () => this._history(-1) }, "↶ Défaire"),
         h("button", { class: "sec", disabled: !(this._redo || []).length, title: "Refaire", onclick: () => this._history(1) }, "↷ Refaire"),
@@ -989,7 +989,7 @@ class HarmoniePanel extends HTMLElement {
   _buttons() {
     return h("section", { class: "card wide" }, h("h3", {}, "Boutons programmables"),
       h("p", {}, "Chaque touche physique est associée à une commande selon l'activité ou l'appareil en cours."),
-      h("p", { class: "mut" }, "Pas encore modifiable : même Harmony Full ne fait que les lire. Éditer l'association demande de comprendre le format ButtonMap de la configuration ; c'est une étape à part."));
+      h("p", { class: "mut" }, "Pas encore modifiable : même Harmonie indé ne fait que les lire. Éditer l'association demande de comprendre le format ButtonMap de la configuration ; c'est une étape à part."));
   }
 
   // ----- Réglages : seuls les réglages modifiés sont envoyés, les autres restent inchangés

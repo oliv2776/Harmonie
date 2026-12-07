@@ -7,12 +7,12 @@ ressources `ActivityList`, `DeviceList`, `MapList`, `ProtocolList`, `Settings`,
     {"responses": [{"uri": "harmony://Account/<id>/DeviceList",
                     "etag": "…", "resource": {…}}, …]}
 
-C'est aussi le format de la capture que lit Harmony Full (`Modele.importer`), et
+C'est aussi le format de la capture que lit Harmonie indé (`Modele.importer`), et
 celui que `Tools/USB/extraire-ressources.py` produit.
 
 Principe : **on ne fabrique rien de zéro**. On part d'un lot capturé et on y
 applique les changements de l'utilisateur, par identifiant (`Id-`), comme le fait
-`Modele.construireConfiguration` dans Harmony Full. Tout champ que ce module ne
+`Modele.construireConfiguration` dans Harmonie indé. Tout champ que ce module ne
 connaît pas est conservé tel quel. Garantie testée : appliquer à un lot sa propre
 vue (`vers_config`) redonne exactement le même lot.
 
@@ -28,7 +28,7 @@ import time
 import uuid
 from typing import Any
 
-# Icône par défaut d'une activité (identique à Harmony Full).
+# Icône par défaut d'une activité (identique à Harmonie indé).
 ICONE_PAR_DEFAUT = "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
 PREMIER_ID_APPAREIL = 84028673
 PREMIER_ID_ACTIVITE = 54050008
@@ -1049,12 +1049,12 @@ def _taille(res: Any) -> int:
 
 
 def nouvel_etag() -> str:
-    """Un etag neuf à chaque synchronisation, comme Harmony Full : la télécommande
+    """Un etag neuf à chaque synchronisation, comme Harmonie indé : la télécommande
     mémorise celui de la version qu'elle a appliquée."""
     return str(uuid.uuid4())
 
 
-# Etags fixes des deux ressources que seul le hub sert (mêmes valeurs qu'Harmony Full,
+# Etags fixes des deux ressources que seul le hub sert (mêmes valeurs qu'Harmonie indé,
 # Repondeur.swift) : la télécommande les garde et répond « inchangée ».
 ETAG_CAPABILITY_LIST = "a0c0f1e0-0000-4000-8000-000000000002"
 ETAG_AUTOMATION_CONFIG = "a0c0f1e0-0000-4000-8000-000000000001"
@@ -1079,11 +1079,11 @@ def etag_contenu(ressource: Any) -> str:
 def a_servir(lot: dict, base: dict | None = None) -> list[dict]:
     """Les ressources à charger dans le hub, chacune avec un etag tiré de son contenu.
 
-    `base` : le lot importé (exporté par Harmony Full, dont les etags sont ceux que la
+    `base` : le lot importé (exporté par Harmonie indé, dont les etags sont ceux que la
     télécommande a reçus par USB). Une ressource inchangée par rapport à `base` garde son
     etag : la télécommande répond « inchangée » et ne la retélécharge pas. Indispensable pour
     DeviceList et MapList, dont un changement par radio n'aboutit pas encore. On compare des
-    empreintes calculées ici, pas l'etag de Harmony Full (Swift n'écrit pas le JSON comme Python).
+    empreintes calculées ici, pas l'etag d'Harmonie indé (Swift n'écrit pas le JSON comme Python).
 
     En synchro radio, la télécommande exige aussi CapabilityList et AutomationConfig
     (autrefois servies par le cloud Logitech) : sans elles, la synchro s'arrête à 48 %.

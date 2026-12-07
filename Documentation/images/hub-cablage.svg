@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1010" width="1000" height="1010" font-family="Helvetica, Arial, sans-serif">
-  <title>Hub Harmony DIY : câblage ESP32 + nRF24L01+ + émetteur IR</title>
+  <title>Hub Harmonie : câblage ESP32 + nRF24L01+ + émetteur IR</title>
   <rect width="1000" height="1010" fill="#fbfbfd"/>
-  <text x="500" y="32" text-anchor="middle" font-size="24" font-weight="bold" fill="#222">Hub Harmony DIY — câblage</text>
+  <text x="500" y="32" text-anchor="middle" font-size="24" font-weight="bold" fill="#222">Hub Harmonie — câblage</text>
   <text x="500" y="54" text-anchor="middle" font-size="13" fill="#666">ESP32 DevKit (esp32dev) · nRF24L01+ PA/LNA · LED infrarouge · broches du fichier esphome/harmony-hub.yaml</text>
 
   <!-- ESP32 -->

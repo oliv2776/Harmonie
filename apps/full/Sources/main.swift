@@ -3,7 +3,7 @@ import AppKit
 
 // MARK: - Application
 
-/// **Harmony Full Native** — application autonome, sans page web et sans
+/// **Harmonie indé** — application autonome, sans page web et sans
 /// serveur Logitech : appareils, activités et codes infrarouges en local.
 @MainActor
 final class AppDelegateFull: NSObject, NSApplicationDelegate {
@@ -20,7 +20,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             styleMask: [.titled, .closable, .resizable, .miniaturizable,
                         .fullSizeContentView],
             backing: .buffered, defer: false)
-        fenetre.title = "Harmony Full"
+        fenetre.title = "Harmonie indé"
         fenetre.titlebarAppearsTransparent = true
         fenetre.titleVisibility = .hidden
         fenetre.contentMinSize = NSSize(width: 1000, height: 640)
@@ -288,7 +288,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             }
         }
         NSApp.activate(ignoringOtherApps: true)
-        log("Harmony Full démarré — configuration locale : \(Modele.fichier.path)")
+        log("Harmonie indé démarré — configuration locale : \(Modele.fichier.path)")
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -298,11 +298,11 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         let app = NSMenuItem()
         principal.addItem(app)
         let menuApp = NSMenu()
-        menuApp.addItem(withTitle: "À propos de Harmony Full",
+        menuApp.addItem(withTitle: "À propos d'Harmonie indé",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
         menuApp.addItem(.separator())
-        menuApp.addItem(withTitle: "Quitter Harmony Full",
+        menuApp.addItem(withTitle: "Quitter Harmonie indé",
                         action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         app.submenu = menuApp
 

@@ -1,11 +1,11 @@
 #!/bin/bash
 #
-# Compile Harmony Native — réimplémentation arm64 de Harmony Desktop (sans Rosetta).
+# Compile Harmonie natif — réimplémentation arm64 de Harmony Desktop (sans Rosetta).
 #
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="build/Harmony Native.app"
+APP="build/Harmonie natif.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 

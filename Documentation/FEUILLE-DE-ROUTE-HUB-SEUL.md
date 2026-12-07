@@ -1,15 +1,15 @@
 # Feuille de route : tout faire depuis le hub, sans Logitech
 
 Objectif : configurer et faire vivre la télécommande **uniquement** par le hub DIY
-(ESP32 + Home Assistant), sans l'application Logitech, ni Harmony Native, ni
-Harmony Full, et sans les serveurs de Logitech.
+(ESP32 + Home Assistant), sans l'application Logitech, ni Harmonie natif, ni
+Harmonie indé, et sans les serveurs de Logitech.
 
 État du service Logitech : un avis de mai 2025 (cité par un blog et dans
 `Documentation/PROJETS-HARMONY.md`) annonce l'arrêt du service et du support du
 logiciel Harmony. Je n'ai pas pu vérifier si les serveurs répondent encore aujourd'hui.
 **Premier test à faire : lancer Native et voir s'il arrive à se connecter à ton compte.**
 - S'il se connecte : la phase 0 (capture) est possible et urgente.
-- S'il ne se connecte plus : la source de vérité est ce que **Harmony Full** a déjà
+- S'il ne se connecte plus : la source de vérité est ce que **Harmonie indé** a déjà
   produit (son `configuration.json` et les ressources qu'il sert en USB). La phase 0
   consiste alors à sauvegarder ces fichiers et à vérifier leur contenu, sans capture.
 
@@ -35,7 +35,7 @@ Le paquet actuel doit être sauvegardé (phase 0).
 Si Native se connecte encore (voir plus haut), à faire sur le Mac, **avant** toute autre chose.
 
 1. Lancer Native avec la capture activée :
-   `HARMONY_CAPTURE=1 "build/Harmony Native.app/Contents/MacOS/HarmonyNative"`
+   `HARMONY_CAPTURE=1 "build/Harmonie natif.app/Contents/MacOS/HarmonyNative"`
 2. Se connecter, puis **forcer une synchronisation complète** de la télécommande
    (modifier un réglage anodin puis le remettre suffit en général).
 3. Extraire les ressources :
@@ -65,7 +65,7 @@ But : ne plus dépendre du cloud **même avant** que la radio marche.
 
 1. Définir le « lot » : un dossier avec les ressources JSON, leurs `etag`, les images
    et un `manifest.json` (identifiants de compte et de télécommande).
-2. Faire charger ce lot par `Repondeur.swift` (Harmony Full) à la place de la
+2. Faire charger ce lot par `Repondeur.swift` (Harmonie indé) à la place de la
    configuration qu'il fabrique. Full sert alors de répondeur USB hors ligne.
 3. Test d'acceptation : télécommande débranchée du réseau, synchro USB depuis le
    lot, activités et appareils inchangés sur la télécommande.

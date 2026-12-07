@@ -1,4 +1,4 @@
-# Plan — Hub DIY (ESP32 + nRF24L01+ + infrarouge)
+# Plan — Hub Harmonie (ESP32 + nRF24L01+ + infrarouge)
 
 ## Objectif
 
@@ -24,7 +24,7 @@ Aujourd'hui la Harmony Ultimate One (N-R0007) fonctionne en **IR direct** : elle
 ## Architecture cible
 
 1. **Lien radio** : appairage côté hub, réception des appuis et des demandes d'activité.
-2. **Moteur d'activités** : table (bouton, activité) vers séquences d'IR. Les codes viennent de la configuration de Harmony Full.
+2. **Moteur d'activités** : table (bouton, activité) vers séquences d'IR. Les codes viennent de la configuration d'Harmonie indé.
 3. **Sortie IR** : LED IR derrière un transistor, `IRremoteESP8266` (déjà dans le contrôleur : `IR_SEND_RAW`).
 
 ## Étapes et critères de passage
@@ -57,7 +57,7 @@ Il faut fabriquer l'acquittement de 22 octets. On ne connaît que l'emplacement 
 Décoder les paquets une fois l'appairage obtenu. Distinguer appui, maintien et relâchement (Harmoino : deux paquets de 10 octets à l'appui, deux au relâchement, un de 5 octets toutes les 100 ms en maintien).
 
 ### 5. Moteur d'activités et IR
-Exporter de Harmony Full les activités et leurs séquences (appareil, protocole, bits, code) vers l'ESP32 ; émettre avec `IRremoteESP8266`. Les codes de la base irdb sont au format Harmony : prévoir une conversion vers les protocoles de la bibliothèque.
+Exporter d'Harmonie indé les activités et leurs séquences (appareil, protocole, bits, code) vers l'ESP32 ; émettre avec `IRremoteESP8266`. Les codes de la base irdb sont au format Harmony : prévoir une conversion vers les protocoles de la bibliothèque.
 
 ### 6. Optionnel
 Wi‑Fi et MQTT pour Home Assistant.
