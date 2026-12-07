@@ -614,3 +614,48 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   WebKit ; identifiants `com.local.harmonieinde` / `com.local.harmonienatif`, exécutables
   `HarmonieInde` / `HarmonieNatif` ; variables `HARMONIE_*` (anciennes `HARMONY_*` acceptées).
 - Plus d'avertissement de troncature dans resource_core.h (nom de fichier à la taille de la source).
+
+## 2026-12-07 — branche bluetooth-pc : clavier BLE vers un PC media center
+
+- Choix : PC seulement (Linux / Windows), en BLE avec NimBLE. Les consoles demandent le Bluetooth
+  classique (Bluedroid + contrôleur BR/EDR), bien plus lourd ; c'est la pile elle-même qui coûte
+  la mémoire, pas le nombre de connexions (quelques Ko par connexion).
+- Cause probable des plantages en boucle de v0.9.22 : `btNoter()` s'appelait elle-même
+  (`btNoter("%s", t)` dans son propre corps) → débordement de pile à la première ligne de journal.
+- `bt_pc.h` : HID over GATT (service 0x1812, carte de rapports clavier + Consumer, rapport de
+  voyants), batterie 0x180F, informations 0x180A (PnP). Appairage « juste ça marche » avec liaison
+  gardée en NVS ; annonces toutes les 100-200 ms, visibles de tous seulement pendant la fenêtre
+  d'appairage. Une connexion (`CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1`), 3 liaisons.
+- `bleInUse()` vrai : le cœur Arduino 3.3 garde la mémoire BLE et rend celle du Bluetooth classique.
+- Démarrage différé de 8 s ; chaque échec est écrit dans « Bluetooth (journal) » sans bloquer le hub.
+- CI : seconde compilation avec `bluetooth_pc: true` (taille RAM / Flash dans le journal).
+- À vérifier sur le matériel : mémoire libre après activation, appairage Windows et Linux,
+  stabilité de la radio de la télécommande et du Wi-Fi avec le BLE actif.
+
+### Bluetooth classique (Bluedroid) en plus du BLE
+
+- Option `bluetooth: aucun | ble | classique` (remplace `bluetooth_pc`). Actions `bt_touche`,
+  `bt_appairer`, `bt_oublier` ; capteurs « Bluetooth connecté » et « Bluetooth (journal) ».
+- `classique` (`bt_classique.h`) : code du 6 décembre repris, journal corrigé (plus de récursion).
+  Clavier HID compris par la PS4 et les PC. Réductions mémoire : contrôleur BR/EDR seul
+  (`btClassicInUse` vrai, `bleInUse` faux : Arduino rend la mémoire BLE), 1 connexion ACL (1,2 Ko
+  chacune selon ESP-IDF), pas de SCO, Bluedroid sans BLE / A2DP / HFP / SPP / L2CAP API / journal,
+  `CONFIG_BT_ACL_CONNECTIONS=1`, `CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY` (blocs de contrôle dans le tas).
+- Descripteur HID et table des touches communs : `bt_touches.h`.
+- CI : compilation `ble` puis `classique` (tailles RAM / Flash de chacune).
+
+### Essais sur le matériel et v0.10.0 (fusion dans main)
+
+- Hub D1 mini avec `bluetooth: classique` : démarrage sans plantage, mémoire libre ~60 Ko, plus grand
+  bloc libre ~35 Ko ; synchro de la télécommande réussie avec le Bluetooth actif.
+- Appairage d'un MacBook Pro : touches reçues. macOS ouvre l'« Assistant réglages clavier » : à fermer.
+- Bluetooth du Mac coupé puis rallumé : le Mac ne rappelle pas le clavier. Le hub le rappelle
+  maintenant lui-même (toutes les 15 s pendant 3 min, puis à la touche suivante) et garde 10 s une
+  touche envoyée hors connexion.
+- Voyant de la télécommande qui passait à « perdue » une seconde juste après chaque trame :
+  `g_last_rx` est pris avec `::millis()` d'Arduino (minuteur matériel) dans la tâche radio, et
+  comparé dans `loop()` avec `esphome::millis()` (ticks FreeRTOS, en retard). Écart négatif →
+  énorme en non signé. Corrigé : même horloge, écart borné à 0. Le capteur « liaison » en profitait
+  aussi pour clignoter.
+- Panneau : type « Mac » dans l'onglet Bluetooth.
+- Branche bluetooth-pc fusionnée dans main puis supprimée.

@@ -33,6 +33,8 @@ class HarmonieHub : public Component {
   void set_key_event(event::Event *e) { key_event_ = e; }
   void set_activity_sensor(text_sensor::TextSensor *s) { activity_ = s; }
   void set_command_sensor(text_sensor::TextSensor *s) { command_ = s; }
+  void set_bt_connected_sensor(binary_sensor::BinarySensor *s) { bt_connected_ = s; }
+  void set_bt_journal_sensor(text_sensor::TextSensor *s) { bt_journal_ = s; }
 
   // appelees par les boutons (thread principal)
   void request_repair();
@@ -47,6 +49,10 @@ class HarmonieHub : public Component {
   void emettre_ir(int khz, const std::vector<int32_t> &durees);
   // demande a la telecommande de se synchroniser (comme depuis son menu)
   void synchroniser_telecommande();
+  // Clavier Bluetooth du hub (option bluetooth: ble ou classique) : sans effet sinon
+  void bt_touche(const std::string &touche, int duree_ms);
+  void bt_appairer(int secondes);
+  void bt_oublier();
 
   // appelees depuis la tache radio (via file d'attente, jamais directement)
   struct IrMsg {
@@ -70,6 +76,11 @@ class HarmonieHub : public Component {
   event::Event *key_event_{nullptr};
   text_sensor::TextSensor *activity_{nullptr};
   text_sensor::TextSensor *command_{nullptr};
+  binary_sensor::BinarySensor *bt_connected_{nullptr};
+  text_sensor::TextSensor *bt_journal_{nullptr};
+  int last_bt_connected_{-1};
+  uint32_t bt_journal_vu_{0};
+  bool bt_lance_{false};
   uint32_t cmd_n_{0};
   uint32_t act_vu_{0xFFFFFFFF};   // force une premiere publication (« aucune ») au demarrage
   uint32_t last_status_{0};

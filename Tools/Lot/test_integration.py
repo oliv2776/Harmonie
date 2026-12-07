@@ -16,7 +16,7 @@ sys.path.insert(0, ICI)
 for nom in ("voluptuous", "homeassistant", "homeassistant.components", "homeassistant.components.http",
             "homeassistant.config_entries", "homeassistant.core", "homeassistant.helpers",
             "homeassistant.helpers.storage", "homeassistant.const",
-            "homeassistant.helpers.entity_registry"):
+            "homeassistant.helpers.entity_registry", "homeassistant.exceptions"):
     sys.modules[nom] = MagicMock()
 sys.modules["homeassistant.components"].frontend = MagicMock()
 sys.modules["homeassistant.core"].callback = lambda f: f   # décorateur transparent : méthodes testables
@@ -49,6 +49,15 @@ class Tests(unittest.TestCase):
             await asyncio.sleep(0.5)
         asyncio.run(run())
         return actions, [(e["clics"], e["long"]) for e in evts]
+
+    def test_commande_bluetooth_pc(self):
+        """Une commande « bt:<touche> » d'un appareil Bluetooth passe par le service harmonie.bt_touche."""
+        act = sys.modules["harmonie.activites"]
+        pc = {"type": "ha", "ha_entity": "binary_sensor.hub_bluetooth_connecte",
+              "commands": [{"name": "OK", "keycode": "bt:ok"}, {"name": "Lecture/Pause", "keycode": "bt:lecture_pause"}]}
+        self.assertEqual(act.appel_service(pc, "OK"), ("harmonie", "bt_touche", {"touche": "ok"}))
+        self.assertEqual(act.appel_service(pc, "Lecture/Pause"), ("harmonie", "bt_touche", {"touche": "lecture_pause"}))
+        self.assertIsNone(act.appel_service(pc, "Inconnue"))
 
     def test_reconnexion_du_hub_ne_rejoue_pas_la_touche(self):
         """Le hub republie « Commande reçue » à chaque reconnexion de l'API : pas un appui."""

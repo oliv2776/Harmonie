@@ -16,6 +16,7 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 
 _LOGGER = logging.getLogger(__name__)
@@ -556,6 +557,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await _synchroniser(call.data.get("node"))
     hass.services.async_register(DOMAIN, "synchroniser", _service_synchroniser,
                                  schema=vol.Schema({vol.Optional("node"): vol.Match(r"^[a-z0-9_]{1,40}$")}))
+
+    # Clavier Bluetooth du hub (option bluetooth: ble ou classique) : relais vers les actions
+    # ESPHome <hub>_bt_*, trouvées par la fin de leur nom (comme les autres actions du hub).
+    async def _bt(action: str, donnees: dict) -> None:
+        noms = [n for n in hass.services.async_services().get("esphome", {}) if n.endswith("_" + action)]
+        if not noms:
+            raise HomeAssistantError("Bluetooth absent du hub : ajouter les actions bt_* au YAML "
+                                     "(voir esphome/harmonie-hub.yaml) et « bluetooth: ble » ou « classique »")
+        await hass.services.async_call("esphome", noms[0], donnees, blocking=True)
+
+    async def _service_bt_touche(call):
+        await _bt("bt_touche", {"touche": call.data["touche"], "duree_ms": call.data.get("duree_ms", 60)})
+
+    async def _service_bt_appairer(call):
+        await _bt("bt_appairer", {"secondes": call.data.get("secondes", 120)})
+
+    async def _service_bt_oublier(call):
+        await _bt("bt_oublier", {})
+
+    hass.services.async_register(DOMAIN, "bt_touche", _service_bt_touche, schema=vol.Schema({
+        vol.Required("touche"): vol.Match(r"^[a-z0-9_]{1,20}$"),
+        vol.Optional("duree_ms"): vol.All(int, vol.Range(min=20, max=5000))}))
+    hass.services.async_register(DOMAIN, "bt_appairer", _service_bt_appairer, schema=vol.Schema({
+        vol.Optional("secondes"): vol.All(int, vol.Range(min=10, max=600))}))
+    hass.services.async_register(DOMAIN, "bt_oublier", _service_bt_oublier, schema=vol.Schema({}))
 
     websocket_api.async_register_command(hass, ws_pousser)
     websocket_api.async_register_command(hass, ws_synchroniser)

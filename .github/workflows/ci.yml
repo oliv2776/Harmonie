@@ -46,11 +46,24 @@ jobs:
           import re
           s = open("harmonie-hub.yaml", encoding="utf-8").read()
           s = re.sub(r"type: git\n\s+url: .*\n\s+ref: .*\n\s+path: esphome/components", "type: local\n      path: components", s)
+          s = re.sub(r"bluetooth: \w+", "bluetooth: aucun", s)
+          s = re.sub(r"\n  use_address: .*", "", s)
           open("ci.yaml", "w", encoding="utf-8").write(s)
           PY
       - name: Compiler
         working-directory: esphome
         run: esphome compile ci.yaml
+      - name: Compiler avec le Bluetooth (ble puis classique)
+        working-directory: esphome
+        run: |
+          set -o pipefail      # sans lui, « | tee » masquait l'echec de la compilation
+          for mode in ble classique; do
+            sed "s/bluetooth: aucun/bluetooth: $mode/" ci.yaml > ci-bt.yaml
+            grep -q "bluetooth: $mode" ci-bt.yaml
+            echo "=== Bluetooth $mode ==="
+            esphome compile ci-bt.yaml 2>&1 | tee /tmp/bt-$mode.log
+          done
+          for mode in ble classique; do echo "== $mode"; grep -E "^(RAM|Flash):" /tmp/bt-$mode.log; done
 
   platformio:
     name: Compilation PlatformIO (contrôleur et diagnostic ESP32)

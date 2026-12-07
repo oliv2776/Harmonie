@@ -149,12 +149,17 @@ static void harmony_on_brut(const uint8_t *d, size_t n) {
 
 // Reglages modifies sur la telecommande (put Settings, tache radio) -> evenement Home
 // Assistant « esphome.harmonie_reglages » envoye par loop(). Le dernier envoi l'emporte.
-static char g_reglages[12288];
+static constexpr size_t REGLAGES_MAX = 12288;
+#ifdef HARMONIE_TAMPONS_TAS
+static char *g_reglages = nullptr;   // dans le tas (voir hotAllouer)
+#else
+static char g_reglages[REGLAGES_MAX];
+#endif
 static volatile bool g_reglages_pret = false;
 static portMUX_TYPE g_reglages_mux = portMUX_INITIALIZER_UNLOCKED;
 static void harmony_on_put(const char *nom, const uint8_t *json, size_t n) {
-  if (strcmp(nom, "Settings") != 0) return;
-  if (n >= sizeof(g_reglages)) {
+  if (strcmp(nom, "Settings") != 0 || g_reglages == nullptr) return;
+  if (n >= REGLAGES_MAX) {
     ESP_LOGW(TAG, "Reglages de la telecommande trop longs (%u octets) : non transmis", static_cast<unsigned>(n));
     return;
   }
@@ -209,6 +214,8 @@ static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return
 #define HARMONIE_CORE_CONTEXT
 #include "unifying_core.h"
 #include "hot_core.h"
+#include "bt_ble.h"
+#include "bt_classique.h"
 
 static void stopRf() {
   hubPairMode = false;
@@ -294,6 +301,13 @@ static int hub_state() {
 
 void HarmonieHub::setup() {
   hotVersionInit();
+#ifdef HARMONIE_TAMPONS_TAS
+  // avant la tache radio et le Wi-Fi : le tas est encore peu fragmente
+  g_reglages = static_cast<char *>(malloc(REGLAGES_MAX));
+  if (!hotAllouer() || g_reglages == nullptr) ESP_LOGE(TAG, "memoire insuffisante pour les tampons radio");
+#else
+  hotAllouer();
+#endif
   RES_VERROU(); RES_DEVERROU();   // cree le semaphore des ressources avant tout acces concurrent
   g_ir_queue = xQueueCreate(4, sizeof(IrMsg));
   g_cmd_queue = xQueueCreate(6, sizeof(CmdMsg));
@@ -359,6 +373,31 @@ void HarmonieHub::ressources_effacer() {
   if (!ok) ESP_LOGW("harmonie_hub", "ressources : effacement refuse (emission en cours)");
 }
 
+void HarmonieHub::bt_touche(const std::string &touche, int duree_ms) {
+#ifdef HARMONIE_BT
+  if (!harmonie_bt_touche(touche.c_str(), duree_ms > 0 ? duree_ms : 60))
+    ESP_LOGW(TAG, "Bluetooth : touche %s non envoyee (aucun appareil connecte ou touche inconnue)", touche.c_str());
+#else
+  ESP_LOGW(TAG, "Bluetooth desactive (bluetooth: ble ou classique dans le YAML)");
+#endif
+}
+
+void HarmonieHub::bt_appairer(int secondes) {
+#ifdef HARMONIE_BT
+  harmonie_bt_appairer(secondes > 0 ? secondes : 120);
+#else
+  ESP_LOGW(TAG, "Bluetooth desactive (bluetooth: ble ou classique dans le YAML)");
+#endif
+}
+
+void HarmonieHub::bt_oublier() {
+#ifdef HARMONIE_BT
+  harmonie_bt_oublier();
+#else
+  ESP_LOGW(TAG, "Bluetooth desactive (bluetooth: ble ou classique dans le YAML)");
+#endif
+}
+
 void HarmonieHub::request_repair() {
   ESP_LOGI(TAG, "Mode appairage demande (60 s, liaison actuelle conservee si rien ne s'appaire)");
   g_pair_req = true;
@@ -421,6 +460,22 @@ void HarmonieHub::set_activity_delay_ms(uint32_t ms) {
 }
 
 void HarmonieHub::loop() {
+#ifdef HARMONIE_BT
+  // Bluetooth demarre 8 s apres le boot : le Wi-Fi et l'API ont deja pris leur memoire, et
+  // un echec ne bloque pas le reste du hub (il est seulement note dans le journal).
+  if (!bt_lance_ && millis() > 8000) {
+    bt_lance_ = true;
+    harmonie_bt_demarrer();
+  }
+  if (bt_journal_) {
+    char j[112];
+    if (harmonie_bt_journal(bt_journal_vu_, j, sizeof(j))) bt_journal_->publish_state(j);
+  }
+  if (bt_connected_ && last_bt_connected_ != (int) harmonie_bt_connecte()) {
+    last_bt_connected_ = harmonie_bt_connecte();
+    bt_connected_->publish_state(last_bt_connected_);
+  }
+#endif
   // Activite demandee par la telecommande (tache radio) -> capteur « Activite en cours ».
   // Le compteur est relu apres la copie : si la tache radio l'a change entre-temps, on
   // recommencera au prochain passage.
@@ -491,7 +546,14 @@ void HarmonieHub::loop() {
 
   if (millis() - last_status_ > 1000) {
     last_status_ = millis();
-    const bool linked = hpPhase >= 4 && (millis() - g_last_rx) < 15000 && g_last_rx != 0;
+    // g_last_rx vient de la tache radio, horodatee par ::millis() d'Arduino (minuteur materiel).
+    // Ici, millis() est celle d'ESPHome (compteur de ticks FreeRTOS), qui retarde sur la
+    // premiere : les melanger donnait un ecart negatif, donc enorme en non signe, juste
+    // apres chaque trame recue (voyant « perdue » une seconde, liaison qui clignote).
+    const uint32_t rx = g_last_rx, maintenant = ::millis();
+    const int32_t ecart = static_cast<int32_t>(maintenant - rx);
+    const uint32_t silence = rx ? (ecart > 0 ? static_cast<uint32_t>(ecart) : 0) : maintenant;
+    const bool linked = hpPhase >= 4 && rx != 0 && silence < 15000;
     if (connected_ && last_connected_ != (int) linked) {
       last_connected_ = linked;
       connected_->publish_state(linked);
@@ -503,8 +565,7 @@ void HarmonieHub::loop() {
     // Voyant : derniere trame recue de la telecommande (appairage compris)
     if (remote_state_) {
       static constexpr uint32_t ABSENTE_MS = 5UL * 60 * 1000, PERDUE_MS = 60UL * 60 * 1000;
-      const uint32_t rx = g_last_rx, maintenant = millis();
-      const uint32_t silence = rx ? maintenant - rx : maintenant;   // jamais entendue : depuis le demarrage
+      // jamais entendue : silence compte depuis le demarrage
       const char *etat = (rx && silence < ABSENTE_MS) ? "détectée" : silence < PERDUE_MS ? "absente" : "perdue";
       if (etat != last_remote_state_) {
         last_remote_state_ = etat;

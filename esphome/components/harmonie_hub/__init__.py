@@ -32,6 +32,9 @@ CONF_ACTIVITY = "activity"
 CONF_COMMAND = "command"
 CONF_REPAIR = "repair"
 CONF_REMOTE_STATE = "remote_state"
+CONF_BLUETOOTH = "bluetooth"
+CONF_BT_CONNECTED = "bt_connected"
+CONF_BT_JOURNAL = "bt_journal"
 CONF_TEST_IR = "test_ir"
 CONF_ACCOUNT_ID = "account_id"
 CONF_REMOTE_ID = "remote_id"
@@ -50,6 +53,16 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_CSN_PIN, default=5): cv.int_range(0, 39),
         cv.Optional(CONF_TRANSMITTER): cv.use_id(remote_transmitter.RemoteTransmitterComponent),
         cv.Optional(CONF_FORWARD_IR, default=True): cv.boolean,
+        # Clavier Bluetooth du hub. aucun : rien n'est compile, la memoire reste celle d'avant.
+        # ble : BLE seul (NimBLE), le plus leger, pour un PC. classique : Bluetooth classique
+        # (Bluedroid), pour un PC et la PS4.
+        cv.Optional(CONF_BLUETOOTH, default="aucun"): cv.one_of("aucun", "ble", "classique", lower=True),
+        cv.Optional(CONF_BT_CONNECTED, default={"name": "Bluetooth connecté"}): binary_sensor.binary_sensor_schema(
+            device_class="connectivity", icon="mdi:bluetooth"
+        ),
+        cv.Optional(CONF_BT_JOURNAL, default={"name": "Bluetooth (journal)"}): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:bluetooth-settings"
+        ),
         cv.Optional(CONF_ACCOUNT_ID): _texte_simple,
         cv.Optional(CONF_REMOTE_ID): _texte_simple,
         cv.Optional(CONF_EMAIL): _texte_simple,
@@ -110,6 +123,53 @@ async def to_code(config):
     cg.add_define("USE_API_HOMEASSISTANT_SERVICES")
     cg.add_library("SPI", None)
     cg.add_library("Preferences", None)  # mémorisation du mode hub (NVS)
+
+    if config[CONF_BLUETOOTH] != "aucun":
+        from esphome.components.esp32 import add_idf_sdkconfig_option, request_bluetooth
+        request_bluetooth()                      # composant « bt » d'ESP-IDF (exclu par defaut)
+        try:
+            from esphome.components.esp32 import request_software_coexistence
+            request_software_coexistence()       # Wi-Fi et Bluetooth sur la meme antenne
+        except ImportError:
+            pass
+        cg.add_define("HARMONIE_BT")
+        cg.add_define("HARMONIE_TAMPONS_TAS")   # grands tampons dans le tas : la DRAM statique va au controleur BT
+        if config[CONF_BLUETOOTH] == "ble":
+            cg.add_define("HARMONIE_BT_BLE")
+            # BLE seul avec NimBLE (plus leger que Bluedroid), peripherique seulement, une connexion.
+            options = (("CONFIG_BT_NIMBLE_ENABLED", True), ("CONFIG_BT_BLUEDROID_ENABLED", False),
+                       ("CONFIG_BTDM_CTRL_MODE_BLE_ONLY", True), ("CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY", False),
+                       ("CONFIG_BTDM_CTRL_MODE_BTDM", False), ("CONFIG_BTDM_CTRL_BLE_MAX_CONN", 1),
+                       ("CONFIG_BT_NIMBLE_ROLE_CENTRAL", False), ("CONFIG_BT_NIMBLE_ROLE_OBSERVER", False),
+                       ("CONFIG_BT_NIMBLE_ROLE_PERIPHERAL", True), ("CONFIG_BT_NIMBLE_ROLE_BROADCASTER", True),
+                       ("CONFIG_BT_NIMBLE_MAX_CONNECTIONS", 1), ("CONFIG_BT_NIMBLE_MAX_BONDS", 3),
+                       ("CONFIG_BT_NIMBLE_MAX_CCCDS", 8), ("CONFIG_BT_NIMBLE_NVS_PERSIST", True),
+                       ("CONFIG_BT_NIMBLE_SECURITY_ENABLE", True), ("CONFIG_BT_NIMBLE_SM_SC", True),
+                       ("CONFIG_BT_NIMBLE_SM_LEGACY", True), ("CONFIG_BT_NIMBLE_PINNED_TO_CORE_0", True),
+                       ("CONFIG_BT_NIMBLE_LOG_LEVEL_NONE", True))
+        else:
+            cg.add_define("HARMONIE_BT_CLASSIQUE")
+            # Bluetooth classique seul avec Bluedroid, reduit au profil clavier (HID device) :
+            # - controleur BR/EDR seul, une connexion (chacune coute 1,2 Ko de DRAM), pas de SCO ;
+            # - pile sans BLE, sans audio (A2DP, HFP), sans port serie (SPP), sans journal ;
+            # - blocs de controle de la pile alloues dans le tas plutot qu'en RAM statique.
+            options = (("CONFIG_BT_BLUEDROID_ENABLED", True), ("CONFIG_BT_NIMBLE_ENABLED", False),
+                       ("CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY", True), ("CONFIG_BTDM_CTRL_MODE_BLE_ONLY", False),
+                       ("CONFIG_BTDM_CTRL_MODE_BTDM", False), ("CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN", 1),
+                       ("CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN", 0),
+                       ("CONFIG_BT_CLASSIC_ENABLED", True), ("CONFIG_BT_BLE_ENABLED", False),
+                       ("CONFIG_BT_HID_ENABLED", True), ("CONFIG_BT_HID_DEVICE_ENABLED", True),
+                       ("CONFIG_BT_HID_HOST_ENABLED", False), ("CONFIG_BT_A2DP_ENABLE", False),
+                       ("CONFIG_BT_SPP_ENABLED", False), ("CONFIG_BT_HFP_ENABLE", False),
+                       ("CONFIG_BT_L2CAP_ENABLED", False), ("CONFIG_BT_ACL_CONNECTIONS", 1),
+                       ("CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY", True), ("CONFIG_BT_STACK_NO_LOG", True),
+                       ("CONFIG_BT_BLUEDROID_PINNED_TO_CORE_0", True), ("CONFIG_BTDM_CTRL_PINNED_TO_CORE_0", True))
+        for k, v in (("CONFIG_BT_ENABLED", True),) + options:
+            add_idf_sdkconfig_option(k, v)
+        sens = await binary_sensor.new_binary_sensor(config[CONF_BT_CONNECTED])
+        cg.add(var.set_bt_connected_sensor(sens))
+        sens = await text_sensor.new_text_sensor(config[CONF_BT_JOURNAL])
+        cg.add(var.set_bt_journal_sensor(sens))
 
     if CONF_TRANSMITTER in config:
         tx = await cg.get_variable(config[CONF_TRANSMITTER])

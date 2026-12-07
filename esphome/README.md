@@ -21,6 +21,9 @@ tout seul dans Home Assistant (module ESPHome), sans logiciel sur le Mac ni brok
 | Activité en cours | texte | Id- de l'activité lancée depuis la télécommande, ou « aucune » |
 | Commande reçue | texte | dernier appui transmis par la télécommande (`n|brut:<hex>`), décodé par l'intégration |
 | Redémarrer le hub | bouton | redémarre l'ESP32 (les ressources, gardées en RAM, sont à resynchroniser) |
+| Bluetooth connecté | capteur binaire | avec `bluetooth: ble` ou `classique` : un appareil est connecté au clavier Bluetooth du hub |
+| Bluetooth (journal) | texte | avec le Bluetooth activé : dernière étape Bluetooth (démarrage, appairage, connexion) |
+| Mémoire libre / Plus grand bloc libre | capteurs | mémoire de l'ESP32, à surveiller avec le Bluetooth |
 
 ## Installation
 1. Copier `secrets.example.yaml` en `secrets.yaml` (ignoré par git) et le remplir : le Wi-Fi
@@ -84,3 +87,37 @@ Valeurs réglables : `HARMONIE_ACCOUNT_ID`, `HARMONIE_REMOTE_ID`, `HARMONIE_EMAI
 
 Test hôte (sans ESP32) : `cd esphome/tests && g++ -std=c++11 -o /tmp/tp test_provision.cpp && /tmp/tp`.
 Mode hub vérifié sur la télécommande, avec le firmware ESPHome comme avec le contrôleur PlatformIO.
+
+## Clavier Bluetooth (`bluetooth: ble` ou `classique`)
+
+Le hub se présente aussi comme un clavier Bluetooth (« Harmonie ») avec touches multimédia. Un seul
+appareil connecté à la fois ; plusieurs peuvent rester appairés, le premier qui se reconnecte est servi.
+
+| Mode | Pile | Appareils | Mémoire |
+|---|---|---|---|
+| `aucun` (défaut) | — | — | rien n'est compilé |
+| `ble` | NimBLE, BLE seul | PC Linux / Windows | la plus légère |
+| `classique` | Bluedroid réduit au clavier, Bluetooth classique seul | PC et PS4 | plus lourde |
+
+Dans les deux modes, la mémoire de l'autre type de Bluetooth est rendue au démarrage et les grands
+tampons radio du hub passent dans le tas. Le Bluetooth démarre 8 s après le boot ; un échec est écrit
+dans « Bluetooth (journal) » sans bloquer le hub.
+
+1. `bluetooth: ble` ou `classique` sous `harmonie_hub:` et les actions `bt_touche`, `bt_appairer`,
+   `bt_oublier` (voir `harmonie-hub.yaml`), puis reflasher. Surveiller « Mémoire libre ».
+2. Panneau Harmonie → Appareils → Ajouter → **Bluetooth (PC, Mac, PS4)** → « Rendre le hub visible
+   (2 min) », puis appairer « Harmonie » depuis le PC ou la PS4 (Paramètres → Périphériques →
+   Périphériques Bluetooth).
+3. Ajouter l'appareil à une activité ; ses touches passent par le service `harmonie.bt_touche`
+   (`touche` : haut, bas, gauche, droite, ok, retour, menu, accueil, lecture_pause, stop, suivant,
+   precedent, avance, recul, volume_plus, volume_moins, muet, plein_ecran, espace, page_haut,
+   page_bas, f1…f4).
+
+Sur un Mac, macOS ouvre l'« Assistant réglages clavier » après l'appairage : fermez-le, il est inutile.
+
+Reconnexion (mode `classique`) : comme un vrai clavier, c'est le hub qui rappelle l'appareil appairé
+(toutes les 15 s pendant 3 min après une coupure, puis à la touche suivante). Une touche envoyée
+pendant la reconnexion est gardée 10 s et envoyée dès que la liaison revient.
+
+Hors de la fenêtre d'appairage, le hub n'est visible que des appareils déjà appairés. Switch et Wii :
+pas encore (émulation de manette à écrire, en Bluetooth classique).
