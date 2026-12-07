@@ -358,6 +358,12 @@ class Activites:
             if lot and data.get("deviceId") is None and data.get("buttonKey") is not None:
                 touche_nom = str(data["buttonKey"])
                 cible = ir.touche_activite(lot, self._courante, touche_nom)
+                d_ha = self._appareil_ha(cible[0]) if cible else None
+                if d_ha is not None and re.search(r"control\.button\?(press|fire)$", cmd):
+                    a = appel_service(d_ha, cible[1])
+                    if a:
+                        self.hass.async_create_task(self._appeler([a]))
+                    return
                 if cible and re.search(r"control\.button\?(press|hold|fire)$", cmd):
                     self.hass.async_create_task(self._jouer_ir([("ir", cible[0], cible[1])], sequence=False))
                     return
@@ -444,6 +450,12 @@ class Activites:
         id_panneau = self._ids().get(self._courante) if self._courante else None
         return next((a for a in self._config().get("activities", []) if a.get("id") == id_panneau), None)
 
+    def _appareil_ha(self, dev_id) -> dict | None:
+        """Appareil Home Assistant du panneau derrière un Id- du lot, sinon None (appareil IR)."""
+        pid = self._ids().get("d" + str(dev_id))
+        d = next((x for x in self._config().get("devices", []) if x.get("id") == pid), None) if pid else None
+        return d if d is not None and d.get("type") == "ha" else None
+
     def _action_panneau(self, a) -> Any:
         """Action choisie dans le panneau → action exécutable (None : par défaut)."""
         if not isinstance(a, dict):
@@ -468,7 +480,12 @@ class Activites:
         conf = ((act or {}).get("keys") or {}).get(touche_nom) or {}
         court = long_ = None
         cible = ir.touche_activite(lot, self._courante, touche_nom) if lot else None
-        if cible:
+        d_ha = self._appareil_ha(cible[0]) if cible else None
+        if d_ha is not None:
+            # touche de la carte envoyée à la télécommande, vers un appareil Home Assistant
+            # (clavier Bluetooth du hub, lumière…) : ce n'est pas de l'IR
+            court = ("panneau", d_ha, cible[1])
+        elif cible:
             court = ("lot", cible[0], cible[1], {})
             longue = ir.touche_activite(lot, self._courante, touche_nom, longue=True)
             if longue and longue != cible:

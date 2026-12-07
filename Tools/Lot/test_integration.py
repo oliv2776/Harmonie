@@ -320,6 +320,23 @@ class Tests(unittest.TestCase):
             ("ha", ("light", "turn_on", {"entity_id": "light.x"})), ("ir", 1, "Hdmi"), ("app", 1, "Netflix")])
         self.assertEqual(allumes, {1})
         self.assertEqual(ir.sequence_perso(L, etapes[:1], allumes), [])   # déjà allumé : ni code ni attente
+        # « Power » (ancienne valeur par défaut des étapes) : allumage, pas un code « Power »
+        self.assertEqual(ir.sequence_perso(L, [(2, "Power", 0, None)], set()), [("alim", 2, True, [("ir", 2, "On")])])
+
+    def test_touche_carte_vers_appareil_ha(self):
+        """Touche de la carte de la télécommande vers un appareil HA (Mac en Bluetooth) : pas d'IR."""
+        act = sys.modules["harmonie.activites"]
+        mac = {"id": "mac", "type": "ha", "ha_entity": "binary_sensor.hub_bluetooth_connecte",
+               "commands": [{"name": "Volume +", "keycode": "bt:volume_plus"}]}
+        cfg = {"devices": [mac], "activities": [{"id": "a", "steps": [{"device": "mac"}]}]}
+        lot = {"responses": [{"uri": "x/MapList", "resource": {"ButtonMaps": [
+            {"__type": "ActivityButtonMap", "ActivityId-": 54050014, "Buttons": [
+                {"ButtonKey": "VolumeUp", "ButtonAction": {"CommandName": "Volume +", "DeviceId-": 84028675}}]}]}}]}
+        a = act.Activites(MagicMock(), lambda: cfg, lambda: {"d84028675": "mac", "54050014": "a"}, lambda: lot)
+        a._courante = "54050014"
+        plan = a._plan_touche("VolumeUp")
+        self.assertEqual(plan["court"], ("panneau", mac, "Volume +"))
+        self.assertEqual(act.appel_service(mac, "Volume +"), ("harmonie", "bt_touche", {"touche": "volume_plus"}))
 
     def test_touches_physiques_validees(self):
         cfg = harmonie._clean({"devices": [{"id": "d1", "name": "Apple TV"}], "activities": [{

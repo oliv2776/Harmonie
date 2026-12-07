@@ -723,3 +723,16 @@ Changements, avec le Bluetooth seulement :
   réglages.
 - Piste suivante, la plus grosse : les ressources (~34 Ko) gardées en flash (NVS, partition de
   436 Ko par défaut) au lieu de la RAM. Autre piste : `bluetooth: ble` pour le Mac et les PC.
+
+### v0.10.6
+
+- Mac enfin connecté (00:11:16, après « Oublier » sur le Mac et un nouvel appairage). Pourtant,
+  les touches physiques donnaient « Code IR introuvable : 84028675 / Volume + ». Cause : depuis la
+  synchro, la carte de l'activité contient ces touches (v0.10.1). `_plan_touche` prend d'abord la
+  carte du lot (`ir.touche_activite`), puis traitait sa cible comme un appareil IR. Désormais, si
+  l'Id- du lot désigne un appareil HA du panneau, c'est son service qui est appelé
+  (`harmonie.bt_touche` pour le Mac). Même chose dans l'ancien chemin de `_commande`.
+- Lancement des activités : « Code IR introuvable : Sony TV / Power » à chaque fois. Les étapes
+  anciennes du panneau gardent « Power », ancienne valeur par défaut. Or les appareils Harmony
+  n'ont que PowerOn / PowerToggle. Dans `ir.sequence_perso`, « Power » vaut maintenant
+  « Allumer » quand l'appareil n'a pas de commande de ce nom.
