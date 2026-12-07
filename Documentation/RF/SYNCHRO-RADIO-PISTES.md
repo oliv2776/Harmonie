@@ -679,3 +679,16 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - « appareil connu : non » après chaque redémarrage : Bluedroid ne rend pas le câble virtuel
   (`register_app.in_use` faux) alors que la liaison est en NVS. On reprend le dernier appareil
   de la liste des liaisons, puis rappel automatique.
+
+### v0.10.3 — Bluetooth en pause pendant une synchro
+
+- Avec `bluetooth: classique`, 57 Ko libres et un plus grand bloc de 23,5 Ko : la synchro de 22:10
+  a fait tomber le hub (ressources poussées par HA en mémoire + Bluedroid). La télécommande n'a
+  donc jamais reçu la carte de touches de l'activité MacBook (touches physiques muettes : elle
+  n'envoie au hub que les touches de la carte de l'activité ; les touches d'écran y étaient déjà).
+- `ressources_effacer`, `ressource_debut` et `synchroniser_telecommande` mettent Bluedroid en pause
+  (`esp_bt_hid_device_deinit` puis `esp_bluedroid_disable/deinit`, contrôleur gardé) ; reprise
+  90 s après la dernière poussée et 60 s après la dernière ressource demandée par la télécommande.
+- Constat dans ESP-IDF 5.5 (btc_hd.c) : `btc_storage_set_hidd` est commenté, donc le « câble
+  virtuel » n'est jamais gardé et `register_app.in_use` est toujours faux au démarrage. D'où la
+  reprise par la liste des liaisons (v0.10.2).

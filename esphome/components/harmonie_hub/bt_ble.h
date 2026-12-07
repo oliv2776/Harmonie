@@ -369,4 +369,9 @@ static bool harmonie_bt_touche(const char *nom, uint32_t ms) {
 
 static bool harmonie_bt_connecte() { return bpConnecte; }
 
+// NimBLE est leger : pas de pause pendant une synchro de la telecommande
+static void harmonie_bt_pause() {}
+static void harmonie_bt_reprendre() {}
+static bool harmonie_bt_en_pause() { return false; }
+
 #endif  // HARMONIE_CORE_CONTEXT && HARMONIE_BT_BLE
