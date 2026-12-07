@@ -2,7 +2,7 @@
 
 ![Schéma de câblage du hub](../images/hub-cablage.svg)
 
-Les broches sont celles de `esphome/harmony-hub.yaml` (hub ESPHome) et du contrôleur de banc
+Les broches sont celles de `esphome/harmonie-hub.yaml` (hub ESPHome) et du contrôleur de banc
 `Tools/ESP32Controller` (cible `esp32dev`). L'ancien schéma
 [`images/cablage-esp32.png`](images/cablage-esp32.png) est conservé pour mémoire.
 

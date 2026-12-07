@@ -11,8 +11,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <dict>
   <key>CFBundleName</key><string>Harmonie indé</string>
   <key>CFBundleDisplayName</key><string>Harmonie indé</string>
-  <key>CFBundleIdentifier</key><string>com.local.harmonyfull</string>
-  <key>CFBundleExecutable</key><string>HarmonyFull</string>
+  <key>CFBundleIdentifier</key><string>com.local.harmonieinde</string>
+  <key>CFBundleExecutable</key><string>HarmonieInde</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
@@ -32,8 +32,8 @@ TMPDIR="$PWD/.tmp" swiftc -O -swift-version 5 \
   -module-cache-path .cache \
   -import-objc-header ../shared/HarmonyUSBReset.h \
   -framework Cocoa -framework SwiftUI -framework Foundation -framework IOKit \
-  -o "$APP/Contents/MacOS/HarmonyFull" \
-  Sources/*.swift ../shared/HarmonyHID.swift ../shared/HarmonyIdentify.swift \
+  -o "$APP/Contents/MacOS/HarmonieInde" \
+  Sources/*.swift ../shared/HarmonyHID.swift ../shared/HarmonyIdentify.swift ../shared/Harmonie.swift \
   .cache/usbreset.o
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Icônes officielles des activités (extraites du sprite de l'application Logitech)

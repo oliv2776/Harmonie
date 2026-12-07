@@ -1,5 +1,5 @@
 #include "esphome/core/defines.h"   // HARMONIE_* (account_id, remote_id, email du YAML)
-#include "harmony_hub.h"
+#include "harmonie_hub.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #ifdef USE_API_HOMEASSISTANT_SERVICES
@@ -19,17 +19,17 @@
 #include <freertos/task.h>
 #include <string.h>
 
-static const char *const TAG = "harmony_hub";
+static const char *const TAG = "harmonie_hub";
 
 // ---------------------------------------------------------------------------
 // Couche de compatibilite : le code radio vient du firmware de test
 // (Tools/ESP32Controller). On lui fournit ici ce qu'il attendait de main.cpp.
 // ---------------------------------------------------------------------------
-#ifndef HARMONY_CE_PIN
-#define HARMONY_CE_PIN 4
+#ifndef HARMONIE_CE_PIN
+#define HARMONIE_CE_PIN 4
 #endif
-#ifndef HARMONY_CSN_PIN
-#define HARMONY_CSN_PIN 5
+#ifndef HARMONIE_CSN_PIN
+#define HARMONIE_CSN_PIN 5
 #endif
 
 namespace {
@@ -75,7 +75,7 @@ LogPrint harmony_log;
 #undef Serial
 #define Serial harmony_log
 
-RF24 radio(HARMONY_CE_PIN, HARMONY_CSN_PIN);
+RF24 radio(HARMONIE_CE_PIN, HARMONIE_CSN_PIN);
 static constexpr uint8_t HUB_CHANNELS[12] = {5, 8, 14, 17, 32, 35, 41, 44, 62, 65, 71, 74};
 static constexpr uint64_t PAIR_ADDRESS = 0xBB0ADCA575ULL;
 static uint8_t rfChannel = 0;
@@ -217,7 +217,7 @@ static void stopRf() {
 }
 
 static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t repeats) {
-  esphome::harmony_hub::HarmonyHub::IrMsg m;
+  esphome::harmonie_hub::HarmonieHub::IrMsg m;
   m.khz = khz;
   m.n = n > 320 ? 320 : n;
   m.repeats = repeats;
@@ -284,7 +284,7 @@ static void radio_task(void *) {
 }
 
 namespace esphome {
-namespace harmony_hub {
+namespace harmonie_hub {
 
 // Etat expose : 0 = recherche, 1 = appairage, 2 = lie
 static int hub_state() {
@@ -292,7 +292,7 @@ static int hub_state() {
   return hpPhase >= 4 ? 2 : 0;
 }
 
-void HarmonyHub::setup() {
+void HarmonieHub::setup() {
   hotVersionInit();
   RES_VERROU(); RES_DEVERROU();   // cree le semaphore des ressources avant tout acces concurrent
   g_ir_queue = xQueueCreate(4, sizeof(IrMsg));
@@ -301,7 +301,7 @@ void HarmonyHub::setup() {
   xTaskCreatePinnedToCore(radio_task, "harmony_rf", 8192, nullptr, 5, nullptr, 1);
 }
 
-void HarmonyHub::dump_config() {
+void HarmonieHub::dump_config() {
   ESP_LOGCONFIG(TAG, "Hub Harmonie (nRF24L01+ Unifying/HOT)");
   ESP_LOGCONFIG(TAG, "  CE: GPIO%u  CSN: GPIO%u", ce_pin_, csn_pin_);
   ESP_LOGCONFIG(TAG, "  Emetteur IR: %s", tx_ ? (forward_ir_ ? "oui" : "present, retransmission coupee") : "non");
@@ -320,51 +320,51 @@ static bool attendre_sortie_libre(uint32_t ms) {
   return true;
 }
 
-bool HarmonyHub::ressource_debut(const std::string &nom, const std::string &etag, const std::string &hetag,
+bool HarmonieHub::ressource_debut(const std::string &nom, const std::string &etag, const std::string &hetag,
                                  int max_age, int def_len, int raw_len, int64_t adler) {
   attendre_sortie_libre(5000);
   RES_VERROU();
   const bool ok = def_len > 0 && raw_len > 0 && resDebut(nom.c_str(), etag.c_str(), hetag.c_str(), max_age, def_len,
                                                          raw_len, static_cast<uint32_t>(adler));
   RES_DEVERROU();
-  if (!ok) ESP_LOGW("harmony_hub", "ressource %s : debut refuse (emission en cours, table pleine ou memoire)", nom.c_str());
+  if (!ok) ESP_LOGW("harmonie_hub", "ressource %s : debut refuse (emission en cours, table pleine ou memoire)", nom.c_str());
   return ok;
 }
 
-bool HarmonyHub::ressource_morceau(const std::string &nom, int offset, const std::string &base64) {
+bool HarmonieHub::ressource_morceau(const std::string &nom, int offset, const std::string &base64) {
   uint8_t buf[768];
   const int n = resBase64(base64.c_str(), buf, sizeof(buf));
   RES_VERROU();
   const bool ok = n > 0 && offset >= 0 && resMorceau(nom.c_str(), offset, buf, n);
   RES_DEVERROU();
-  if (!ok) ESP_LOGW("harmony_hub", "ressource %s : morceau @%d refuse", nom.c_str(), offset);
+  if (!ok) ESP_LOGW("harmonie_hub", "ressource %s : morceau @%d refuse", nom.c_str(), offset);
   return ok;
 }
 
-bool HarmonyHub::ressource_fin(const std::string &nom) {
+bool HarmonieHub::ressource_fin(const std::string &nom) {
   RES_VERROU();
   const bool ok = resFin(nom.c_str());
   if (ok) ++hotVersionConfig;   // connect.statedigest annonce une nouvelle version : la telecommande se synchronise
   RES_DEVERROU();
-  ESP_LOGI("harmony_hub", "ressource %s : %s", nom.c_str(), ok ? "prete" : "INCOMPLETE");
+  ESP_LOGI("harmonie_hub", "ressource %s : %s", nom.c_str(), ok ? "prete" : "INCOMPLETE");
   return ok;
 }
 
-void HarmonyHub::ressources_effacer() {
+void HarmonieHub::ressources_effacer() {
   attendre_sortie_libre(5000);
   RES_VERROU();
   const bool ok = !hotOut.actif();
   if (ok) resToutEffacer();
   RES_DEVERROU();
-  if (!ok) ESP_LOGW("harmony_hub", "ressources : effacement refuse (emission en cours)");
+  if (!ok) ESP_LOGW("harmonie_hub", "ressources : effacement refuse (emission en cours)");
 }
 
-void HarmonyHub::request_repair() {
+void HarmonieHub::request_repair() {
   ESP_LOGI(TAG, "Mode appairage demande (60 s, liaison actuelle conservee si rien ne s'appaire)");
   g_pair_req = true;
 }
 
-void HarmonyHub::send_ir_(const IrMsg &m) {
+void HarmonieHub::send_ir_(const IrMsg &m) {
   if (!tx_) return;
   auto call = tx_->transmit();
   auto *data = call.get_data();
@@ -376,12 +376,12 @@ void HarmonyHub::send_ir_(const IrMsg &m) {
   call.perform();
 }
 
-void HarmonyHub::synchroniser_telecommande() {
+void HarmonieHub::synchroniser_telecommande() {
   hotSyncDemander();
   ESP_LOGI(TAG, "synchro de la telecommande demandee (envoyee a son prochain echange radio)");
 }
 
-void HarmonyHub::emettre_ir(int khz, const std::vector<int32_t> &durees) {
+void HarmonieHub::emettre_ir(int khz, const std::vector<int32_t> &durees) {
   if (!tx_ || durees.empty() || durees.size() > 400 || khz < 20 || khz > 60) {
     ESP_LOGW(TAG, "IR refuse (%u durees, %d kHz)", static_cast<unsigned>(durees.size()), khz);
     return;
@@ -397,7 +397,7 @@ void HarmonyHub::emettre_ir(int khz, const std::vector<int32_t> &durees) {
   ESP_LOGI(TAG, "IR emis : %u durees a %d kHz", static_cast<unsigned>(durees.size()), khz);
 }
 
-void HarmonyHub::test_ir() {
+void HarmonieHub::test_ir() {
   // trame NEC 0x00FF / 0x00 (neutre) : sert a voir la LED a la camera et le recepteur local
   IrMsg m{};
   m.khz = 38;
@@ -415,12 +415,12 @@ void HarmonyHub::test_ir() {
   send_ir_(m);
 }
 
-void HarmonyHub::set_activity_delay_ms(uint32_t ms) {
+void HarmonieHub::set_activity_delay_ms(uint32_t ms) {
   hotActTransitionMs = ms > 10000 ? 10000 : ms;
   ESP_LOGI(TAG, "Ecran d'activite : %u ms", static_cast<unsigned>(hotActTransitionMs));
 }
 
-void HarmonyHub::loop() {
+void HarmonieHub::loop() {
   // Activite demandee par la telecommande (tache radio) -> capteur « Activite en cours ».
   // Le compteur est relu apres la copie : si la tache radio l'a change entre-temps, on
   // recommencera au prochain passage.
@@ -519,6 +519,6 @@ void HarmonyHub::loop() {
   }
 }
 
-}  // namespace harmony_hub
+}  // namespace harmonie_hub
 }  // namespace esphome
 #endif  // USE_ARDUINO

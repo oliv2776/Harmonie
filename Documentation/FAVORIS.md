@@ -36,7 +36,7 @@ Repères : l'activité porte `IsTuningDefault = true` et un rôle `ChannelChangi
 
 ## Reste à vérifier
 
-1. Une capture de synchronisation (Native `HARMONY_CAPTURE=1`) d'un compte qui a des favoris : confirmer les URI exactes,
+1. Une capture de synchronisation (Native `HARMONIE_CAPTURE=1`) d'un compte qui a des favoris : confirmer les URI exactes,
    le champ `id` des ressources et si le lot capturé contient bien `ContentUser` / `CD_` / `CS_`.
 2. Créer `ContentUser` / `CD_` quand le compte n'en a pas (activité sans favoris au départ).
 3. Le numéro envoyé à l'appareil : la télécommande le tape chiffre par chiffre sur l'appareil du rôle de chaînes.

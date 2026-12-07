@@ -21,8 +21,8 @@ TMPDIR="$PWD/.tmp" swiftc -O -wmo -swift-version 5 \
   -module-cache-path "$PWD/.cache" \
   -import-objc-header ../shared/HarmonyUSBReset.h \
   -framework Cocoa -framework WebKit -framework IOKit \
-  -o "$APP/Contents/MacOS/HarmonyNative" \
-  Sources/*.swift ../shared/HarmonyHID.swift ../shared/HarmonyIdentify.swift \
+  -o "$APP/Contents/MacOS/HarmonieNatif" \
+  Sources/*.swift ../shared/HarmonyHID.swift ../shared/HarmonyIdentify.swift ../shared/Harmonie.swift \
   .cache/usbreset.o
 
 cp Info.plist "$APP/Contents/Info.plist"
@@ -33,6 +33,6 @@ echo "==> signature ad hoc"
 codesign --force --sign - "$APP" 2>&1 | tail -1
 
 echo "==> architecture"
-lipo -info "$APP/Contents/MacOS/HarmonyNative"
+lipo -info "$APP/Contents/MacOS/HarmonieNatif"
 
 echo "OK → $APP"

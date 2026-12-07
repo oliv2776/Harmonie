@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Reconstitue les ressources envoyées à la télécommande à partir d'une capture
-d'Harmonie natif (HARMONY_CAPTURE=1).
+d'Harmonie natif (HARMONIE_CAPTURE=1).
 
 Entrée  : un fichier .jsonl produit par apps/native/Sources/Capture.swift
           (une ligne par appel `execute` : {"t","dev","req","rep"} en hexadécimal).

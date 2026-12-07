@@ -34,7 +34,7 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
     ///     contexte (données de consentement absentes), est rendue non bloquante.
     ///
     /// Toutes les sondes de diagnostic sont dans `diagnosticScript`, activées
-    /// uniquement avec `HARMONY_TRACE=1`. Elles étaient injectées en permanence
+    /// uniquement avec `HARMONIE_TRACE=1`. Elles étaient injectées en permanence
     /// et faisaient échouer la page (« Callback was already called »).
     static let essentialScript = """
     (function(){
@@ -465,8 +465,7 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
     // MARK: - Canal de pilotage local (diagnostic / automatisation)
 
     /// Répertoire d'échange avec l'extérieur.
-    static let controlDir = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/HarmonyNative")
+    static let controlDir = Harmonie.support(Harmonie.natif.dossier)
 
     /// Surveille `command.js` : si le fichier change, son contenu est évalué
     /// dans la page et le résultat écrit dans `command.out`.
@@ -483,7 +482,7 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
             guard let script = try? String(contentsOf: file, encoding: .utf8) else { return }
             if script.trimmingCharacters(in: .whitespacesAndNewlines) == "__sauvegarde__" {
                 // Déclencheur de test pour l'action « Sauvegarder la configuration ».
-                NotificationCenter.default.post(name: Notification.Name("HarmonyBackupRequested"), object: nil)
+                NotificationCenter.default.post(name: Notification.Name("HarmonieSauvegardeDemandee"), object: nil)
                 try? "sauvegarde demandée".write(to: Self.controlDir.appendingPathComponent("command.out"),
                                                  atomically: true, encoding: .utf8)
                 return
@@ -513,7 +512,7 @@ final class Bridge: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessag
     // MARK: - Sonde d'état (diagnostic)
 
     private var probeTimer: Timer?
-    private static let traceActive = ProcessInfo.processInfo.environment["HARMONY_TRACE"] == "1"
+    private static let traceActive = Harmonie.env("TRACE") == "1"
 
     func startProbes() {
         guard probeTimer == nil else { return }

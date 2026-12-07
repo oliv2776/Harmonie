@@ -27,14 +27,14 @@ tout seul dans Home Assistant (module ESPHome), sans logiciel sur le Mac ni brok
    et l'**identité du compte** (ci-dessous), 5 valeurs en tout. La clé de chiffrement de l'API est
    générée par le hub et récupérée par Home Assistant ; les mises à jour sans fil ne sont pas
    protégées par mot de passe (ajouter `password:` sous `ota:` pour le faire).
-2. Dans le module ESPHome de Home Assistant : *Nouvel appareil* → coller `harmony-hub.yaml`
+2. Dans le module ESPHome de Home Assistant : *Nouvel appareil* → coller `harmonie-hub.yaml`
    (ou le déposer dans `/config/esphome/`), puis *Installer*.
    Premier flash : « Branchement à cet ordinateur » (navigateur) ; ensuite en OTA.
 3. L'appareil est découvert par Home Assistant ; accepter l'intégration ESPHome (aucune clé à saisir).
 4. Mettre la télécommande en mode appairage et vérifier que *État de la liaison* passe à « lié ».
    La liaison est mémorisée en flash et reprise au démarrage.
 5. Installer l'intégration `harmonie` (HACS, dépôt personnalisé) : panneau de configuration et
-   service `harmonie.synchroniser` (`node: harmony_hub`), qui charge les ressources dans le hub.
+   service `harmonie.synchroniser` (`node: harmonie_hub`), qui charge les ressources dans le hub.
    La télécommande se synchronise alors d'elle-même (ou *Paramètres → Synchroniser*).
 
 ### Identité du compte

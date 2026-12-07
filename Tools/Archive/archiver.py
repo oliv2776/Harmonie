@@ -9,8 +9,8 @@ sur les hôtes autorisés et enregistre chaque fichier sous DOSSIER/<hôte>/<che
 `manifest.json` (URL, fichier, taille, SHA-256, statut). `--urls` ajoute des URL à la main,
 une par ligne : c'est le complément indispensable, car l'application charge des modules
 dynamiquement (AMD) et une lecture du code ne les voit pas tous. Pour les récupérer, lancer
-Native avec HARMONY_TRACE=1, se connecter, puis :
-    grep -o 'https://[^" ]*myharmony[^" ]*' ~/Library/Logs/HarmonyNative.log | sort -u > urls.txt
+Native avec HARMONIE_TRACE=1, se connecter, puis :
+    grep -o 'https://[^" ]*myharmony[^" ]*' ~/Library/Logs/HarmonieNatif.log | sort -u > urls.txt
 
 `serve` sert l'archive en local (http://127.0.0.1:PORT/<hôte>/<chemin>).
 

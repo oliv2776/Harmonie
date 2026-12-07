@@ -77,7 +77,7 @@ enum ApprentissageIR {
     @discardableResult
     static func enregistrer(_ capture: Capture, nom: String) -> URL? {
         let dossier = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyFull/ir-appris")
+            .appendingPathComponent("Library/Application Support/HarmonieInde/ir-appris")
         try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
         let horodatage = ISO8601DateFormatter().string(from: capture.date)
             .replacingOccurrences(of: ":", with: "-")

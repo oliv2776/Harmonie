@@ -1,6 +1,9 @@
 import SwiftUI
 import AppKit
 
+// Avant tout accès aux données : reprise de celles de l'ancien nom (Harmony Full).
+let migration = Harmonie.migrer(Harmonie.inde)
+
 // MARK: - Application
 
 /// **Harmonie indé** — application autonome, sans page web et sans
@@ -31,7 +34,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         self.fenetre = fenetre
 
         // Mesure de la taille maximale acceptée par une écriture.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_SIZE"] == "1" {
+        if Harmonie.env("TEST_SIZE") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 self.telecommande.rafraichir()
                 let tailles = [200, 1000, 4000, 16000, 30000]
@@ -53,7 +56,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             }
         }
         // Création des activités manquantes puis synchronisation.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_ACTIVITES"] == "1" {
+        if Harmonie.env("TEST_ACTIVITES") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 Task { @MainActor in
                     let m = self.modele
@@ -92,7 +95,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         }
         // Cycle demandé : enregistrer, supprimer un appareil, synchroniser,
         // vérifier par les etags, restaurer, revérifier.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_VERIF"] == "1" {
+        if Harmonie.env("TEST_VERIF") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 Task { @MainActor in
                     let m = self.modele
@@ -133,7 +136,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             }
         }
         // Apprentissage infrarouge.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_IR"] == "1" {
+        if Harmonie.env("TEST_IR") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 self.telecommande.rafraichir()
                 log("TEST_IR: début de la capture (8 s) — appuyez sur une touche")
@@ -144,7 +147,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             }
         }
         // Réglage de l'horloge de la télécommande.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_HORLOGE"] == "1" {
+        if Harmonie.env("TEST_HORLOGE") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 self.telecommande.rafraichir()
                 self.telecommande.reglerHorloge { rapport in
@@ -155,8 +158,8 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         }
         // Export du lot pour le hub radio : les ressources que l'app sert en USB, avec
         // les etags servis, plus CapabilityList et AutomationConfig (Repondeur.lotPourHub).
-        // HARMONY_EXPORT_LOT=/chemin/lot.json : écrit le fichier puis quitte.
-        if let chemin = ProcessInfo.processInfo.environment["HARMONY_EXPORT_LOT"], !chemin.isEmpty {
+        // HARMONIE_EXPORT_LOT=/chemin/lot.json : écrit le fichier puis quitte.
+        if let chemin = Harmonie.env("EXPORT_LOT"), !chemin.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 Task { @MainActor in
                     let lot = Repondeur.lotPourHub(de: self.modele.configurationAEnvoyer)
@@ -175,7 +178,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             }
         }
         // Synchronisation native : répondre aux demandes de la télécommande.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_SYNC"] == "1" {
+        if Harmonie.env("TEST_SYNC") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 self.telecommande.rafraichir()
                 let ressources = Repondeur.ressources(de: self.modele.configurationAEnvoyer)
@@ -188,7 +191,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         }
         // Cycle de vérification : enregistrer, supprimer un appareil, écrire,
         // relire, restaurer, réécrire.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_CYCLE"] == "1" {
+        if Harmonie.env("TEST_CYCLE") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 Task { @MainActor in
                     self.telecommande.rafraichir()
@@ -232,7 +235,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             }
         }
         // Test d'écriture d'une configuration complète.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_WRITE_CONF"] == "1" {
+        if Harmonie.env("TEST_WRITE_CONF") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 self.telecommande.rafraichir()
                 let captures = Modele.captures
@@ -255,7 +258,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             }
         }
         // Test du dialogue proxy : demande d'une ressource à la télécommande.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_PROXY"] == "1" {
+        if Harmonie.env("TEST_PROXY") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 self.telecommande.rafraichir()
                 self.telecommande.collecterDemandes(tours: 10) { resultat in
@@ -265,7 +268,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             }
         }
         // Vérification de la lecture par la couche USB de l'application.
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_READ"] == "1" {
+        if Harmonie.env("TEST_READ") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 self.telecommande.rafraichir()
                 log("TEST_READ: présente = \(self.telecommande.presente)")
@@ -276,7 +279,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
             }
         }
         // Vérification automatique du chemin d'écriture (usage : test).
-        if ProcessInfo.processInfo.environment["HARMONY_TEST_WRITE"] == "1" {
+        if Harmonie.env("TEST_WRITE") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 self.telecommande.rafraichir()
                 log("TEST: télécommande présente = \(self.telecommande.presente)")
@@ -289,6 +292,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         log("Harmonie indé démarré — configuration locale : \(Modele.fichier.path)")
+        for m in migration { log("migration du nom : \(m)") }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -344,7 +348,7 @@ final class AppDelegateFull: NSObject, NSApplicationDelegate {
 func log(_ message: String) {
     let dossier = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs")
-    let fichier = dossier.appendingPathComponent("HarmonyFull.log")
+    let fichier = dossier.appendingPathComponent(Harmonie.inde.journal)
     let horodatage = ISO8601DateFormatter().string(from: Date())
     let ligne = "[\(horodatage)] \(message)\n"
     if let handle = try? FileHandle(forWritingTo: fichier) {

@@ -10,9 +10,9 @@
 #include "esphome/components/remote_transmitter/remote_transmitter.h"
 
 namespace esphome {
-namespace harmony_hub {
+namespace harmonie_hub {
 
-class HarmonyHub : public Component {
+class HarmonieHub : public Component {
  public:
   void setup() override;
   void loop() override;
@@ -78,14 +78,14 @@ class HarmonyHub : public Component {
   int last_state_{-1};
 };
 
-class RepairButton : public button::Button, public Parented<HarmonyHub> {
+class RepairButton : public button::Button, public Parented<HarmonieHub> {
  protected:
   void press_action() override { this->parent_->request_repair(); }
 };
-class TestIrButton : public button::Button, public Parented<HarmonyHub> {
+class TestIrButton : public button::Button, public Parented<HarmonieHub> {
  protected:
   void press_action() override { this->parent_->test_ir(); }
 };
 
-}  // namespace harmony_hub
+}  // namespace harmonie_hub
 }  // namespace esphome

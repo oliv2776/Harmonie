@@ -14,7 +14,7 @@
 //    type|0x80 et le compteur de la requete (hal: hot_send_data_wait_reply).
 #pragma once
 // ESPHome inclut d'office tous les .h d'un composant dans esphome.h (main.cpp) : ce fichier ne
-// compile que dans le contexte de harmony_hub.cpp (ou du contrôleur), qui définissent ce symbole.
+// compile que dans le contexte de harmonie_hub.cpp (ou du contrôleur), qui définissent ce symbole.
 #ifdef HARMONIE_CORE_CONTEXT
 // tinfl/tdefl : « miniz.h » selon le SDK (ESP-IDF récent), « rom/miniz.h » sinon (Arduino/IDF 4.x).
 #if defined(__has_include)
@@ -155,7 +155,7 @@ static uint32_t hotCompteurHub = 1;      // compteur des objets emis spontanemen
 #ifndef HARMONIE_ACT_TRANSITION_MS
 #define HARMONIE_ACT_TRANSITION_MS 1000
 #endif
-// Reglable depuis Home Assistant (entite number du YAML -> HarmonyHub::set_activity_delay_ms).
+// Reglable depuis Home Assistant (entite number du YAML -> HarmonieHub::set_activity_delay_ms).
 static volatile uint32_t hotActTransitionMs = HARMONIE_ACT_TRANSITION_MS;
 
 /// runactivity recu : `debut` vrai pour rule "start", faux pour "end" (ou activityId -1).

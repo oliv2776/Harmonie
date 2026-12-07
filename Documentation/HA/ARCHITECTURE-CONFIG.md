@@ -22,7 +22,7 @@ sans logiciel sur le Mac.
    d'allumage, actions Home Assistant comme « appareils » d'une activité.
 3. **Catalogue IR** : fichier statique généré par un script depuis les bases publiques
    (même conversion qu'Harmonie indé), servi par l'intégration.
-4. **Hub ESPHome** (`esphome/components/harmony_hub`) : reçoit la configuration par l'API
+4. **Hub ESPHome** (`esphome/components/harmonie_hub`) : reçoit la configuration par l'API
    ESPHome (action `pousser_ressource`), la garde en flash et la sert à la télécommande
    quand elle la demande par radio.
 

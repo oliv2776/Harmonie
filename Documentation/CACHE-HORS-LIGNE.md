@@ -30,9 +30,9 @@ Un archiveur Python (bibliothèque standard), testé contre un faux site local
 
 ```bash
 # 1. Lister ce que Native charge réellement (modules chargés dynamiquement inclus)
-HARMONY_TRACE=1 apps/native/build/"Harmonie natif.app"/Contents/MacOS/HarmonyNative
+HARMONIE_TRACE=1 apps/native/build/"Harmonie natif.app"/Contents/MacOS/HarmonieNatif
 #    se connecter, ouvrir l'éditeur, ouvrir quelques écrans, quitter, puis :
-grep -o 'https://[^" ]*myharmony[^" ]*' ~/Library/Logs/HarmonyNative.log | sort -u > urls.txt
+grep -o 'https://[^" ]*myharmony[^" ]*' ~/Library/Logs/HarmonieNatif.log | sort -u > urls.txt
 
 # 2. Archiver
 python3 Tools/Archive/archiver.py fetch --out archive-logitech --urls urls.txt
@@ -55,7 +55,7 @@ Il reste à faire, et rien de cela n'est écrit :
 1. Dans Native, charger la page depuis `http://127.0.0.1:8080/…` au lieu de Logitech
    (réécriture des URL absolues, comme le fait `OfflineAssets.reecrire`).
 2. Simuler les services appelés par l'éditeur (au minimum : ouverture de session, lecture et
-   écriture du lot). C'est le gros morceau ; le journal de `HARMONY_TRACE=1` indique quelles
+   écriture du lot). C'est le gros morceau ; le journal de `HARMONIE_TRACE=1` indique quelles
    requêtes l'éditeur envoie.
 
 Tant que ce n'est pas fait, l'archive est une assurance, pas une solution.

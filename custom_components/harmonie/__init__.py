@@ -389,7 +389,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def _emettre_ir(khz: int, durees: list[int]) -> None:
         noms = [n for n in hass.services.async_services().get("esphome", {}) if n.endswith("_ir_brut")]
         if not noms:
-            raise ValueError("action ir_brut absente : mettre à jour le hub ESPHome (harmony-hub.yaml)")
+            raise ValueError("action ir_brut absente : mettre à jour le hub ESPHome (harmonie-hub.yaml)")
         await hass.services.async_call("esphome", noms[0], {"khz": khz, "durees": durees}, blocking=True)
 
     activites = Activites(hass, lambda: state["data"], _ids, _lot_applique, _emettre_ir)
@@ -401,7 +401,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                                       vol.Required("lot"): dict})
     @websocket_api.async_response
     async def ws_import_lot(hass, connection, msg):
-        """Importe un lot capturé (Native `HARMONY_CAPTURE=1` + Tools/USB/extraire-ressources.py).
+        """Importe un lot capturé (Native `HARMONIE_CAPTURE=1` + Tools/USB/extraire-ressources.py).
 
         Remplace la configuration affichée par la vue du lot ; le lot lui-même est gardé
         tel quel, c'est lui qui sert de base à toute régénération."""
@@ -446,7 +446,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         noms = [n[:-len("_ressource_debut")] for n in hass.services.async_services().get("esphome", {})
                 if n.endswith("_ressource_debut")]
         if not noms:
-            raise ValueError("hub introuvable : ajoutez le hub ESPHome (harmony-hub.yaml) à Home Assistant")
+            raise ValueError("hub introuvable : ajoutez le hub ESPHome (harmonie-hub.yaml) à Home Assistant")
         if len(noms) > 1:
             raise ValueError("plusieurs hubs trouvés (" + ", ".join(sorted(noms)) + ") : précisez node")
         return noms[0]
@@ -512,7 +512,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if n.endswith("_synchroniser_telecommande")]
         if not noms:
             connection.send_error(msg["id"], "sync_failed",
-                                  "action synchroniser_telecommande absente : reflasher le hub (harmony-hub.yaml)")
+                                  "action synchroniser_telecommande absente : reflasher le hub (harmonie-hub.yaml)")
             return
         try:
             await hass.services.async_call("esphome", noms[0], {}, blocking=True)

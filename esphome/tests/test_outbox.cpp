@@ -1,7 +1,7 @@
 // Test hote de HotOutbox (hot_wire.h) : une emission dont la telecommande n'accuse plus
 // aucune fenetre est abandonnee apres MAX_RENVOIS_SUITE renvois, au lieu de bloquer le hub.
 // g++ -std=c++17 -Wall -o /tmp/to test_outbox.cpp && /tmp/to
-#include "../components/harmony_hub/hot_wire.h"
+#include "../components/harmonie_hub/hot_wire.h"
 #include <assert.h>
 #include <stdio.h>
 

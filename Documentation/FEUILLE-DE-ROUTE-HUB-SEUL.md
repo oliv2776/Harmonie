@@ -35,15 +35,15 @@ Le paquet actuel doit être sauvegardé (phase 0).
 Si Native se connecte encore (voir plus haut), à faire sur le Mac, **avant** toute autre chose.
 
 1. Lancer Native avec la capture activée :
-   `HARMONY_CAPTURE=1 "build/Harmonie natif.app/Contents/MacOS/HarmonyNative"`
+   `HARMONIE_CAPTURE=1 "build/Harmonie natif.app/Contents/MacOS/HarmonieNatif"`
 2. Se connecter, puis **forcer une synchronisation complète** de la télécommande
    (modifier un réglage anodin puis le remettre suffit en général).
 3. Extraire les ressources :
-   `python3 Tools/USB/extraire-ressources.py ~/Library/Application\ Support/HarmonyNative/captures/session-*.jsonl sauvegarde/`
+   `python3 Tools/USB/extraire-ressources.py ~/Library/Application\ Support/HarmonieNatif/captures/session-*.jsonl sauvegarde/`
 4. Contrôler `sauvegarde/RAPPORT.txt` : on attend les six ressources
    (`ActivityList`, `DeviceList`, `MapList`, `ProtocolList`, `Settings`, `Context`).
    Si le rapport dit « aucune ressource trouvée », m'envoyer la ligne `EXEC`/`TRAME`
-   du journal `~/Library/Logs/HarmonyNative.log` : le chemin de synchro est alors
+   du journal `~/Library/Logs/HarmonieNatif.log` : le chemin de synchro est alors
    différent de ce que le dépôt documente et l'outil doit être adapté.
 5. Sauvegarder aussi, à la main :
    - le **paquet de firmware** (.hfw2) de la version installée ;

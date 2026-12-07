@@ -3,8 +3,8 @@
 Depuis le 3 décembre 2026, l'ESP32 + nRF24L01+ joue le rôle du hub Harmony
 pour la Harmony Ultimate One : appairage, puis réponses à toutes les commandes
 de la télécommande. Les activités se lancent et restent actives (volume,
-chaînes…). Code : `esphome/components/harmony_hub/unifying_core.h` (appairage) et
-`esphome/components/harmony_hub/hot_core.h` (couche HOT).
+chaînes…). Code : `esphome/components/harmonie_hub/unifying_core.h` (appairage) et
+`esphome/components/harmonie_hub/hot_core.h` (couche HOT).
 
 Le protocole a été retrouvé dans le firmware officiel de la télécommande
 (4.15.330, skin 102) : binaire `/usr/bin/hal` (`src/libhal/rf/hot.c`), firmware

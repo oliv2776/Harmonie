@@ -7,9 +7,9 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>fr</string>
     <key>CFBundleExecutable</key>
-    <string>HarmonyNative</string>
+    <string>HarmonieNatif</string>
     <key>CFBundleIdentifier</key>
-    <string>com.local.harmonynative</string>
+    <string>com.local.harmonienatif</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>

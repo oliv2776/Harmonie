@@ -1,10 +1,13 @@
 import Cocoa
 import WebKit
 
+// Avant tout accès aux données (journal compris) : reprise de celles de l'ancien nom
+// (Harmony Native), session Logitech de WebKit comprise.
+let migration = Harmonie.migrer(Harmonie.natif)
+
 // MARK: - Journalisation
 
-let logPath = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Logs/HarmonyNative.log").path
+let logPath = Harmonie.journal(Harmonie.natif.journal).path
 let logQueue = DispatchQueue(label: "log", qos: .utility)
 private let df: DateFormatter = {
     let d = DateFormatter()
@@ -60,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         log("=== démarrage Harmonie natif (arm64, sans Rosetta) ===")
+        for m in migration { log("migration du nom : \(m)") }
 
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -68,12 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ucc.addUserScript(WKUserScript(source: Bridge.essentialScript,
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true))
-        // Sondes de diagnostic : uniquement sur demande explicite (HARMONY_TRACE=1).
+        // Sondes de diagnostic : uniquement sur demande explicite (HARMONIE_TRACE=1).
         // Injectées en permanence, elles faisaient échouer la page
         // (« Callback was already called ») et empêchaient la synchro.
-        let trace = ProcessInfo.processInfo.environment["HARMONY_TRACE"] == "1"
+        let trace = Harmonie.env("TRACE") == "1"
         if trace {
-            log("mode diagnostic actif (HARMONY_TRACE=1)")
+            log("mode diagnostic actif (HARMONIE_TRACE=1)")
             ucc.addUserScript(WKUserScript(source: Bridge.diagnosticScript,
                                            injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
@@ -87,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // démarrage (InitiateLogin en 400 → E1400).
         // En développement, on efface les données de site à chaque lancement
         // pour repartir d'une session propre (aucun jeton résiduel).
-        let clearWebData = ProcessInfo.processInfo.environment["HARMONY_CLEAR_DATA"] == "1"
+        let clearWebData = Harmonie.env("CLEAR_DATA") == "1"
         if clearWebData {
             let store = WKWebsiteDataStore.default()
             store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
@@ -99,11 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installerMenu()
 
         // Canal de pilotage par fichier : sondé deux fois par seconde, donc
-        // réservé au diagnostic (HARMONY_CONTROL=1).
-        if ProcessInfo.processInfo.environment["HARMONY_CONTROL"] == "1" {
+        // réservé au diagnostic (HARMONIE_CONTROL=1).
+        if Harmonie.env("CONTROL") == "1" {
             bridge.startControlChannel()
         }
-        NotificationCenter.default.addObserver(forName: Notification.Name("HarmonyBackupRequested"),
+        NotificationCenter.default.addObserver(forName: Notification.Name("HarmonieSauvegardeDemandee"),
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.backupRemote() }
         }

@@ -2,9 +2,9 @@ import Foundation
 
 /// Capture des échanges USB entre la page officielle et la télécommande.
 ///
-/// Activée uniquement avec `HARMONY_CAPTURE=1`. Chaque appel `execute` de la
+/// Activée uniquement avec `HARMONIE_CAPTURE=1`. Chaque appel `execute` de la
 /// page est écrit sur une ligne JSON (requête et réponse en hexadécimal) dans
-///   ~/Library/Application Support/HarmonyNative/captures/session-<date>.jsonl
+///   ~/Library/Application Support/HarmonieNatif/captures/session-<date>.jsonl
 ///
 /// Ce fichier sert ensuite à `Tools/USB/extraire-ressources.py`, qui reconstitue
 /// les ressources (`ActivityList`, `DeviceList`, `Settings`…) envoyées à la
@@ -15,12 +15,12 @@ import Foundation
 /// `HarmonyHID.performOperation` applique aux trames (handle, séquence). Le
 /// contenu utile (le texte écrit dans /sys/hlapi) n'est pas modifié par elles.
 enum Capture {
-    static let actif: Bool = ProcessInfo.processInfo.environment["HARMONY_CAPTURE"] == "1"
+    static let actif: Bool = Harmonie.env("CAPTURE") == "1"
 
     private static let file: FileHandle? = {
         guard actif else { return nil }
         let dossier = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyNative/captures")
+            .appendingPathComponent("Library/Application Support/HarmonieNatif/captures")
         try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmmss"

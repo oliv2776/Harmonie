@@ -2,7 +2,7 @@
 
 Chaque ressource est compressee ici (deflate brut, Z_SYNC_FLUSH : l'ESP32 n'a pas la place de
 le faire) puis decoupee en morceaux base64 envoyes par les actions ESPHome
-ressource_debut / ressource_morceau / ressource_fin (voir esphome/harmony-hub.yaml).
+ressource_debut / ressource_morceau / ressource_fin (voir esphome/harmonie-hub.yaml).
 Le nom de la ressource est calcule comme le fait le hub (resNomDepuisUri, resource_core.h)."""
 from __future__ import annotations
 

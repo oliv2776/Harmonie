@@ -30,7 +30,7 @@ jobs:
         run: node --check custom_components/harmonie/frontend/harmonie-panel.js
 
   esphome:
-    name: Compilation ESPHome (composant harmony_hub)
+    name: Compilation ESPHome (composant harmonie_hub)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -44,7 +44,7 @@ jobs:
           sed -i 's#^api_key:.*#api_key: "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="#' secrets.yaml
           python3 - <<'PY'
           import re
-          s = open("harmony-hub.yaml", encoding="utf-8").read()
+          s = open("harmonie-hub.yaml", encoding="utf-8").read()
           s = re.sub(r"type: git\n\s+url: .*\n\s+ref: .*\n\s+path: esphome/components", "type: local\n      path: components", s)
           open("ci.yaml", "w", encoding="utf-8").write(s)
           PY

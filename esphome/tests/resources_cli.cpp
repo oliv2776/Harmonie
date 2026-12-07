@@ -1,9 +1,9 @@
 // Outil hote : charge une ressource, traite une requete HOT et ecrit les trames (hex, une par ligne).
 // Usage : resources_cli <nom> <etag> <hetag> <deflate.bin> <rawLen> <adler> <requete.json> [morceau]
 // Pilote par Tools/Hub/test_resources.py. (hors de components/ : ESPHome compile tous les .cpp)
-#include "../components/harmony_hub/resource_core.h"
+#include "../components/harmonie_hub/resource_core.h"
 static const size_t HOT_FENETRE_TEST = HOT_FENETRE;
-// Crochet normalement fourni par harmony_hub.cpp (put reçu de la télécommande) : sans effet ici.
+// Crochet normalement fourni par harmonie_hub.cpp (put reçu de la télécommande) : sans effet ici.
 static void harmony_on_put(const char *, const uint8_t *, size_t) {}
 // Emet toutes les trames en jouant la telecommande : elle accuse la fin de chaque fenetre
 // (numero 0 pour la 1re, puis 1..15 en boucle, comme hot_wire.h).

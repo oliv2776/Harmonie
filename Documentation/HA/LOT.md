@@ -22,7 +22,7 @@ Code : `custom_components/harmonie/lot.py` (bibliothèque standard seulement).
 
 ## Chaîne complète
 
-1. Capturer : Native avec `HARMONY_CAPTURE=1` (voir la feuille de route, phase 0).
+1. Capturer : Native avec `HARMONIE_CAPTURE=1` (voir la feuille de route, phase 0).
 2. `python3 Tools/USB/extraire-ressources.py <capture.jsonl> sauvegarde/` produit `sauvegarde/responses.json`.
 3. `python3 Tools/Lot/verifier.py sauvegarde/responses.json` : présence des six ressources et
    aller-retour identique. **À faire avant toute modification.**

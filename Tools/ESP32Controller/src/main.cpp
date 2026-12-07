@@ -716,7 +716,7 @@ static void hopSniff() {
 
 // Le protocole (appairage Unifying, couche HOT, getProvisionInfo) vit dans le
 // composant ESPHome : une seule source pour le contrôleur et pour ESPHome.
-// platformio.ini ajoute esphome/components/harmony_hub au chemin d'inclusion.
+// platformio.ini ajoute esphome/components/harmonie_hub au chemin d'inclusion.
 static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t repeats) {
   for (uint8_t r = 0; r < repeats; ++r) irsend.sendRaw(d, n, khz);
 }

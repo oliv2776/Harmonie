@@ -602,3 +602,15 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
 - Identifiants gardés pour ne pas casser l'existant : composant `harmony_hub`, hôte
   `harmony-hub`, dossiers de données et journaux `HarmonyFull` / `HarmonyNative`, identifiants
   d'application, variables `HARMONY_*`.
+
+## 2026-12-07 — v0.9.30 : identifiants techniques au nom d'Harmonie
+
+- Composant ESPHome `harmonie_hub` (classe `HarmonieHub`, défines `HARMONIE_CE_PIN`…), hôte
+  `harmonie-hub`, YAML `esphome/harmonie-hub.yaml`. Un composant `harmony_hub` réduit à un message
+  explique la migration à qui compile encore l'ancien YAML. Premier flash : `use_address:` de
+  l'ancien nom d'hôte.
+- Applications Mac : `apps/shared/Harmonie.swift` déplace au premier lancement les données
+  (HarmonyFull → HarmonieInde, HarmonyNative → HarmonieNatif), journaux, préférences et données
+  WebKit ; identifiants `com.local.harmonieinde` / `com.local.harmonienatif`, exécutables
+  `HarmonieInde` / `HarmonieNatif` ; variables `HARMONIE_*` (anciennes `HARMONY_*` acceptées).
+- Plus d'avertissement de troncature dans resource_core.h (nom de fichier à la taille de la source).

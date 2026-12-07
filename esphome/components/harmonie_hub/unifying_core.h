@@ -13,7 +13,7 @@
 // Tsaukpaetra/esp32-universal-input-device (ludevice::pair).
 #pragma once
 // ESPHome inclut d'office tous les .h d'un composant dans esphome.h (main.cpp) : ce fichier ne
-// compile que dans le contexte de harmony_hub.cpp (ou du contrôleur), qui définissent ce symbole.
+// compile que dans le contexte de harmonie_hub.cpp (ou du contrôleur), qui définissent ce symbole.
 #ifdef HARMONIE_CORE_CONTEXT
 
 bool hubPairMode = false;

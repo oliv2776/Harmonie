@@ -1,6 +1,6 @@
 // Test hote : cd esphome/tests && g++ -std=c++11 -Wall -o /tmp/tp test_provision.cpp && /tmp/tp
 // (hors de components/ : ESPHome compile tous les .cpp d un composant, et celui-ci a un main())
-#include "../components/harmony_hub/provision_core.h"
+#include "../components/harmonie_hub/provision_core.h"
 #include <assert.h>
 int main() {
   char out[400];

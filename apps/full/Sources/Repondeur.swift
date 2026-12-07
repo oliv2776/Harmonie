@@ -96,7 +96,7 @@ enum Repondeur {
 
     static var fichierEtags: URL {
         let dossier = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyFull")
+            .appendingPathComponent("Library/Application Support/HarmonieInde")
         try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
         return dossier.appendingPathComponent("etags-servis.json")
     }
@@ -207,7 +207,7 @@ enum Repondeur {
     /// type « image/png ».
     static var dossierImages: URL {
         let d = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyFull/images")
+            .appendingPathComponent("Library/Application Support/HarmonieInde/images")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }

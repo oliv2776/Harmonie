@@ -258,7 +258,7 @@ static bool resTraiter(const uint8_t *j, size_t nj, const char *idBrut, uint32_t
     resChaineJson(j, nj, "file", fichier, sizeof(fichier));
     const char *base = strrchr(fichier, '/');
     base = base ? base + 1 : fichier;
-    char nomF[32] = "";
+    char nomF[sizeof(fichier)] = "";   // meme taille que la source : pas de troncature
     snprintf(nomF, sizeof(nomF), "%s", base);
     char *point = strstr(nomF, ".json");
     if (point) *point = '\0';

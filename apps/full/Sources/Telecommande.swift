@@ -252,7 +252,7 @@ final class Telecommande: ObservableObject {
                         log("demandes[\(tour)]: \(reponse.prefix(220))")
                         // Sauvegarde pour analyse.
                         let dossier = FileManager.default.homeDirectoryForCurrentUser
-                            .appendingPathComponent("Library/Application Support/HarmonyFull")
+                            .appendingPathComponent("Library/Application Support/HarmonieInde")
                         try? FileManager.default.createDirectory(at: dossier,
                                                                  withIntermediateDirectories: true)
                         let f = dossier.appendingPathComponent("demandes.txt")
@@ -404,7 +404,7 @@ final class Telecommande: ObservableObject {
                     func cloturer() {
                         // Forme attendue pour clore la session proxy : une
                         // reponse standard portant sur l'URI « proxy://Finished ».
-                        let variante = ProcessInfo.processInfo.environment["HARMONY_FIN"] ?? "enveloppe"
+                        let variante = Harmonie.env("FIN") ?? "enveloppe"
                         let corps: String
                         switch variante {
                         case "vide":      corps = "{\"responses\":[]}"

@@ -327,7 +327,7 @@ extension HarmonyHID {
                         collecte.append(texte)
                         // Sauvegarde brute pour analyse hors ligne.
                         let journal = FileManager.default.homeDirectoryForCurrentUser
-                            .appendingPathComponent("Library/Application Support/HarmonyFull/hlapi-brut.txt")
+                            .appendingPathComponent("Library/Application Support/HarmonieInde/hlapi-brut.txt")
                         if let f = try? FileHandle(forWritingTo: journal) {
                             f.seekToEndOfFile(); f.write(Data(("\n=== tour \(tour) ===\n" + texte).utf8))
                             try? f.close()

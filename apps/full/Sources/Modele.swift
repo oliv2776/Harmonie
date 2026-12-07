@@ -101,8 +101,8 @@ final class Modele: ObservableObject {
     @Published var reaffectations: [String: String] = [:] { didSet { sauvegarder(); marquerModifie() } }
     /// Vrai tant que la configuration locale n'a pas été appliquée à la
     /// télécommande. Mémorisé entre deux lancements.
-    @Published var nonSynchronise: Bool = UserDefaults.standard.bool(forKey: "HarmonyFull.nonSynchronise") {
-        didSet { UserDefaults.standard.set(nonSynchronise, forKey: "HarmonyFull.nonSynchronise") }
+    @Published var nonSynchronise: Bool = UserDefaults.standard.bool(forKey: "HarmonieInde.nonSynchronise") {
+        didSet { UserDefaults.standard.set(nonSynchronise, forKey: "HarmonieInde.nonSynchronise") }
     }
     @Published var statut = "Prêt"
     // Progression de la synchronisation (0 à 1) et étape en cours.
@@ -130,7 +130,7 @@ final class Modele: ObservableObject {
 
     static var fichier: URL {
         let dossier = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyFull")
+            .appendingPathComponent("Library/Application Support/HarmonieInde")
         try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
         return dossier.appendingPathComponent("configuration.json")
     }
@@ -158,8 +158,7 @@ final class Modele: ObservableObject {
 
     /// Dossier des configurations capturées par l'application de synchronisation.
     static var dossierCaptures: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyNative/configuration")
+        Harmonie.supportNatif.appendingPathComponent("configuration")
     }
 
     static var captures: [URL] {
@@ -489,7 +488,7 @@ final class Modele: ObservableObject {
                                     "date": ISO8601DateFormatter().string(from: Date())]
         if let d = try? JSONSerialization.data(withJSONObject: fiche, options: [.prettyPrinted]) {
             try? d.write(to: FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/HarmonyFull/fond-ecran.json"))
+                .appendingPathComponent("Library/Application Support/HarmonieInde/fond-ecran.json"))
         }
         journal = "Fond d'écran local : \(nom) (\(png.count) octets). "
             + "Il sera transmis à la prochaine synchronisation."
@@ -498,7 +497,7 @@ final class Modele: ObservableObject {
     /// Fond d'écran actuellement défini (nom de fichier), ou nil.
     var fondActuel: String? {
         let f = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyFull/fond-ecran.json")
+            .appendingPathComponent("Library/Application Support/HarmonieInde/fond-ecran.json")
         guard let d = try? Data(contentsOf: f),
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
               let cle = o["cle"] as? String else { return nil }
@@ -514,7 +513,7 @@ final class Modele: ObservableObject {
     /// Retire le fond personnalisé : la télécommande revient à son fond d'origine.
     func supprimerFondEcran() {
         let base = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/HarmonyFull")
+            .appendingPathComponent("Library/Application Support/HarmonieInde")
         if let cle = fondActuel {
             try? FileManager.default.removeItem(at: Repondeur.dossierImages.appendingPathComponent(cle))
             let baseNom = (cle as NSString).deletingPathExtension
@@ -793,7 +792,7 @@ final class Modele: ObservableObject {
         // Fond d'écran envoyé par l'application en ligne : son nom de fichier
         // est écrit dans le réglage « BackgroundImage » de la télécommande.
         if let dossier = Optional(FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/HarmonyFull")),
+                .appendingPathComponent("Library/Application Support/HarmonieInde")),
            let donnees = try? Data(contentsOf: dossier.appendingPathComponent("fond-ecran.json")),
            let fiche = try? JSONSerialization.jsonObject(with: donnees) as? [String: Any],
            let cle = fiche["cle"] as? String, !cle.isEmpty {

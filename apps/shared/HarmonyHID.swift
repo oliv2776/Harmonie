@@ -449,7 +449,7 @@ final class HarmonyHID {
                 if request.count > 200 {
                     let dossier = FileManager.default.homeDirectoryForCurrentUser
                         .appendingPathComponent("Library/Logs")
-                    let f = dossier.appendingPathComponent("HarmonyNative-trames.txt")
+                    let f = dossier.appendingPathComponent("HarmonieNatif-trames.txt")
                     let texte = "=== \(request.count) octets ===\n"
                         + Self.hexString(request) + "\n\n"
                     if let h = try? FileHandle(forWritingTo: f) {
