@@ -31,6 +31,7 @@ CONF_KEY = "key"
 CONF_ACTIVITY = "activity"
 CONF_COMMAND = "command"
 CONF_REPAIR = "repair"
+CONF_REMOTE_STATE = "remote_state"
 CONF_TEST_IR = "test_ir"
 CONF_ACCOUNT_ID = "account_id"
 CONF_REMOTE_ID = "remote_id"
@@ -60,6 +61,11 @@ CONFIG_SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_STATE, default={"name": "État de la liaison"}): text_sensor.text_sensor_schema(
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC
+        ),
+        # Voyant de presence : « détectée » (entendue depuis moins de 5 min), « absente »
+        # (5 min a 1 h, ou jamais entendue depuis le demarrage), « perdue » (plus d'1 h).
+        cv.Optional(CONF_REMOTE_STATE, default={"name": "État de la télécommande"}): text_sensor.text_sensor_schema(
+            icon="mdi:remote"
         ),
         cv.Optional(CONF_LAST_CODE, default={"name": "Dernier code reçu"}): text_sensor.text_sensor_schema(
             icon="mdi:remote"
@@ -115,6 +121,8 @@ async def to_code(config):
     cg.add(var.set_channel_sensor(sens))
     sens = await text_sensor.new_text_sensor(config[CONF_STATE])
     cg.add(var.set_state_sensor(sens))
+    sens = await text_sensor.new_text_sensor(config[CONF_REMOTE_STATE])
+    cg.add(var.set_remote_state_sensor(sens))
     sens = await text_sensor.new_text_sensor(config[CONF_LAST_CODE])
     cg.add(var.set_last_code_sensor(sens))
     sens = await text_sensor.new_text_sensor(config[CONF_ACTIVITY])

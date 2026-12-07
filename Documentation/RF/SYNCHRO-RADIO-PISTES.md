@@ -564,3 +564,16 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   sans balayer. Le canal n'est plus enregistré qu'à la première trame reçue.
 - Procédure : bouton « Mode appairage » dans HA, puis lancer l'appairage sur la télécommande
   dans les 60 s.
+
+## 2026-12-07 — v0.9.27 : voyant de la télécommande, bouton d'appairage dans le panneau
+
+- Capteur ESPHome « État de la télécommande » (`sensor.<hub>_etat_de_la_telecommande`) :
+  `détectée` (trame reçue depuis moins de 5 min), `absente` (5 min à 1 h, ou rien reçu depuis le
+  démarrage du hub), `perdue` (plus d'1 h). Publié seulement quand il change.
+- Panneau : voyant vert / orange / rouge (gris si le hub est injoignable ou pas reflashé) dans
+  l'en-tête, mis à jour sans redessiner la page ; bouton « Mode appairage » qui appuie sur
+  `button.<hub>_mode_appairage`.
+- À vérifier sur le matériel : si la télécommande se tait en veille, le voyant passera à l'orange
+  après 5 min sans qu'il y ait de problème.
+- Releases : workflow `release.yml`, une release GitHub (non pré-version) par tag `v*`, pour
+  que HACS propose la mise à jour. Le tag doit égaler la version de `manifest.json`.

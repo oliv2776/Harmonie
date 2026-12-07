@@ -11,6 +11,7 @@ tout seul dans Home Assistant (module ESPHome), sans logiciel sur le Mac ni brok
 | Entité | Type | Rôle |
 |---|---|---|
 | Télécommande connectée | capteur binaire | liaison radio active (silence > 15 s = non) |
+| État de la télécommande | texte | voyant : `détectée` (entendue depuis moins de 5 min), `absente` (5 min à 1 h, ou pas encore entendue depuis le démarrage du hub), `perdue` (plus d'1 h) |
 | Canal radio | capteur | canal nRF24 courant |
 | État de la liaison | texte | recherche / appairage / lié |
 | Dernier code reçu | texte | signature (8 hex) de la dernière commande IR émise par la télécommande |

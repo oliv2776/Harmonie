@@ -29,6 +29,7 @@ class HarmonyHub : public Component {
   void set_channel_sensor(sensor::Sensor *s) { channel_ = s; }
   void set_last_code_sensor(text_sensor::TextSensor *s) { last_code_ = s; }
   void set_state_sensor(text_sensor::TextSensor *s) { state_ = s; }
+  void set_remote_state_sensor(text_sensor::TextSensor *s) { remote_state_ = s; }
   void set_key_event(event::Event *e) { key_event_ = e; }
   void set_activity_sensor(text_sensor::TextSensor *s) { activity_ = s; }
   void set_command_sensor(text_sensor::TextSensor *s) { command_ = s; }
@@ -64,6 +65,8 @@ class HarmonyHub : public Component {
   sensor::Sensor *channel_{nullptr};
   text_sensor::TextSensor *last_code_{nullptr};
   text_sensor::TextSensor *state_{nullptr};
+  text_sensor::TextSensor *remote_state_{nullptr};
+  const char *last_remote_state_{nullptr};
   event::Event *key_event_{nullptr};
   text_sensor::TextSensor *activity_{nullptr};
   text_sensor::TextSensor *command_{nullptr};

@@ -500,6 +500,17 @@ void HarmonyHub::loop() {
       last_channel_ = rfChannel;
       channel_->publish_state(rfChannel);
     }
+    // Voyant : derniere trame recue de la telecommande (appairage compris)
+    if (remote_state_) {
+      static constexpr uint32_t ABSENTE_MS = 5UL * 60 * 1000, PERDUE_MS = 60UL * 60 * 1000;
+      const uint32_t rx = g_last_rx, maintenant = millis();
+      const uint32_t silence = rx ? maintenant - rx : maintenant;   // jamais entendue : depuis le demarrage
+      const char *etat = (rx && silence < ABSENTE_MS) ? "détectée" : silence < PERDUE_MS ? "absente" : "perdue";
+      if (etat != last_remote_state_) {
+        last_remote_state_ = etat;
+        remote_state_->publish_state(etat);
+      }
+    }
     const int st = hub_state();
     if (state_ && last_state_ != st) {
       last_state_ = st;

@@ -77,7 +77,49 @@ class HarmoniePanel extends HTMLElement {
     this._tab = "activites"; this._sel = null; this._cfg = null; this._adding = false; this._err = ""; this._wmsg = "";
     this.attachShadow({ mode: "open" });
   }
-  set hass(h_) { const first = !this._hass; this._hass = h_; if (first) this._load(); }
+  set hass(h_) {
+    const first = !this._hass; this._hass = h_;
+    if (first) this._load(); else this._majVoyant();   // le voyant suit le hub sans tout redessiner
+  }
+  // Entité du hub ESPHome par la fin de son identifiant (comme activites.py) : nom par défaut.
+  _entiteHub(domaine, suffixe) {
+    const st = (this._hass && this._hass.states) || {};
+    return Object.keys(st).find(k => k.startsWith(domaine + ".") && k.endsWith(suffixe)) || null;
+  }
+  // Voyant de la télécommande : capteur « État de la télécommande » du hub.
+  _etatVoyant() {
+    const id = this._entiteHub("sensor", "_etat_de_la_telecommande");
+    if (!id) return ["gris", "Voyant indisponible", "Capteur « État de la télécommande » introuvable : reflasher le hub avec la dernière version."];
+    const v = this._hass.states[id].state;
+    if (v === "détectée") return ["vert", "Télécommande détectée", "Entendue par le hub il y a moins de 5 minutes."];
+    if (v === "absente") return ["orange", "Télécommande absente", "Pas entendue depuis plus de 5 minutes (ou pas encore depuis le démarrage du hub). Elle peut simplement être en veille : appuyez sur une touche."];
+    if (v === "perdue") return ["rouge", "Télécommande perdue", "Pas entendue depuis plus d'une heure. Essayez « Mode appairage »."];
+    return ["gris", "Hub injoignable", "Le hub ne répond pas à Home Assistant (" + v + ")."];
+  }
+  _voyant() {
+    const [c, t, d] = this._etatVoyant();
+    this._voyantEl = h("span", { class: "voyant " + c, role: "status", title: d }, h("span", { class: "pt", "aria-hidden": "true" }), t);
+    this._voyantCle = c + t;
+    return this._voyantEl;
+  }
+  _majVoyant() {
+    if (!this._voyantEl || !this._voyantEl.isConnected) return;
+    const [c, t, d] = this._etatVoyant();
+    if (c + t === this._voyantCle) return;
+    this._voyantCle = c + t;
+    this._voyantEl.className = "voyant " + c; this._voyantEl.title = d;
+    this._voyantEl.replaceChildren(h("span", { class: "pt", "aria-hidden": "true" }), t);
+  }
+  async _modeAppairage() {
+    const id = this._entiteHub("button", "_mode_appairage");
+    this._err = ""; this._syncMsg = "";
+    if (!id) { this._err = "Bouton « Mode appairage » introuvable : reflasher le hub avec la dernière version."; this._render(); return; }
+    try {
+      await this._hass.callService("button", "press", { entity_id: id });
+      this._syncMsg = "Appairage ouvert 60 s : lancez maintenant l'appairage sur la télécommande.";
+    } catch (e) { this._err = "Mode appairage impossible : " + (e.message || e.code || e); }
+    this._render();
+  }
   set narrow(v) { this._narrow = v; }
   async _load() {
     try {
@@ -173,7 +215,11 @@ class HarmoniePanel extends HTMLElement {
         h("button", { class: "sec", disabled: !(this._redo || []).length, title: "Refaire", onclick: () => this._history(1) }, "↷ Refaire"),
         this._cfg.pending ? h("span", { class: "warn" }, "Modifications non envoyées à la télécommande") : null,
         this._syncMsg ? h("span", { class: "mut", role: "status" }, this._syncMsg) : null,
+        this._local ? null : this._voyant(),
         this._jauge(),
+        h("button", { class: "sec", disabled: this._local,
+          title: "Ouvre l'appairage du hub pendant 60 s ; lancez ensuite l'appairage sur la télécommande. Sans appairage, la liaison actuelle est gardée.",
+          onclick: () => this._modeAppairage() }, "Mode appairage"),
         h("button", { class: "sec", disabled: this._local || this._syncing,
           title: "Génère la configuration et la charge dans le hub (la télécommande n'est pas modifiée)",
           onclick: () => this._synchroniser() }, this._syncing ? "Chargement…" : "Charger dans le hub"),
@@ -1111,6 +1157,9 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;fl
 .right{display:flex;gap:12px;align-items:center}.warn{font-size:13px;background:#FFF7ED;color:#7A3E06;border:1px solid #F3D9AE;border-radius:99px;padding:6px 12px}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--divider-color);margin:12px 0 18px;flex-wrap:wrap}
 .tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:12px 16px;font:500 14px inherit;color:var(--secondary-text-color);cursor:pointer;min-height:44px}
+.voyant{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.voyant .pt{width:10px;height:10px;border-radius:50%;background:#9CA3AF;flex:none}
+.voyant.vert .pt{background:#16A34A}.voyant.orange .pt{background:#D97706}.voyant.rouge .pt{background:#DC2626}
 .jauge{display:flex;flex-direction:column;gap:3px;min-width:110px;font-size:12px;color:var(--secondary-text-color)}
 .jauge-b{display:block;height:6px;border-radius:3px;background:var(--divider-color);overflow:hidden}
 .jauge-b span{display:block;height:100%;background:var(--primary-color)}
