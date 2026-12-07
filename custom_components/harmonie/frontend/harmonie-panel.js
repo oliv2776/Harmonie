@@ -863,7 +863,7 @@ class HarmoniePanel extends HTMLElement {
   _addBtDevice() {
     const st = (this._hass || {}).states || {};
     const capteur = Object.keys(st).find(e => /^binary_sensor\..*_bluetooth_connecte$/.test(e));
-    const TYPES = { pc: ["PC media center", "pc", "Ordinateur (Linux, Windows)"], ps4: ["PS4", "pad", "PlayStation 4 (Bluetooth classique)"] };
+    const TYPES = { pc: ["PC media center", "pc", "Ordinateur (Linux, Windows)"], mac: ["Mac", "pc", "Mac (macOS)"], ps4: ["PS4", "pad", "PlayStation 4 (Bluetooth classique)"] };
     const B = this._bt = this._bt || { type: "pc", nom: TYPES.pc[0], msg: "" };
     const T = [["Haut", "haut"], ["Bas", "bas"], ["Gauche", "gauche"], ["Droite", "droite"], ["OK", "ok"], ["Retour", "retour"],
       ["Menu", "menu"], ["Accueil", "accueil"], ["Lecture/Pause", "lecture_pause"], ["Stop", "stop"], ["Suivant", "suivant"],
@@ -875,12 +875,13 @@ class HarmoniePanel extends HTMLElement {
       try {
         await this._hass.callService("harmonie", "bt_appairer", { secondes: 120 });
         B.msg = B.type === "ps4" ? "Le hub est visible 2 minutes : sur la PS4, Paramètres → Périphériques → Périphériques Bluetooth, choisissez « Harmonie »."
+          : B.type === "mac" ? "Le hub est visible 2 minutes : sur le Mac, Réglages Système → Bluetooth, choisissez « Harmonie ». Fermez ensuite l'« Assistant réglages clavier » (bouton rouge) : il est inutile ici."
           : "Le hub est visible 2 minutes : sur le PC, ajoutez un appareil Bluetooth et choisissez « Harmonie ».";
       } catch (e) { B.msg = "Échec : " + (e.message || e); }
       this._render();
     };
     const ajouter = () => {
-      this._cfg.devices.push({ id: uid(), name: B.nom.trim() || TYPES[B.type][0], maker: "Bluetooth", model: B.type === "ps4" ? "PS4" : "Clavier Bluetooth",
+      this._cfg.devices.push({ id: uid(), name: B.nom.trim() || TYPES[B.type][0], maker: "Bluetooth", model: B.type === "ps4" ? "PS4" : B.type === "mac" ? "Mac" : "Clavier Bluetooth",
         type: "ha", icon: TYPES[B.type][1], ha_entity: capteur, commands: T.map(([n, k]) => ({ name: n, keycode: "bt:" + k })), inputs: [],
         power: { type: "", on: [], off: [], toggle: [] } });
       this._adding = false; this._bt = null; this._save();
@@ -910,7 +911,7 @@ class HarmoniePanel extends HTMLElement {
     const body = this._addTab === "ha" ? this._addHaDevice() : this._addTab === "bt" ? this._addBtDevice() : this._addDevice();
     const dlg = h("div", { class: "dlg", role: "dialog", "aria-modal": "true", "aria-label": "Ajouter un appareil" },
       h("div", { class: "dhd" }, h("h2", {}, "Ajouter un appareil"), h("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕")),
-      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)"), tab("bt", "Bluetooth (PC, PS4)")), body);
+      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)"), tab("bt", "Bluetooth (PC, Mac, PS4)")), body);
     const ovl = h("div", { class: "ovl", onclick: e => { if (e.target === ovl) close(); } }, dlg);
     this._installEsc();
     return ovl;

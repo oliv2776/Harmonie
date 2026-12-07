@@ -74,6 +74,24 @@ static volatile uint8_t btRapportRelache = 0;
 static esp_hidd_app_param_t btApp;
 static esp_hidd_qos_param_t btQos;
 
+// Reconnexion. Comme un vrai clavier, c'est le hub qui rappelle l'appareil connu : un Mac ou une
+// PS4 ne le font pas d'eux-memes (Bluetooth de l'appareil coupe puis rallume, veille...).
+//  - apres une coupure : un essai toutes les 15 s pendant 3 min ;
+//  - a chaque touche envoyee hors connexion : un essai, et la touche est gardee 10 s puis
+//    envoyee des que la liaison est rouverte (au lieu d'etre perdue).
+static constexpr uint8_t BT_ESSAIS_MAX = 12;
+static constexpr uint64_t BT_ESSAI_US = 15000000ULL;
+static constexpr int64_t BT_ATTENTE_MAX_US = 10000000LL;
+static esp_timer_handle_t btTimerReco = nullptr;
+static esp_timer_handle_t btTimerAttente = nullptr;
+static volatile bool btFenetre = false;           // fenetre d'appairage ouverte : on ne rappelle pas
+static volatile bool btConnexionEnCours = false;
+static volatile int64_t btConnexionT = 0;
+static volatile uint8_t btEssais = 0;
+static const BtTouche *volatile btAttente = nullptr;
+static volatile uint32_t btAttenteMs = 0;
+static volatile int64_t btAttenteT = 0;
+
 static void btEnvoyer(uint8_t rapport, uint16_t code) {
   if (rapport == 1) {
     uint8_t r[8] = {0, 0, static_cast<uint8_t>(code), 0, 0, 0, 0, 0};
@@ -90,10 +108,54 @@ static void btRelacher(void *) {
   if (r && btConnecte) btEnvoyer(r, 0);
 }
 
+static void btAppuyer(const BtTouche *t, uint32_t ms) {
+  esp_timer_stop(btTimerRelache);
+  if (btRapportRelache && btRapportRelache != t->rapport) btEnvoyer(btRapportRelache, 0);
+  btEnvoyer(t->rapport, t->code);
+  btRapportRelache = t->rapport;
+  esp_timer_start_once(btTimerRelache, static_cast<uint64_t>(ms < 20 ? 20 : ms) * 1000ULL);
+}
+
+/// Touche gardee pendant la reconnexion : envoyee peu apres l'ouverture de la liaison.
+static void btEnvoyerAttente(void *) {
+  const BtTouche *t = btAttente;
+  btAttente = nullptr;
+  if (t && btConnecte && esp_timer_get_time() - btAttenteT < BT_ATTENTE_MAX_US) btAppuyer(t, btAttenteMs);
+}
+
+/// Rappelle l'appareil connu (sans effet si deja connecte, en cours, ou fenetre d'appairage ouverte).
+static void btConnecter(const char *pourquoi) {
+  if (!btPret || !btHoteConnu || btConnecte || btFenetre) return;
+  if (btConnexionEnCours && esp_timer_get_time() - btConnexionT < 12000000LL) return;
+  btConnexionEnCours = true;
+  btConnexionT = esp_timer_get_time();
+  if (esp_bt_hid_device_connect(btHote) == ESP_OK) btNoter("rappel de l'appareil connu (%s)", pourquoi);
+  else btConnexionEnCours = false;
+}
+
+static void btReessayer(void *) {
+  if (btConnecte || !btHoteConnu || btFenetre || btEssais >= BT_ESSAIS_MAX) {
+    esp_timer_stop(btTimerReco);
+    if (!btConnecte && btEssais >= BT_ESSAIS_MAX) btNoter("appareil injoignable : nouvel essai a la prochaine touche");
+    return;
+  }
+  btEssais = btEssais + 1;
+  btConnecter("apres coupure");
+}
+
+static void btPlanifierReconnexion() {
+  if (!btTimerReco || !btHoteConnu || btFenetre) return;
+  btEssais = 0;
+  esp_timer_stop(btTimerReco);
+  esp_timer_start_periodic(btTimerReco, BT_ESSAI_US);
+}
+
 static void btMasquer(void *) {
   // fin de la fenetre d'appairage : joignable par l'appareil connu, invisible des autres
   esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
+  btFenetre = false;
   btNoter("fenetre d'appairage fermee");
+  if (!btConnecte) btPlanifierReconnexion();   // rien de nouveau : on revient a l'appareil connu
 }
 
 static void btNomEtClasse() {
@@ -155,15 +217,24 @@ static void btHid(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param) {
       if (param->register_app.in_use) {        // appareil deja appaire : on s'y reconnecte
         memcpy(btHote, param->register_app.bd_addr, sizeof(esp_bd_addr_t));
         btHoteConnu = true;
-        esp_bt_hid_device_connect(btHote);
       }
       btNoter("pret (appareil connu : %s)", btHoteConnu ? "oui" : "non");
+      if (btHoteConnu) {
+        btConnecter("demarrage");
+        btPlanifierReconnexion();
+      }
       break;
     case ESP_HIDD_OPEN_EVT:
+      btConnexionEnCours = false;
       if (param->open.status != ESP_HIDD_SUCCESS) {
-        btNoter("HID : ouverture refusee (statut %d)", param->open.status);
+        btNoter("appareil injoignable (statut %d)", param->open.status);
       } else if (param->open.conn_status == ESP_HIDD_CONN_STATE_CONNECTED) {
         btConnecte = true;
+        esp_timer_stop(btTimerReco);
+        if (btAttente) {   // laisser l'hote finir d'ouvrir le canal avant la touche gardee
+          esp_timer_stop(btTimerAttente);
+          esp_timer_start_once(btTimerAttente, 400000ULL);
+        }
         memcpy(btHote, param->open.bd_addr, sizeof(esp_bd_addr_t));
         btHoteConnu = true;
         esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
@@ -173,12 +244,15 @@ static void btHid(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param) {
     case ESP_HIDD_CLOSE_EVT:
       if (param->close.conn_status == ESP_HIDD_CONN_STATE_DISCONNECTED) {
         btConnecte = false;
+        btConnexionEnCours = false;
         btNoter("HID : deconnecte (statut %d)", param->close.status);
+        btPlanifierReconnexion();   // sans effet pendant la fenetre d'appairage
       }
       break;
     case ESP_HIDD_VC_UNPLUG_EVT:
       btConnecte = false;
       btHoteConnu = false;
+      esp_timer_stop(btTimerReco);
       btNoter("HID : cable virtuel debranche");
       break;
     case ESP_HIDD_SET_PROTOCOL_EVT:
@@ -238,6 +312,12 @@ static bool harmonie_bt_demarrer() {
   a.callback = btMasquer;
   a.name = "bt_visible";
   esp_timer_create(&a, &btTimerVisible);
+  a.callback = btReessayer;
+  a.name = "bt_rappel";
+  esp_timer_create(&a, &btTimerReco);
+  a.callback = btEnvoyerAttente;
+  a.name = "bt_attente";
+  esp_timer_create(&a, &btTimerAttente);
   esp_bt_hid_device_register_callback(btHid);
   if ((e = esp_bt_hid_device_init()) != ESP_OK) { btNoter("HID : %s", esp_err_to_name(e)); return false; }
   btNoter("Bluetooth classique demarre");
@@ -247,6 +327,8 @@ static bool harmonie_bt_demarrer() {
 /// Rend le hub visible pour un nouvel appairage pendant `secondes`.
 static void harmonie_bt_appairer(uint32_t secondes) {
   if (!btPret || !btTimerVisible) { btNoter("appairage : Bluetooth pas pret"); return; }
+  btFenetre = true;                                  // pas de rappel de l'ancien appareil pendant ce temps
+  esp_timer_stop(btTimerReco);
   if (btConnecte) esp_bt_hid_device_disconnect();   // une connexion a la fois : place au nouveau
   esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
   esp_timer_stop(btTimerVisible);
@@ -255,27 +337,30 @@ static void harmonie_bt_appairer(uint32_t secondes) {
           static_cast<unsigned>(secondes));
 }
 
-/// Appuie sur une touche pendant `ms`. Faux si inconnue ou si rien n'est connecte (une
-/// reconnexion a l'appareil connu est alors lancee).
+/// Appuie sur une touche pendant `ms`. Hors connexion, rappelle l'appareil connu et garde la
+/// touche 10 s. Faux si la touche est inconnue ou s'il n'y a aucun appareil appaire.
 static bool harmonie_bt_touche(const char *nom, uint32_t ms) {
   const BtTouche *t = nullptr;
   for (const auto &x : BT_TOUCHES)
     if (strcmp(x.nom, nom) == 0) { t = &x; break; }
   if (t == nullptr) { btNoter("touche inconnue : %s", nom); return false; }
   if (!btConnecte) {
-    if (btPret && btHoteConnu) esp_bt_hid_device_connect(btHote);   // l'appareil dort peut-etre
-    return false;
+    if (!btPret || !btHoteConnu) return false;
+    btAttente = t;
+    btAttenteMs = ms;
+    btAttenteT = esp_timer_get_time();
+    btConnecter("touche");
+    btPlanifierReconnexion();
+    return true;
   }
-  esp_timer_stop(btTimerRelache);
-  if (btRapportRelache && btRapportRelache != t->rapport) btEnvoyer(btRapportRelache, 0);
-  btEnvoyer(t->rapport, t->code);
-  btRapportRelache = t->rapport;
-  esp_timer_start_once(btTimerRelache, static_cast<uint64_t>(ms < 20 ? 20 : ms) * 1000ULL);
+  btAppuyer(t, ms);
   return true;
 }
 
 /// Oublie les appareils appaires : il faudra appairer a nouveau.
 static void harmonie_bt_oublier() {
+  if (btTimerReco) esp_timer_stop(btTimerReco);
+  btAttente = nullptr;
   if (btPret) esp_bt_hid_device_virtual_cable_unplug();
   int n = esp_bt_gap_get_bond_device_num();
   if (n > 0) {

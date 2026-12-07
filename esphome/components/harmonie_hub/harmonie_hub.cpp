@@ -546,7 +546,14 @@ void HarmonieHub::loop() {
 
   if (millis() - last_status_ > 1000) {
     last_status_ = millis();
-    const bool linked = hpPhase >= 4 && (millis() - g_last_rx) < 15000 && g_last_rx != 0;
+    // g_last_rx vient de la tache radio, horodatee par ::millis() d'Arduino (minuteur materiel).
+    // Ici, millis() est celle d'ESPHome (compteur de ticks FreeRTOS), qui retarde sur la
+    // premiere : les melanger donnait un ecart negatif, donc enorme en non signe, juste
+    // apres chaque trame recue (voyant « perdue » une seconde, liaison qui clignote).
+    const uint32_t rx = g_last_rx, maintenant = ::millis();
+    const int32_t ecart = static_cast<int32_t>(maintenant - rx);
+    const uint32_t silence = rx ? (ecart > 0 ? static_cast<uint32_t>(ecart) : 0) : maintenant;
+    const bool linked = hpPhase >= 4 && rx != 0 && silence < 15000;
     if (connected_ && last_connected_ != (int) linked) {
       last_connected_ = linked;
       connected_->publish_state(linked);
@@ -558,8 +565,7 @@ void HarmonieHub::loop() {
     // Voyant : derniere trame recue de la telecommande (appairage compris)
     if (remote_state_) {
       static constexpr uint32_t ABSENTE_MS = 5UL * 60 * 1000, PERDUE_MS = 60UL * 60 * 1000;
-      const uint32_t rx = g_last_rx, maintenant = millis();
-      const uint32_t silence = rx ? maintenant - rx : maintenant;   // jamais entendue : depuis le demarrage
+      // jamais entendue : silence compte depuis le demarrage
       const char *etat = (rx && silence < ABSENTE_MS) ? "détectée" : silence < PERDUE_MS ? "absente" : "perdue";
       if (etat != last_remote_state_) {
         last_remote_state_ = etat;
