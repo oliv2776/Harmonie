@@ -24,6 +24,8 @@ jobs:
         run: python3 -I -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in glob.glob('**/*.py', recursive=True)]"
       - name: Test hôte du mode hub (C++)
         run: cd esphome/tests && g++ -std=c++17 -Wall -o /tmp/tp test_provision.cpp && /tmp/tp
+      - name: Test hôte de l'émission HOT (abandon d'une réponse bloquée)
+        run: cd esphome/tests && g++ -std=c++17 -Wall -o /tmp/to test_outbox.cpp && /tmp/to
       - name: Syntaxe du panneau
         run: node --check custom_components/harmonie/frontend/harmonie-panel.js
 

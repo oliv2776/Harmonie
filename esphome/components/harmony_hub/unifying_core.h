@@ -144,7 +144,19 @@ static void hpRecevoir(uint8_t pipe, const uint8_t *p, uint8_t n) {
     Serial.println('}');
     if (hpPhase >= 4) hotMemoriserLiaison(hpAdresse, rfChannel);
   }
-  if (hpPhase >= 4) return;   // liaison etablie : la couche HOT prend le relais
+  if (hpPhase >= 4) {
+    // Liaison etablie : la couche HOT prend le relais. Une demande d'appairage (REQ1 sur
+    // l'adresse commune) n'obtient pas de reponse hors du mode appairage : on la signale,
+    // sinon elle passait inapercue (la radio l'accuse quand meme) et la telecommande restait
+    // sur « Hub injoignable » sans aucune trace cote hub.
+    static uint32_t signalee = 0;
+    if (pipe == 0 && n == 22 && (p[1] & 0x1F) == 0x1F && p[2] == 0x01 &&
+        (signalee == 0 || millis() - signalee > 5000)) {
+      signalee = millis() | 1;
+      Serial.println(F("{\"event\":\"HUBPAIR_DEMANDE\",\"info\":\"la telecommande demande un appairage : bouton Mode appairage du hub\"}"));
+    }
+    return;
+  }
   const uint8_t prefixe = p[0];
   const bool longue = (n == 22 && (p[1] & 0x1F) == 0x1F);
 
@@ -270,7 +282,10 @@ static void hopHubPair() {
 
 /// Reprend une liaison deja appairee : RF_HUB_LINK[,adresse[,canal]].
 /// Ecoute l'adresse attribuee sur un canal fixe (65 par defaut), ACK vides.
-static bool startHubLink(char *arguments) {
+/// `memoriser` faux : le canal n'est pas encore connu (rien en memoire), il ne sera enregistre
+/// qu'une fois la telecommande entendue (hpRecevoir) ; sinon le canal 65 par defaut etait
+/// enregistre d'office et, au redemarrage suivant, le hub y restait sans plus balayer.
+static bool startHubLink(char *arguments, bool memoriser = true) {
   uint8_t canal = 65;
   if (arguments && *arguments) {
     char *end = nullptr;
@@ -299,8 +314,8 @@ static bool startHubLink(char *arguments) {
   radio.flush_tx();
   radio.flush_rx();
   hpPhase = 4;                 // deja appaire : aucune reponse d'appairage
-  hotMemoriserLiaison(hpAdresse, canal);
-  hpVerrouille = true;
+  if (memoriser) hotMemoriserLiaison(hpAdresse, canal);
+  hpVerrouille = memoriser;    // sans canal connu : balayage jusqu'a entendre la telecommande
   hpLastRx = millis();
   rfChannel = canal;
   radio.setChannel(rfChannel);

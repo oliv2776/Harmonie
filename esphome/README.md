@@ -15,7 +15,7 @@ tout seul dans Home Assistant (module ESPHome), sans logiciel sur le Mac ni brok
 | État de la liaison | texte | recherche / appairage / lié |
 | Dernier code reçu | texte | signature (8 hex) de la dernière commande IR émise par la télécommande |
 | Touche | événement | se déclenche à chaque touche (type `touche`) |
-| Réappairer la télécommande | bouton | efface la liaison et rouvre l'appairage |
+| Mode appairage | bouton | ouvre l'appairage 60 s (lancer ensuite l'appairage sur la télécommande) ; sans appairage, la liaison précédente est reprise |
 | Tester l'émetteur IR | bouton | émet une trame NEC de test |
 | Activité en cours | texte | Id- de l'activité lancée depuis la télécommande, ou « aucune » |
 | Commande reçue | texte | dernier appui transmis par la télécommande (`n|brut:<hex>`), décodé par l'intégration |

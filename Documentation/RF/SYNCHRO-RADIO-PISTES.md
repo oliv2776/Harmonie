@@ -539,3 +539,28 @@ Les objets d'une seule fenêtre (toutes les requêtes de synchro) suivent le mê
   d'ESPHome (firmware Bluetooth v0.9.22-23 qui démarrait vraiment le Bluetooth).
 - Demande : revenir avant l'Aide. Code remis à l'identique de v0.9.17 ; YAML : refresh 0s.
   Retirer l'action `aide_terminee` du YAML (la méthode n'existe plus).
+
+## 2026-12-07 — v0.9.26 : réappairage et liaison qui ne se bloquent plus
+
+- Constat : la télécommande ne trouve plus le hub depuis l'épisode Bluetooth, même hub et
+  télécommande redémarrés. Trois manques dans la liaison, corrigés ici (non encore vérifiés sur
+  le matériel) :
+- **Demande d'appairage ignorée en silence.** Une fois lié, `hpRecevoir` sortait tout de suite
+  et `hotRecevoir` rejetait le pipe 0 : un REQ1 de la télécommande (adresse commune
+  BB0ADCA575) était accusé par la radio mais sans réponse ni trace. Il est maintenant signalé
+  au niveau INFO (`HUBPAIR_DEMANDE`, une fois par 5 s).
+- **Bouton « Mode appairage »** (ex-« Réappairer la télécommande », même clé `repair`) : ouvre
+  l'appairage 60 s (prolongé de 15 s si un appairage est en cours) **sans effacer** la liaison
+  mémorisée ; sans appairage, la liaison précédente est reprise. Avant, le bouton effaçait la
+  mémoire et laissait le hub en appairage sans limite. Journal INFO : `HUBPAIR_FENETRE`,
+  `HUBPAIR_APPAIRE`, `HUBPAIR_CANAL_FIXE`, `HUBLINK_*`. Session HOT remise à zéro (sortie longue,
+  objet entrant, file d'ACK) à l'ouverture et à la fermeture.
+- **Réponse longue jamais abandonnée.** `HotOutbox` renvoyait la même fenêtre sans limite ;
+  l'émission restant active, toute autre ressource était refusée jusqu'au redémarrage. Abandon
+  après 20 renvois consécutifs sans accusé valide (≥ 6 s), journal `HOT_ERREUR`. Test hôte :
+  `esphome/tests/test_outbox.cpp` (en CI).
+- **Canal 65 enregistré d'office.** Sans liaison mémorisée, `startHubLink(nullptr)` enregistrait
+  le canal 65 avant d'avoir entendu la télécommande ; au redémarrage suivant, le hub y restait
+  sans balayer. Le canal n'est plus enregistré qu'à la première trame reçue.
+- Procédure : bouton « Mode appairage » dans HA, puis lancer l'appairage sur la télécommande
+  dans les 60 s.

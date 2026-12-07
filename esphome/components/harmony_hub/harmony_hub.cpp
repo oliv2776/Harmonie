@@ -49,7 +49,13 @@ class LogPrint : public Print {
                  strncmp(buf_, "{\"event\":\"HUB_RES\"", 18) == 0 ||
                  strncmp(buf_, "{\"event\":\"HUB_HEURE\"", 20) == 0 ||
                  strncmp(buf_, "{\"event\":\"HUB_BRUT", 18) == 0 ||
-                 strncmp(buf_, "{\"event\":\"HUB_PROVISION\"", 24) == 0) {
+                 strncmp(buf_, "{\"event\":\"HUB_PROVISION\"", 24) == 0 ||
+                 // liaison radio (rares) : appairage, canal trouve, reprise au demarrage
+                 strncmp(buf_, "{\"event\":\"HUBPAIR_DEMANDE\"", 26) == 0 ||
+                 strncmp(buf_, "{\"event\":\"HUBPAIR_FENETRE\"", 26) == 0 ||
+                 strncmp(buf_, "{\"event\":\"HUBPAIR_APPAIRE\"", 26) == 0 ||
+                 strncmp(buf_, "{\"event\":\"HUBPAIR_CANAL_FIXE\"", 29) == 0 ||
+                 strncmp(buf_, "{\"event\":\"HUBLINK_", 18) == 0) {
         ESP_LOGI(TAG, "%.200s", buf_);
       } else {
         ESP_LOGD(TAG, "%s", buf_);
@@ -81,7 +87,13 @@ static void stopRf();
 // Mailbox vers le thread principal.
 static QueueHandle_t g_ir_queue = nullptr;
 static volatile uint32_t g_last_rx = 0;
-static volatile bool g_repair = false;
+// Bouton « Mode appairage » : fenetre d'appairage de FENETRE_APPAIRAGE_MS, sans effacer la
+// liaison memorisee (reprise a la fermeture si la telecommande ne s'est pas appairee).
+static volatile bool g_pair_req = false;
+static bool g_pair_ouverte = false;
+static uint32_t g_pair_fin = 0;
+static constexpr uint32_t FENETRE_APPAIRAGE_MS = 60000;
+static constexpr uint32_t PROLONGATION_APPAIRAGE_MS = 15000;   // appairage commence a l'echeance
 
 static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t repeats);
 // Commandes de touche de la telecommande (tache radio) -> file -> capteur « Commande reçue ».
@@ -213,19 +225,42 @@ static void harmony_on_ir(const uint16_t *d, uint16_t n, uint16_t khz, uint8_t r
   xQueueSend(g_ir_queue, &m, 0);  // file pleine : on jette, jamais de blocage radio
 }
 
+// Oublie tout echange HOT en cours (reponse longue, objet entrant, file d'ACK) : apres un
+// (re)appairage, la telecommande repart de zero et n'accuserait jamais l'ancienne sortie.
+static void reinitialiser_session() {
+  RES_VERROU();
+  hotOut.reset();
+  RES_DEVERROU();
+  hotEnCours = false;
+  hotLong = 0;
+  aqVider();
+}
+
 // Boucle radio : tache dediee pour ne pas dependre de la charge de Wi-Fi/API.
 static void radio_task(void *) {
   hotReprendreLiaison();
   for (;;) {
-    if (g_repair) {
-      g_repair = false;
-      Preferences pr;
-      pr.begin("harmonie", false);
-      pr.clear();
-      pr.end();
-      hpPhase = 1;
-      hpVerrouille = false;
+    if (g_pair_req) {
+      g_pair_req = false;
+      reinitialiser_session();
       startHubPair(nullptr);
+      g_pair_ouverte = true;
+      g_pair_fin = millis() + FENETRE_APPAIRAGE_MS;
+      Serial.println(F("{\"event\":\"HUBPAIR_FENETRE\",\"info\":\"appairage ouvert 60 s : lancer l'appairage sur la telecommande\"}"));
+    }
+    if (g_pair_ouverte) {
+      const int32_t reste = static_cast<int32_t>(g_pair_fin - millis());
+      if (hpPhase >= 4) {
+        // hpAppaire() a memorise la nouvelle liaison
+        g_pair_ouverte = false;
+        reinitialiser_session();
+        Serial.println(F("{\"event\":\"HUBPAIR_FENETRE\",\"info\":\"telecommande appairee\"}"));
+      } else if (reste <= 0 && (hpPhase <= 1 || reste <= -static_cast<int32_t>(PROLONGATION_APPAIRAGE_MS))) {
+        g_pair_ouverte = false;
+        reinitialiser_session();
+        hotReprendreLiaison();
+        Serial.println(F("{\"event\":\"HUBPAIR_FENETRE\",\"info\":\"fenetre fermee sans appairage : liaison precedente reprise\"}"));
+      }
     }
     if (rfListening) {
       uint8_t pipe = 0;
@@ -324,7 +359,10 @@ void HarmonyHub::ressources_effacer() {
   if (!ok) ESP_LOGW("harmony_hub", "ressources : effacement refuse (emission en cours)");
 }
 
-void HarmonyHub::request_repair() { g_repair = true; }
+void HarmonyHub::request_repair() {
+  ESP_LOGI(TAG, "Mode appairage demande (60 s, liaison actuelle conservee si rien ne s'appaire)");
+  g_pair_req = true;
+}
 
 void HarmonyHub::send_ir_(const IrMsg &m) {
   if (!tx_) return;

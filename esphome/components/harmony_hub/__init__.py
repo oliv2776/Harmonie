@@ -75,8 +75,9 @@ CONFIG_SCHEMA = cv.Schema(
             icon="mdi:gesture-tap", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
         ),
         cv.Optional(CONF_KEY, default={"name": "Touche"}): event.event_schema(icon="mdi:gesture-tap-button"),
-        cv.Optional(CONF_REPAIR, default={"name": "Réappairer la télécommande"}): button.button_schema(
-            RepairButton, entity_category=ENTITY_CATEGORY_CONFIG, icon="mdi:link-variant"
+        # Fenetre d'appairage de 60 s ; la liaison actuelle est gardee si rien ne s'appaire
+        cv.Optional(CONF_REPAIR, default={"name": "Mode appairage"}): button.button_schema(
+            RepairButton, entity_category=ENTITY_CATEGORY_CONFIG, icon="mdi:link-variant-plus"
         ),
         cv.Optional(CONF_TEST_IR, default={"name": "Tester l'émetteur IR"}): button.button_schema(
             TestIrButton, entity_category=ENTITY_CATEGORY_CONFIG, icon="mdi:led-on"
