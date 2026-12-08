@@ -411,8 +411,10 @@ bool HarmonieHub::ressource_fin(const std::string &nom) {
   RES_VERROU();
   const bool ok = resFin(nom.c_str());
   if (ok) ++hotVersionConfig;   // connect.statedigest annonce une nouvelle version : la telecommande se synchronise
+  const ResEntry *e = resTrouver(nom.c_str());
+  const bool flash = e && e->enFlash;
   RES_DEVERROU();
-  ESP_LOGI("harmonie_hub", "ressource %s : %s", nom.c_str(), ok ? "prete" : "INCOMPLETE");
+  ESP_LOGI("harmonie_hub", "ressource %s : %s (%s)", nom.c_str(), ok ? "prete" : "INCOMPLETE", flash ? "flash" : "RAM");
   return ok;
 }
 

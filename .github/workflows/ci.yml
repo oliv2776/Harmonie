@@ -26,6 +26,8 @@ jobs:
         run: cd esphome/tests && g++ -std=c++17 -Wall -o /tmp/tp test_provision.cpp && /tmp/tp
       - name: Test hôte de l'émission HOT (abandon d'une réponse bloquée)
         run: cd esphome/tests && g++ -std=c++17 -Wall -o /tmp/to test_outbox.cpp && /tmp/to
+      - name: Test hôte des ressources en flash (partition simulée)
+        run: cd esphome/tests && g++ -std=c++17 -Wall -Wno-unused-function -Istub_esp -o /tmp/trf test_res_flash.cpp && /tmp/trf
       - name: Syntaxe du panneau
         run: node --check custom_components/harmonie/frontend/harmonie-panel.js
 

@@ -39,6 +39,7 @@ static SemaphoreHandle_t resMutex = nullptr;
 #include <ctype.h>
 #include <stdlib.h>
 #include <time.h>
+#include "res_flash.h"         // ressources en flash (avant resource_core.h)
 #include "resource_core.h"
 
 // Objet entrant (compresse). La telecommande envoie des ressources entieres par

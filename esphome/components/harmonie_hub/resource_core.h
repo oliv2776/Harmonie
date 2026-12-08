@@ -23,6 +23,15 @@
 #define RES_DEVERROU()
 #endif
 
+// Stockage des flux deflate : en flash sur ESP32 (res_flash.h, inclus avant ce fichier, definit
+// RES_STOCKAGE), en RAM sinon (tests sur PC).
+#ifndef RES_STOCKAGE
+static uint8_t *resStockAllouer(uint32_t n, bool &flash) { flash = false; return static_cast<uint8_t *>(malloc(n)); }
+static bool resStockEcrire(uint8_t *p, bool, uint32_t off, const uint8_t *d, uint32_t n) { memcpy(p + off, d, n); return true; }
+static void resStockLiberer(uint8_t *p, bool) { free(p); }
+static void resStockToutLiberer() {}
+#endif
+
 #ifndef HARMONIE_RES_MAX
 #define HARMONIE_RES_MAX 48   // 8 ressources + 2 PNG par image perso (activités, fond, logos des touches d écran)
 #endif
@@ -32,7 +41,8 @@ struct ResEntry {
   char etag[48];
   char hetag[48];
   uint32_t maxAge;
-  uint8_t *def;          // flux deflate brut (non final, vide avec Z_SYNC_FLUSH)
+  uint8_t *def;          // flux deflate brut (non final, vide avec Z_SYNC_FLUSH), en flash ou en RAM
+  bool enFlash;          // `def` pointe dans la partition projetee (res_flash.h)
   uint32_t defLen;
   uint32_t rawLen;       // longueur du JSON non compresse
   uint32_t adler;        // Adler-32 du JSON non compresse
@@ -51,12 +61,13 @@ static ResEntry *resTrouver(const char *name) {
 }
 
 static void resLiberer(ResEntry &e) {
-  free(e.def);
+  if (e.def) resStockLiberer(e.def, e.enFlash);
   memset(&e, 0, sizeof(e));
 }
 
 static void resToutEffacer() {
   for (auto &e : resTable) resLiberer(e);
+  resStockToutLiberer();
 }
 
 /// Debut d'un envoi : reserve la memoire. Faux si la table ou la memoire manque.
@@ -75,9 +86,11 @@ static bool resDebut(const char *name, const char *etag, const char *hetag, uint
       if (!x.utilise) { e = &x; break; }
     if (!e) return false;
   }
-  uint8_t *m = static_cast<uint8_t *>(malloc(defLen));
+  bool flash = false;
+  uint8_t *m = resStockAllouer(defLen, flash);
   if (!m) return false;
   memset(e, 0, sizeof(*e));
+  e->enFlash = flash;
   strcpy(e->name, name); strcpy(e->etag, etag); strcpy(e->hetag, hetag);
   e->maxAge = maxAge; e->def = m; e->defLen = defLen; e->rawLen = rawLen; e->adler = adler;
   e->utilise = true;
@@ -88,7 +101,7 @@ static bool resDebut(const char *name, const char *etag, const char *hetag, uint
 static bool resMorceau(const char *name, uint32_t off, const uint8_t *d, uint32_t n) {
   ResEntry *e = resTrouver(name);
   if (!e || e->pret || off > e->defLen || n > e->defLen - off) return false;
-  memcpy(e->def + off, d, n);
+  if (!resStockEcrire(e->def, e->enFlash, off, d, n)) return false;
   e->recu += n;
   return true;
 }

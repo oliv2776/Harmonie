@@ -781,3 +781,19 @@ Changements, avec le Bluetooth seulement :
   - intégration : action `bt_trackpad` (Id- du lot) avant la poussée des ressources ;
   - hub : réponse `getbtsettings` (gardée en flash), rapports → souris HID (gain × 2, Home = clic
     droit).
+
+### v0.10.9 — ressources de la télécommande en flash
+
+- Une synchro pousse ~42 Ko de ressources compressées. Mesure du 2026-12-07 : ActivityList 0,9 Ko,
+  DeviceList 6,2 Ko, MapList 3,7 Ko, images d'activités 16 Ko, logos et fond 11 Ko, le reste
+  < 2 Ko. Jusqu'ici, tout restait en RAM.
+- `res_flash.h` : elles vont dans la partition `spiffs` (60 Ko, inutilisée) de la table
+  d'ESPHome, projetée en lecture (`esp_partition_mmap`). `ResEntry::def` pointe dedans : la
+  sortie HOT et la lecture de l'ActivityList ne changent pas.
+  - Place allouée à la suite ; secteurs effacés au fur et à mesure.
+  - Tout repart du début à `ressources_effacer` (début de chaque poussée).
+  - Ressource qui ne tient plus, ou partition absente : RAM, comme avant.
+- Écartée : la partition de l'autre application OTA (1,75 Mo). ESPHome s'en sert pour revenir
+  à l'ancien firmware (rollback, mode sans échec) ; l'écraser rendrait ce retour impossible.
+- Test hôte : `esphome/tests/test_res_flash.cpp`, partition simulée qui refuse d'écrire sans
+  effacement.
