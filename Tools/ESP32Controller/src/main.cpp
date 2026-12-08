@@ -724,6 +724,7 @@ static void harmony_on_cmd(const uint8_t *json, size_t n) { (void) json; (void) 
 static void harmony_on_brut(const uint8_t *d, size_t n) { (void) d; (void) n; }
 static void harmony_on_bthid(const uint8_t *d, size_t n, const uint8_t *j, size_t nj) { (void) d; (void) n; (void) j; (void) nj; }
 static size_t harmony_bt_adresses(char *out, size_t n) { (void) out; (void) n; return 0; }
+static void harmony_on_diag(const char *q, const uint8_t *d, size_t n) { (void) q; (void) d; (void) n; }
 static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return false; }
 static void harmony_on_put(const char *nom, const uint8_t *j, size_t n) { (void) nom; (void) j; (void) n; }
 

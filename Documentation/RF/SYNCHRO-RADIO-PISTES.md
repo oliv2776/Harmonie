@@ -808,3 +808,16 @@ Changements, avec le Bluetooth seulement :
   toutes les 2 s et à chaque bouton. Une requête sans octets après le JSON est notée avec son
   JSON : c'est le cas si l'encodage différait de l'hypothèse.
 - Sécurité : un bouton du trackpad est relâché au bout de 400 ms ; tout est relâché à la connexion.
+
+### v0.10.11 — journal des requêtes de la télécommande
+
+- Essai du 2026-12-08 : écran trackpad Wii affiché, mais aucun rapport `bthid.report` reçu par le
+  hub, ni rien dans les logs ESPHome pendant le glissement. Les touches d'écran (requêtes
+  optimisées) passent.
+- Rappel (`network/hbus.lua`) : la file Hbus de la télécommande n'envoie qu'une requête à la
+  fois et attend sa réponse, sans délai d'expiration côté Lua. Une requête sans réponse bloque
+  toutes les suivantes, dont le trackpad. Les touches passent par le chemin optimisé.
+- Diagnostic dans « Bluetooth (journal) », visible dans l'historique de Home Assistant :
+  - chaque requête JSON reçue (sauf `proxy.resource`), avec son début ;
+  - chaque objet illisible (zlib) ;
+  - chaque requête brute inconnue (1er octet > 5).

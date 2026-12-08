@@ -146,6 +146,9 @@ static void harmony_on_bthid(const uint8_t *d, size_t n, const uint8_t *json, si
 // Appareils Bluetooth « appaires au hub » annonces a la telecommande (setup.content?
 // getbtsettings, hops/btpairtutorial.lua) : objet « data » JSON dans out, 0 si aucun.
 static size_t harmony_bt_adresses(char *out, size_t n);
+// Diagnostic : chaque requete JSON de la telecommande, chaque objet illisible et chaque requete
+// brute inconnue (journal visible dans Home Assistant, sans les logs serie du hub).
+static void harmony_on_diag(const char *quoi, const uint8_t *d, size_t n);
 /// Fuseau de l'hote au format POSIX (TZ) ; faux s'il est inconnu.
 static bool harmony_tz_posix(char *out, size_t n);
 // "304" : la telecommande saute syncProvision/syncFirmware (resync.lua) ; utile quand son
@@ -575,6 +578,7 @@ static void hotTraiterObjet() {
     // sans "count", nil ~= 0 et l'ecran reste allume sur le socle (« Queued up Events »).
     else if (hotBuf[i] == 5) j = "{\"count\":0}";
     else if (hotBuf[i] <= 3) harmony_on_brut(hotBuf + i, lg);
+    else harmony_on_diag("brut inconnu", hotBuf + i, lg);
     const size_t nj = strnlen(j, sizeof(rep) - 2);
     rep[0] = 0x80;
     memcpy(rep + 1, j, nj);
@@ -594,6 +598,7 @@ static void hotTraiterObjet() {
                                            TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
   if (st != TINFL_STATUS_DONE) {
     // releve brut pour analyse sur le Mac (tools/Hub/decoder_trace.py)
+    harmony_on_diag("objet illisible (zlib)", hotBuf, hotLong);
     Serial.print(F("{\"event\":\"HOT_ERREUR\",\"raison\":\"zlib\",\"statut\":"));
     Serial.print(static_cast<int>(st));
     Serial.print(F(",\"lg\":"));
@@ -624,6 +629,7 @@ static void hotTraiterObjet() {
     return;
   }
 
+  harmony_on_diag("requete", hotJson, n);
   // id brut (nombre ou true) pour le recopier tel quel dans la reponse
   char idBrut[16] = "null";
   for (size_t k = 0; nj && k + 5 < nj; ++k) {

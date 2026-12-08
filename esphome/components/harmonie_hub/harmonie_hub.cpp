@@ -258,6 +258,25 @@ static size_t harmony_bt_adresses(char *out, size_t n) {
 #endif
 }
 
+static void harmony_on_diag(const char *quoi, const uint8_t *d, size_t n) {
+#ifdef HARMONIE_BT
+  if (btJournalNoter == nullptr) return;
+  // les ressources demandees pendant une synchro : trop nombreuses, sans interet ici
+  if (n > 20 && memmem(d, n < 120 ? n : 120, "proxy.resource", 14)) return;
+  char t[72];
+  size_t k = 0;
+  const bool texte = strcmp(quoi, "requete") == 0;
+  for (size_t i = 0; i < n && k + 3 < sizeof(t); ++i) {
+    if (texte) t[k++] = d[i] >= 32 && d[i] < 127 ? static_cast<char>(d[i]) : '.';
+    else k += snprintf(t + k, sizeof(t) - k, "%02x", d[i]);
+  }
+  t[k] = '\0';
+  btJournalNoter("%s (%u o) : %s", quoi, static_cast<unsigned>(n), t);
+#else
+  (void) quoi; (void) d; (void) n;
+#endif
+}
+
 static void bt_ids_charger() {
   Preferences pr;
   pr.begin("harmonie", true);
