@@ -127,8 +127,14 @@ static void btSourisInit() {
 //   0x20 0x0F e : bouton Home (en bas de l'ecran) -> clic droit.
 // La telecommande attend la reponse du hub avant d'envoyer le rapport suivant et cumule le
 // deplacement entre-temps.
+//
+// Rapports tronques : la telecommande colle le rapport au JSON avec string.format("%s%s") (Lua
+// 5.1, network/hbus.lua), qui s'arrete au premier octet nul. Les octets manquants valaient donc 0.
+// Un deplacement vers la droite ou le bas (petit nombre positif, octet fort nul) est coupe des
+// son premier octet : « 22 » seul ne dit ni la direction ni la distance. Le deplacement est donc
+// ignore (essai du 2026-12-08 : 4 rapports complets sur 47). Seuls les boutons servent : appui
+// complet, relache retrouve en completant par des zeros.
 // ---------------------------------------------------------------------------
-static constexpr int TP_GAIN_NUM = 2, TP_GAIN_DEN = 1;   // pixels du Mac par unite recue
 static uint8_t bsBoutonsTp = 0;
 static esp_timer_handle_t tpTimerRelache = nullptr;
 static uint32_t tpNb = 0, tpNbMvt = 0, tpNbBtn = 0, tpNbAutres = 0;
@@ -151,7 +157,7 @@ static void tpJournal(const uint8_t *d, size_t n, bool forcer) {
   tpDernierJournal = t;
   char hex[3 * 8 + 1] = "";
   for (size_t i = 0; i < n && i < 8; ++i) snprintf(hex + 3 * i, 4, "%02x ", d[i]);
-  btJournalNoter("trackpad : %u rapports (mvt %u, bouton %u, autre %u), dernier %u o : %s", tpNb, tpNbMvt,
+  btJournalNoter("trackpad : %u rapports (mvt %u ignores, bouton %u, autre %u), dernier %u o : %s", tpNb, tpNbMvt,
                  tpNbBtn, tpNbAutres, static_cast<unsigned>(n), hex);
 }
 
@@ -167,41 +173,27 @@ static void btTrackpadSansDonnees(const uint8_t *json, size_t nj) {
 
 static void btTrackpad(const uint8_t *d, size_t n) {
   if (n < 1) return;
+  uint8_t r[5] = {0, 0, 0, 0, 0};   // rapport complete par des zeros (voir plus haut)
+  memcpy(r, d, n < sizeof(r) ? n : sizeof(r));
   ++tpNb;
-  if (d[0] == 0x22 && n >= 5) ++tpNbMvt;
-  else if (d[0] == 0x20 && n >= 3) ++tpNbBtn;
+  if (r[0] == 0x20) ++tpNbBtn;
+  else if (r[0] == 0x22) ++tpNbMvt;
   else ++tpNbAutres;
-  tpJournal(d, n, d[0] == 0x20 || tpNb == 1);
-  if (btSourisEnvoi == nullptr) return;
+  tpJournal(d, n, r[0] == 0x20 || tpNb == 1);
+  if (btSourisEnvoi == nullptr || r[0] != 0x20) return;
+  const uint8_t masque = r[1] == 0x0B ? 1 : (r[1] == 0x0F ? 2 : 0);
+  if (masque == 0) return;
   if (tpTimerRelache == nullptr) {
     esp_timer_create_args_t a = {};
     a.callback = tpRelacherTout;
     a.name = "bt_tp_relache";
     esp_timer_create(&a, &tpTimerRelache);
   }
-  if (d[0] == 0x22 && n >= 5) {
-    int dx = static_cast<int16_t>((d[1] << 8) | d[2]);
-    int dy = static_cast<int16_t>((d[3] << 8) | d[4]);
-    if (dx < 0) dx += 1;
-    if (dy < 0) dy += 1;
-    dx = dx * TP_GAIN_NUM / TP_GAIN_DEN;
-    dy = dy * TP_GAIN_NUM / TP_GAIN_DEN;
-    for (int k = 0; (dx || dy) && k < 16; ++k) {        // rapports de -127 a 127
-      const int sx = dx > 127 ? 127 : (dx < -127 ? -127 : dx);
-      const int sy = dy > 127 ? 127 : (dy < -127 ? -127 : dy);
-      btSourisEnvoi(bsBoutonsTp, static_cast<int8_t>(sx), static_cast<int8_t>(sy), 0);
-      dx -= sx;
-      dy -= sy;
-    }
-  } else if (d[0] == 0x20 && n >= 3) {
-    const uint8_t masque = d[1] == 0x0B ? 1 : (d[1] == 0x0F ? 2 : 0);
-    if (masque == 0) return;
-    bsBoutonsTp = d[2] ? static_cast<uint8_t>(bsBoutonsTp | masque) : static_cast<uint8_t>(bsBoutonsTp & ~masque);
-    btSourisEnvoi(bsBoutonsTp, 0, 0, 0);
-    if (tpTimerRelache) {
-      esp_timer_stop(tpTimerRelache);
-      if (bsBoutonsTp) esp_timer_start_once(tpTimerRelache, 400000ULL);
-    }
+  bsBoutonsTp = r[2] ? static_cast<uint8_t>(bsBoutonsTp | masque) : static_cast<uint8_t>(bsBoutonsTp & ~masque);
+  btSourisEnvoi(bsBoutonsTp, 0, 0, 0);
+  if (tpTimerRelache) {
+    esp_timer_stop(tpTimerRelache);
+    if (bsBoutonsTp) esp_timer_start_once(tpTimerRelache, 400000ULL);
   }
 }
 

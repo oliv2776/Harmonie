@@ -263,6 +263,8 @@ static void harmony_on_diag(const char *quoi, const uint8_t *d, size_t n) {
   if (btJournalNoter == nullptr) return;
   // les ressources demandees pendant une synchro : trop nombreuses, sans interet ici
   if (n > 20 && memmem(d, n < 120 ? n : 120, "proxy.resource", 14)) return;
+  // les rapports du trackpad ont leur propre journal (tpJournal)
+  if (n > 20 && memmem(d, n < 60 ? n : 60, "bthid.report", 12)) return;
   char t[72];
   size_t k = 0;
   const bool texte = strcmp(quoi, "requete") == 0;

@@ -122,8 +122,11 @@ Trackpad : le firmware de la télécommande a un vrai trackpad, prévu pour la W
 (`luadraws/hops/wii.lua`). Home Assistant présente donc chaque appareil Bluetooth du hub comme une
 Wii en Bluetooth, et le hub le déclare appairé quand la télécommande le demande
 (`setup.content?getbtsettings`). Dans les activités de cet appareil, la poignée sous les touches
-d'écran ouvre ce trackpad au lieu de l'écran de gestes : le doigt déplace le pointeur, un toucher
-clique, le bouton Home du bas de l'écran fait un clic droit. On peut aussi en faire l'écran de
+d'écran ouvre ce trackpad au lieu de l'écran de gestes : un toucher clique, le bouton Home du bas
+de l'écran fait un clic droit. Le glissement du doigt ne déplace pas le pointeur : la télécommande
+coupe ses rapports au premier octet nul (`string.format("%s%s")` de Lua 5.1 dans
+`network/hbus.lua`), ce qui efface les déplacements vers la droite et vers le bas. Le pointeur se
+déplace avec les gestes de balayage et les touches d'écran souris. On peut aussi en faire l'écran de
 démarrage de l'activité (Réglages de la télécommande → écran de démarrage → Trackpad). Le hub
 reçoit les rapports du trackpad (`hot.1.bthid.report`) et les envoie en souris Bluetooth.
 Il faut l'action `bt_trackpad` dans le YAML (Home Assistant y envoie les appareils à chaque

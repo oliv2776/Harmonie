@@ -903,7 +903,7 @@ class HarmoniePanel extends HTMLElement {
       h("button", { onclick: appairer }, "Rendre le hub visible (2 min)"),
       B.msg ? h("p", { class: "mut", role: "status" }, B.msg) : null,
       h("p", { class: "mut" }, B.type === "ps4" ? "La PS4 demande « bluetooth: classique ». Le hub navigue dans les menus et pilote la vidéo ; la manette reste nécessaire pour allumer la console, et certaines applications ignorent le clavier."
-        : "Le hub se présente comme un clavier avec touches multimédia et une souris. Dans les activités de cet appareil, la télécommande affiche un trackpad (son écran prévu pour la Wii, ouvert par la poignée sous les touches d'écran) : le doigt déplace le pointeur, un toucher clique, le bouton Home fait un clic droit. Un seul appareil connecté à la fois."),
+        : "Le hub se présente comme un clavier avec touches multimédia et une souris. Dans les activités de cet appareil, la télécommande affiche un trackpad (son écran prévu pour la Wii, ouvert par la poignée sous les touches d'écran) : un toucher clique, le bouton Home fait un clic droit. Le pointeur se déplace avec les gestes et les touches souris : le trackpad de la télécommande tronque ses déplacements. Un seul appareil connecté à la fois."),
       h("div", { class: "wnav" }, h("button", { class: "danger", onclick: fermer }, "Annuler"),
         h("button", { class: "pri", onclick: ajouter }, "Ajouter")));
   }

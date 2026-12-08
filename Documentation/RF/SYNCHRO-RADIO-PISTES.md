@@ -833,3 +833,20 @@ Changements, avec le Bluetooth seulement :
 - `dump_config` affiche désormais « Hub Harmonie vX.Y.Z », lu dans le manifest au moment de la
   compilation. La ligne est rejouée à chaque ouverture des logs : on voit tout de suite quel code
   tourne.
+
+### v0.10.13 — trackpad : clics seulement (rapports tronqués par la télécommande)
+
+- Essai du 2026-12-08 à 22:18 avec v0.10.12 : 47 rapports `bthid.report` reçus en ~20 s, à
+  ~10/s. 4 seulement complets (5 octets), les autres coupés à 1 ou 3 octets (`22`, `22 ff f0`).
+  Le recentrage `21 0200 0180` arrive en `21 02`.
+- Cause : `network/hbus.lua` assemble la requête avec `string.format("%s%s", json, binaire)`.
+  En Lua 5.1, `%s` passe par `sprintf` pour une chaîne de moins de 100 octets, donc s'arrête au
+  premier octet nul. Un déplacement positif (droite, bas, ou 0) a un octet fort nul : tout ce qui
+  suit disparaît. Seuls les déplacements vers la gauche et le haut (`ff xx`) passent en entier.
+- Pas de reconstruction possible : `22` seul vaut « dx ≥ 0, dy inconnu ». Le hub d'origine
+  recevait les mêmes rapports. La correction serait dans la télécommande (mise à jour signée).
+- Le hub ignore donc les déplacements. Il complète les rapports par des zéros pour les boutons :
+  `20 0b 01` → clic gauche appuyé, `20 0b` (relâche tronquée) → relâché ; `20 0f` → clic droit.
+- L'accéléromètre de la télécommande (i2c 1-0019, événements Lua `motion`) ne sert qu'au réveil
+  et à l'écran de test d'usine : aucun écran n'envoie ses valeurs au hub.
+- Les requêtes `bthid.report` ne sont plus notées une à une dans le journal Bluetooth.

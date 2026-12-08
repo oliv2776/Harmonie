@@ -521,7 +521,8 @@ def est_bt(dev: dict) -> bool:
 # que dans une activité qui contient une Wii (Device.ParentDeviceModel « Wii ») transportée en
 # Bluetooth (bit 0x08 de Device.Transport) et que le hub déclare appairée
 # (setup.content?getbtsettings → btAddresses). Un appareil Bluetooth du hub est donc présenté
-# ainsi ; le hub traduit les rapports du trackpad (hot.1.bthid.report) en souris Bluetooth.
+# ainsi ; le hub traduit les touchers du trackpad (hot.1.bthid.report) en clics Bluetooth (les
+# déplacements arrivent tronqués par la télécommande : voir bt_touches.h).
 MODELE_TRACKPAD = "Wii"
 TRANSPORT_BT = 0x08
 
