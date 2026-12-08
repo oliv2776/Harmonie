@@ -797,3 +797,14 @@ Changements, avec le Bluetooth seulement :
   à l'ancien firmware (rollback, mode sans échec) ; l'écraser rendrait ce retour impossible.
 - Test hôte : `esphome/tests/test_res_flash.cpp`, partition simulée qui refuse d'écrire sans
   effacement.
+
+### v0.10.10 — diagnostic du trackpad
+
+- Essai du 2026-12-08 (BLE) :
+  - le trackpad s'affiche, ce qui valide l'annonce `getbtsettings` ;
+  - le curseur du Mac ne bouge pas ;
+  - le trackpad du Mac ne clique plus, sans doute un bouton resté enfoncé côté hub.
+- Journal « Bluetooth (journal) » : nombre de rapports du trackpad par type et derniers octets,
+  toutes les 2 s et à chaque bouton. Une requête sans octets après le JSON est notée avec son
+  JSON : c'est le cas si l'encodage différait de l'hypothèse.
+- Sécurité : un bouton du trackpad est relâché au bout de 400 ms ; tout est relâché à la connexion.

@@ -200,6 +200,7 @@ static int bpGap(struct ble_gap_event *ev, void *) {
         bpConn = ev->connect.conn_handle;
         bpConnecte = true;
         bpNoter("connecte");
+        bsBoutonsTp = 0;
       } else {
         bpNoter("connexion echouee (%d)", ev->connect.status);
         bpAnnoncer();
@@ -343,6 +344,7 @@ static bool harmonie_bt_demarrer() {
   a.name = "bt_visible";
   esp_timer_create(&a, &bpTimerVisible);
   btSourisEnvoi = bpSouris;
+  btJournalNoter = bpNoter;
   btSourisInit();
 
   nimble_port_freertos_init(bpTache);

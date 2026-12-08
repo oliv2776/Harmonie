@@ -226,11 +226,12 @@ static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return
 static char g_bt_ids[64] = "";
 static portMUX_TYPE g_bt_ids_mux = portMUX_INITIALIZER_UNLOCKED;
 
-static void harmony_on_bthid(const uint8_t *d, size_t n) {
+static void harmony_on_bthid(const uint8_t *d, size_t n, const uint8_t *json, size_t nj) {
 #ifdef HARMONIE_BT
-  btTrackpad(d, n);
+  if (n == 0) btTrackpadSansDonnees(json, nj);
+  else btTrackpad(d, n);
 #else
-  (void) d; (void) n;
+  (void) d; (void) n; (void) json; (void) nj;
 #endif
 }
 

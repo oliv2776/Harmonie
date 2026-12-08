@@ -70,6 +70,8 @@ static const BtSouris BT_SOURIS[] = {
 
 using BtSourisEnvoi = void (*)(uint8_t boutons, int8_t dx, int8_t dy, int8_t molette);
 static BtSourisEnvoi btSourisEnvoi = nullptr;     // fourni par bt_ble.h / bt_classique.h
+using BtNoter = void (*)(const char *fmt, ...);
+static BtNoter btJournalNoter = nullptr;          // journal « Bluetooth (journal) » du mode actif
 static esp_timer_handle_t bsTimerPas = nullptr, bsTimerClic = nullptr;
 static const BtSouris *volatile bsMouvement = nullptr;
 static volatile int64_t bsFin = 0;
@@ -128,9 +130,55 @@ static void btSourisInit() {
 // ---------------------------------------------------------------------------
 static constexpr int TP_GAIN_NUM = 2, TP_GAIN_DEN = 1;   // pixels du Mac par unite recue
 static uint8_t bsBoutonsTp = 0;
+static esp_timer_handle_t tpTimerRelache = nullptr;
+static uint32_t tpNb = 0, tpNbMvt = 0, tpNbBtn = 0, tpNbAutres = 0;
+static int64_t tpDernierJournal = 0;
+
+// Securite : un bouton du trackpad reste enfonce au plus 400 ms. Un « relache » perdu laissait
+// sinon le bouton gauche enfonce cote Mac, qui ne prenait plus les clics de son propre trackpad.
+static void tpRelacherTout(void *) {
+  if (bsBoutonsTp == 0 || btSourisEnvoi == nullptr) return;
+  bsBoutonsTp = 0;
+  btSourisEnvoi(0, 0, 0, 0);
+}
+
+/// Journal du trackpad (diagnostic) : rapports recus par type et dernier rapport, au plus toutes
+/// les 2 s, et a chaque bouton.
+static void tpJournal(const uint8_t *d, size_t n, bool forcer) {
+  if (btJournalNoter == nullptr) return;
+  const int64_t t = esp_timer_get_time();
+  if (!forcer && t - tpDernierJournal < 2000000) return;
+  tpDernierJournal = t;
+  char hex[3 * 8 + 1] = "";
+  for (size_t i = 0; i < n && i < 8; ++i) snprintf(hex + 3 * i, 4, "%02x ", d[i]);
+  btJournalNoter("trackpad : %u rapports (mvt %u, bouton %u, autre %u), dernier %u o : %s", tpNb, tpNbMvt,
+                 tpNbBtn, tpNbAutres, static_cast<unsigned>(n), hex);
+}
+
+/// Requete hot.1.bthid.report sans octets apres le JSON : on note le JSON pour comprendre.
+static void btTrackpadSansDonnees(const uint8_t *json, size_t nj) {
+  if (btJournalNoter == nullptr) return;
+  char t[80];
+  size_t k = 0;
+  for (size_t i = 0; i < nj && k + 1 < sizeof(t); ++i) t[k++] = json[i] >= 32 && json[i] < 127 ? static_cast<char>(json[i]) : '.';
+  t[k] = '\0';
+  btJournalNoter("trackpad sans donnees : %s", t);
+}
 
 static void btTrackpad(const uint8_t *d, size_t n) {
-  if (btSourisEnvoi == nullptr || n < 1) return;
+  if (n < 1) return;
+  ++tpNb;
+  if (d[0] == 0x22 && n >= 5) ++tpNbMvt;
+  else if (d[0] == 0x20 && n >= 3) ++tpNbBtn;
+  else ++tpNbAutres;
+  tpJournal(d, n, d[0] == 0x20 || tpNb == 1);
+  if (btSourisEnvoi == nullptr) return;
+  if (tpTimerRelache == nullptr) {
+    esp_timer_create_args_t a = {};
+    a.callback = tpRelacherTout;
+    a.name = "bt_tp_relache";
+    esp_timer_create(&a, &tpTimerRelache);
+  }
   if (d[0] == 0x22 && n >= 5) {
     int dx = static_cast<int16_t>((d[1] << 8) | d[2]);
     int dy = static_cast<int16_t>((d[3] << 8) | d[4]);
@@ -150,6 +198,10 @@ static void btTrackpad(const uint8_t *d, size_t n) {
     if (masque == 0) return;
     bsBoutonsTp = d[2] ? static_cast<uint8_t>(bsBoutonsTp | masque) : static_cast<uint8_t>(bsBoutonsTp & ~masque);
     btSourisEnvoi(bsBoutonsTp, 0, 0, 0);
+    if (tpTimerRelache) {
+      esp_timer_stop(tpTimerRelache);
+      if (bsBoutonsTp) esp_timer_start_once(tpTimerRelache, 400000ULL);
+    }
   }
 }
 

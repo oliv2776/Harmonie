@@ -142,7 +142,7 @@ static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z,
 static void harmony_on_brut(const uint8_t *d, size_t n);
 // Trackpad de la telecommande (ecran « Wii », luadraws/hops/wii.lua) : hot.1.bthid.report,
 // rapport brut apres le JSON (0x22 dx dy relatifs, 0x21 x y absolus, 0x20 bouton etat).
-static void harmony_on_bthid(const uint8_t *d, size_t n);
+static void harmony_on_bthid(const uint8_t *d, size_t n, const uint8_t *json, size_t nj);
 // Appareils Bluetooth « appaires au hub » annonces a la telecommande (setup.content?
 // getbtsettings, hops/btpairtutorial.lua) : objet « data » JSON dans out, 0 si aucun.
 static size_t harmony_bt_adresses(char *out, size_t n);
@@ -682,7 +682,7 @@ static void hotTraiterObjet() {
     static char btRep[200];
     if (memmem(hotJson, nj, CLE_BTHID, sizeof(CLE_BTHID) - 1)) {
       // le trackpad attend la reponse avant d'envoyer le rapport suivant (cursorReport)
-      if (nj < n) harmony_on_bthid(hotJson + nj, n - nj);
+      harmony_on_bthid(hotJson + nj, n - nj, hotJson, nj);
     } else if (memmem(hotJson, nj, CLE_BTSET, sizeof(CLE_BTSET) - 1)) {
       if (harmony_bt_adresses(btRep, sizeof(btRep)) > 0) donnees = btRep;
       Serial.print(F("{\"event\":\"HUB_BTSETTINGS\",\"data\":"));

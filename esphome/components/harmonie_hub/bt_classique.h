@@ -339,6 +339,7 @@ static bool harmonie_bt_demarrer() {
   a.name = "bt_attente";
   esp_timer_create(&a, &btTimerAttente);
   btSourisEnvoi = btSouris;
+  btJournalNoter = btNoter;
   btSourisInit();
   esp_bt_hid_device_register_callback(btHid);
   if ((e = esp_bt_hid_device_init()) != ESP_OK) { btNoter("HID : %s", esp_err_to_name(e)); return false; }
