@@ -755,3 +755,29 @@ Changements, avec le Bluetooth seulement :
 - Intégration : commandes souris ajoutées aux appareils Bluetooth existants (`completer_bt`),
   gestes écrits dans la carte des activités créées dans HA, répétition des touches Bluetooth
   maintenues (flèches, volume, souris).
+
+### v0.12.0 — trackpad de la télécommande (firmware 4.15.330, dépôt Firmware_harmony)
+
+- `luadraws/hops/wii.lua` : écran trackpad. Rapports envoyés par `Hbus:command({command =
+  "hot.1.bthid.report", binaryData = …})` (JSON hbus puis octets bruts), un à la fois (attend la
+  réponse ; le déplacement se cumule entre-temps) :
+  - `22 dxdx dydy` : relatif, doigt × 1,5, négatif codé `0xFFFF + a` ;
+  - `21 xxxx yyyy` : absolu (recentrage, 0x200/0x180) ;
+  - `20 0B 01/00` : bouton A (toucher) ;
+  - `20 0F 01/00` : Home (bouton du pied d'écran).
+- Affiché si `Harmony:showTrackPad()` : l'activité a un appareil `ParentDeviceModel` « Wii » ou
+  « Wii U » (rôles de l'activité), `provisionInfo.mode ~= 0`, et `BtTutorial.isBtDevicePaired` :
+  - `Settings.PairStatus` vrai (rf.info) ;
+  - l'appareil dans `btDevices`, que `updateBtDeviceList()` (au démarrage de la télécommande et
+    après chaque synchro) remplit pour les appareils dont `Transport & 0x08` et dont l'Id- est
+    une clé de `data.btAddresses` de la réponse à `hot.1.setup.content?getbtsettings`.
+  - `checkForUnpairedBtDevices` ne s'applique qu'aux appareils inscrits avec un `activityId`
+    (événements de perte de liaison du hub) : pas d'assistant d'appairage.
+- Écran de gestes (`hops/gesturepad.lua`) : un geste envoie la commande associée comme une touche
+  de l'appareil (`buttonControl` avec deviceId + IndexInMenu ou ButtonKey de la carte de
+  l'appareil), pas un code de geste.
+- Réalisation :
+  - lot : appareil Bluetooth du hub avec `ParentDeviceModel` « Wii » et `Transport | 0x08` ;
+  - intégration : action `bt_trackpad` (Id- du lot) avant la poussée des ressources ;
+  - hub : réponse `getbtsettings` (gardée en flash), rapports → souris HID (gain × 2, Home = clic
+    droit).

@@ -322,6 +322,10 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
             for f in clone.get("DeviceFeatures") or []:
                 if isinstance(f, dict) and "DeviceId-" in f:
                     f["DeviceId-"] = suivant
+            if est_bt(d):
+                dev["ParentDeviceModel"] = MODELE_TRACKPAD
+                t = dev.get("Transport")
+                dev["Transport"] = (t if isinstance(t, int) else 0) | TRANSPORT_BT
             restants.append(clone)
             suivant += 1
         dl["DevicesWithFeatures"] = restants
@@ -507,11 +511,33 @@ COMMANDES_BT = (("Haut", "haut"), ("Bas", "bas"), ("Gauche", "gauche"), ("Droite
                 ("Clic droit", "clic_droit"), ("Molette ↑", "molette_haut"), ("Molette ↓", "molette_bas"))
 
 
+def est_bt(dev: dict) -> bool:
+    """Appareil Bluetooth du hub (panneau, onglet Bluetooth) : que des commandes « bt:… »."""
+    cmds = dev.get("commands") or []
+    return dev.get("type") == "ha" and bool(cmds) and all(str(c.get("keycode") or "").startswith("bt:") for c in cmds)
+
+
+# Trackpad de la télécommande. Son firmware ne montre un vrai trackpad (luadraws/hops/wii.lua)
+# que dans une activité qui contient une Wii (Device.ParentDeviceModel « Wii ») transportée en
+# Bluetooth (bit 0x08 de Device.Transport) et que le hub déclare appairée
+# (setup.content?getbtsettings → btAddresses). Un appareil Bluetooth du hub est donc présenté
+# ainsi ; le hub traduit les rapports du trackpad (hot.1.bthid.report) en souris Bluetooth.
+MODELE_TRACKPAD = "Wii"
+TRANSPORT_BT = 0x08
+
+
+def ids_trackpad(cfg: dict, ids: dict) -> list[int]:
+    """Id- du lot des appareils Bluetooth du hub (à annoncer au hub : action bt_trackpad).
+    `ids` : Id- → id du panneau, rempli par appliquer()."""
+    bt = {d.get("id") for d in cfg.get("devices", []) if est_bt(d)}
+    return sorted(int(k[1:]) for k, v in ids.items() if k.startswith("d") and k[1:].isdigit() and v in bt)
+
+
 def completer_bt(dev: dict) -> None:
     """Appareil Bluetooth du hub ajouté avant une version du hub : ajoute les commandes qui lui
     manquent (souris…). Un appareil Bluetooth n'a que des commandes « bt:… »."""
     cmds = dev.get("commands") or []
-    if dev.get("type") != "ha" or not cmds or not all(str(c.get("keycode") or "").startswith("bt:") for c in cmds):
+    if not est_bt(dev):
         return
     vues = {str(c["keycode"])[3:] for c in cmds}
     noms = {c.get("name") for c in cmds}

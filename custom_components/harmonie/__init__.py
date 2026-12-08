@@ -461,6 +461,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ids: dict = {}
         nouveau = lotmod.appliquer(state["lot"], state["data"], ids)
         state["a_servir"] = lotmod.a_servir(nouveau, state["lot"])
+        await _annoncer_trackpad(node, lotmod.ids_trackpad(state["data"], ids))
         appels = await _pousser(node)
         state["ids"] = ids
         await ids_store.async_save(ids)
@@ -469,6 +470,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         state["data"] = data
         await store.async_save(data)
         return {"node": node, "appels": appels, "ressources": len(state["a_servir"]), "config": data}
+
+    async def _annoncer_trackpad(node: str, appareils: list[int]) -> None:
+        """Appareils Bluetooth du hub pilotés par le trackpad de la télécommande : le hub les
+        déclare appairés quand elle le demande, à la fin de sa synchro. Avant les ressources."""
+        service = f"{node}_bt_trackpad"
+        if not hass.services.has_service("esphome", service):
+            if appareils:
+                _LOGGER.warning("Trackpad : action %s absente du YAML du hub (voir harmonie-hub.yaml)", service)
+            return
+        await hass.services.async_call("esphome", service, {"appareils": ",".join(map(str, appareils))},
+                                       blocking=True)
 
     async def _pousser(node: str):
         if not state.get("a_servir"):

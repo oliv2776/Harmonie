@@ -53,6 +53,9 @@ class HarmonieHub : public Component {
   void bt_touche(const std::string &touche, int duree_ms);
   void bt_appairer(int secondes);
   void bt_oublier();
+  // Id- (lot) des appareils Bluetooth que la telecommande pilote avec son trackpad, separes par
+  // des virgules ; envoyes par Home Assistant a chaque synchro, gardes en flash
+  void bt_trackpad(const std::string &appareils);
 
   // appelees depuis la tache radio (via file d'attente, jamais directement)
   struct IrMsg {

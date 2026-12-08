@@ -118,12 +118,17 @@ dans « Bluetooth (journal) » sans bloquer le hub.
    page_bas, f1…f4 ; souris : souris_haut, souris_bas, souris_gauche, souris_droite, clic,
    clic_droit, clic_milieu, molette_haut, molette_bas).
 
-Souris : la télécommande n'a pas de vrai trackpad, mais son écran de gestes (poignée sous les
-touches d'écran de l'activité) envoie un balayage haut, bas, gauche, droite ou un toucher. Dans une
-activité créée dans Home Assistant avec un appareil Bluetooth, un balayage déplace le pointeur
-(~150 px, en accélérant ; plus loin si le doigt reste posé) et un toucher clique. Réglable par
-activité dans le panneau (touches « Geste ↑ (écran) »…). Les commandes souris existent aussi en
-touches d'écran.
+Trackpad : le firmware de la télécommande a un vrai trackpad, prévu pour la Wii
+(`luadraws/hops/wii.lua`). Home Assistant présente donc chaque appareil Bluetooth du hub comme une
+Wii en Bluetooth, et le hub le déclare appairé quand la télécommande le demande
+(`setup.content?getbtsettings`). Dans les activités de cet appareil, la poignée sous les touches
+d'écran ouvre ce trackpad au lieu de l'écran de gestes : le doigt déplace le pointeur, un toucher
+clique, le bouton Home du bas de l'écran fait un clic droit. On peut aussi en faire l'écran de
+démarrage de l'activité (Réglages de la télécommande → écran de démarrage → Trackpad). Le hub
+reçoit les rapports du trackpad (`hot.1.bthid.report`) et les envoie en souris Bluetooth.
+Il faut l'action `bt_trackpad` dans le YAML (Home Assistant y envoie les appareils à chaque
+synchro), puis une synchro de la télécommande. Les commandes souris (déplacements, clics, molette)
+existent aussi en touches d'écran.
 
 Sur un Mac, macOS ouvre l'« Assistant réglages clavier » après l'appairage : fermez-le, il est inutile.
 

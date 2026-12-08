@@ -221,6 +221,54 @@ static bool harmony_tz_posix(char *out, size_t n) { (void) out; (void) n; return
 #include "bt_ble.h"
 #include "bt_classique.h"
 
+// --- Trackpad de la telecommande ---------------------------------------------------------
+// Ecrit par la tache principale (action bt_trackpad), lu par la tache radio.
+static char g_bt_ids[64] = "";
+static portMUX_TYPE g_bt_ids_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void harmony_on_bthid(const uint8_t *d, size_t n) {
+#ifdef HARMONIE_BT
+  btTrackpad(d, n);
+#else
+  (void) d; (void) n;
+#endif
+}
+
+/// {"btAddresses":{"<Id->":"<adresse>",...}} : la telecommande tient ces appareils pour
+/// appaires (btpairtutorial.lua, updateBtDeviceList) et montre alors l'ecran trackpad dans leurs
+/// activites. L adresse n est pas lue par la telecommande (adresse locale fictive).
+static size_t harmony_bt_adresses(char *out, size_t n) {
+#ifdef HARMONIE_BT
+  char ids[sizeof(g_bt_ids)];
+  portENTER_CRITICAL(&g_bt_ids_mux);
+  memcpy(ids, g_bt_ids, sizeof(ids));
+  portEXIT_CRITICAL(&g_bt_ids_mux);
+  if (!ids[0] || n < 32) return 0;
+  size_t k = snprintf(out, n, "{\"btAddresses\":{");
+  int i = 0;
+  for (char *p = strtok(ids, ","); p && k + 40 < n; p = strtok(nullptr, ","), ++i)
+    k += snprintf(out + k, n - k, "%s\"%s\":\"02:00:00:00:00:%02x\"", i ? "," : "", p, i + 1);
+  if (i == 0 || k + 3 >= n) return 0;
+  k += snprintf(out + k, n - k, "}}");
+  return k;
+#else
+  (void) out; (void) n;
+  return 0;
+#endif
+}
+
+static void bt_ids_charger() {
+  Preferences pr;
+  pr.begin("harmonie", true);
+  char ids[sizeof(g_bt_ids)] = "";
+  pr.getString("bt_trackpad", ids, sizeof(ids));
+  pr.end();
+  portENTER_CRITICAL(&g_bt_ids_mux);
+  memcpy(g_bt_ids, ids, sizeof(g_bt_ids));
+  g_bt_ids[sizeof(g_bt_ids) - 1] = '\0';
+  portEXIT_CRITICAL(&g_bt_ids_mux);
+}
+
 static void stopRf() {
   hubPairMode = false;
   if (rfListening) radio.stopListening();
@@ -305,6 +353,7 @@ static int hub_state() {
 
 void HarmonieHub::setup() {
   hotVersionInit();
+  bt_ids_charger();
 #ifdef HARMONIE_TAMPONS_TAS
   // avant la tache radio et le Wi-Fi : le tas est encore peu fragmente
   if (!hotAllouer()) ESP_LOGE(TAG, "memoire insuffisante pour les tampons radio");
@@ -399,6 +448,29 @@ void HarmonieHub::bt_oublier() {
 #else
   ESP_LOGW(TAG, "Bluetooth desactive (bluetooth: ble ou classique dans le YAML)");
 #endif
+}
+
+void HarmonieHub::bt_trackpad(const std::string &appareils) {
+  char ids[sizeof(g_bt_ids)];
+  size_t k = 0;
+  for (char c : appareils) {                 // chiffres et virgules seulement
+    if ((c >= '0' && c <= '9') || c == ',') {
+      if (k + 1 >= sizeof(ids)) break;
+      ids[k++] = c;
+    }
+  }
+  ids[k] = '\0';
+  bool change;
+  portENTER_CRITICAL(&g_bt_ids_mux);
+  change = strcmp(ids, g_bt_ids) != 0;
+  if (change) memcpy(g_bt_ids, ids, k + 1);
+  portEXIT_CRITICAL(&g_bt_ids_mux);
+  if (!change) return;
+  Preferences pr;
+  pr.begin("harmonie", false);
+  pr.putString("bt_trackpad", ids);
+  pr.end();
+  ESP_LOGI(TAG, "Trackpad : appareils Bluetooth annonces a la telecommande : %s", ids[0] ? ids : "aucun");
 }
 
 void HarmonieHub::request_repair() {

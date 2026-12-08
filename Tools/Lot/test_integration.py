@@ -339,7 +339,16 @@ class Tests(unittest.TestCase):
         self.assertIn("bt:souris_droite", cles)
         self.assertIn("bt:clic", cles)
         self.assertEqual(len(cles), len(set(cles)))
-        out = lot.appliquer(l, cfg)
+        ids = {}
+        out = lot.appliquer(l, cfg, ids)
+        # trackpad : l'appareil est présenté comme une Wii en Bluetooth, dans les rôles de l'activité
+        dev_mac = next(x["Device"] for x in trouver(out, "DeviceList")["DevicesWithFeatures"]
+                       if x["Device"]["Name"] == "Mac")
+        self.assertEqual(dev_mac["ParentDeviceModel"], "Wii")
+        self.assertTrue(dev_mac["Transport"] & 0x08)
+        self.assertEqual(lot.ids_trackpad(cfg, ids), [dev_mac["Id-"]])
+        act_mac = trouver(out, "ActivityList")["Activities"][-1]
+        self.assertIn(dev_mac["Id-"], [r.get("DeviceId-") for r in act_mac.get("Roles") or []])
         aid = trouver(out, "ActivityList")["Activities"][-1]["Id-"]
         carte = next(m for m in trouver(out, "MapList")["ButtonMaps"] if m.get("ActivityId-") == aid)
         gestes = {b["ButtonKey"]: b["ButtonAction"]["CommandName"] for b in carte["Buttons"]

@@ -139,6 +139,12 @@ static void hotEmettreCharge(uint32_t type, uint32_t compteur, const uint8_t *z,
 // Requete brute « optimisee » 0..3 (control.button?press/hold/release/fire) : transmise a
 // l'application (Home Assistant pour ESPHome), qui en fait une action.
 static void harmony_on_brut(const uint8_t *d, size_t n);
+// Trackpad de la telecommande (ecran « Wii », luadraws/hops/wii.lua) : hot.1.bthid.report,
+// rapport brut apres le JSON (0x22 dx dy relatifs, 0x21 x y absolus, 0x20 bouton etat).
+static void harmony_on_bthid(const uint8_t *d, size_t n);
+// Appareils Bluetooth « appaires au hub » annonces a la telecommande (setup.content?
+// getbtsettings, hops/btpairtutorial.lua) : objet « data » JSON dans out, 0 si aucun.
+static size_t harmony_bt_adresses(char *out, size_t n);
 /// Fuseau de l'hote au format POSIX (TZ) ; faux s'il est inconnu.
 static bool harmony_tz_posix(char *out, size_t n);
 // "304" : la telecommande saute syncProvision/syncFirmware (resync.lua) ; utile quand son
@@ -670,7 +676,18 @@ static void hotTraiterObjet() {
     static const char CLE_ACT[] = "activityengine?runactivity";
     static const char CLE_HEURE[] = "engine?getTime";
     static const char CLE_CHAINE[] = "engine?changeChannel";
-    if (memmem(hotJson, nj, CLE_CHAINE, sizeof(CLE_CHAINE) - 1)) {
+    static const char CLE_BTHID[] = "bthid.report";
+    static const char CLE_BTSET[] = "getbtsettings";
+    static char btRep[200];
+    if (memmem(hotJson, nj, CLE_BTHID, sizeof(CLE_BTHID) - 1)) {
+      // le trackpad attend la reponse avant d'envoyer le rapport suivant (cursorReport)
+      if (nj < n) harmony_on_bthid(hotJson + nj, n - nj);
+    } else if (memmem(hotJson, nj, CLE_BTSET, sizeof(CLE_BTSET) - 1)) {
+      if (harmony_bt_adresses(btRep, sizeof(btRep)) > 0) donnees = btRep;
+      Serial.print(F("{\"event\":\"HUB_BTSETTINGS\",\"data\":"));
+      Serial.print(donnees);
+      Serial.println(F("}"));
+    } else if (memmem(hotJson, nj, CLE_CHAINE, sizeof(CLE_CHAINE) - 1)) {
       // favori choisi (page Favoris) : Home Assistant joue l'action (harmony_on_cmd) ;
       // sans errorCode 200 la telecommande ne confirme pas (changeChannelCallback)
       donnees = "{\"errorCode\":\"200\",\"errorString\":\"OK\"}";
@@ -712,6 +729,7 @@ static void hotTraiterObjet() {
     }
   }
   hotRepondre(idBrut, type, compteur, donnees);
+  if (nj && memmem(hotJson, nj, "bthid.report", 12)) return;   // jusqu'a ~20 par seconde
   if (provisionRepondu) {
     Serial.println(F("{\"event\":\"HUB_PROVISION\",\"mode\":3,\"info\":\"getProvisionInfo servi\"}"));
   }

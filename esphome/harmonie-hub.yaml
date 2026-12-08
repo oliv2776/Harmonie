@@ -64,6 +64,12 @@ api:
     - action: bt_oublier
       then:
         - lambda: 'id(hub)->bt_oublier();'
+    # Trackpad de la telecommande : appareils Bluetooth concernes, envoyes par Home Assistant
+    # a chaque synchro (rien a faire a la main)
+    - action: bt_trackpad
+      variables: {appareils: string}
+      then:
+        - lambda: 'id(hub)->bt_trackpad(appareils);'
 # Heure et fuseau fournis par Home Assistant : le hub les transmet a la telecommande
 # (harmony.engine?getTime), qui regle ainsi son horloge.
 time:

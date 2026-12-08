@@ -115,6 +115,44 @@ static void btSourisInit() {
   esp_timer_create(&a, &bsTimerClic);
 }
 
+// ---------------------------------------------------------------------------
+// Trackpad de la telecommande. L'ecran trackpad du firmware Harmony (luadraws/hops/wii.lua),
+// prevu pour la Wii, envoie au hub « hot.1.bthid.report » suivi d'un rapport brut :
+//   0x22 dx dy : deplacement relatif, 16 bits gros-boutiste chacun (doigt x 1,5 ; une valeur
+//                negative -a est codee 0xFFFF - a, donc avec 1 de trop) ;
+//   0x21 x y   : position absolue (recentrage du curseur de la Wii) : ignore ici ;
+//   0x20 0x0B e : bouton A (toucher) appuye (e = 1) ou relache (e = 0) -> clic gauche ;
+//   0x20 0x0F e : bouton Home (en bas de l'ecran) -> clic droit.
+// La telecommande attend la reponse du hub avant d'envoyer le rapport suivant et cumule le
+// deplacement entre-temps.
+// ---------------------------------------------------------------------------
+static constexpr int TP_GAIN_NUM = 2, TP_GAIN_DEN = 1;   // pixels du Mac par unite recue
+static uint8_t bsBoutonsTp = 0;
+
+static void btTrackpad(const uint8_t *d, size_t n) {
+  if (btSourisEnvoi == nullptr || n < 1) return;
+  if (d[0] == 0x22 && n >= 5) {
+    int dx = static_cast<int16_t>((d[1] << 8) | d[2]);
+    int dy = static_cast<int16_t>((d[3] << 8) | d[4]);
+    if (dx < 0) dx += 1;
+    if (dy < 0) dy += 1;
+    dx = dx * TP_GAIN_NUM / TP_GAIN_DEN;
+    dy = dy * TP_GAIN_NUM / TP_GAIN_DEN;
+    for (int k = 0; (dx || dy) && k < 16; ++k) {        // rapports de -127 a 127
+      const int sx = dx > 127 ? 127 : (dx < -127 ? -127 : dx);
+      const int sy = dy > 127 ? 127 : (dy < -127 ? -127 : dy);
+      btSourisEnvoi(bsBoutonsTp, static_cast<int8_t>(sx), static_cast<int8_t>(sy), 0);
+      dx -= sx;
+      dy -= sy;
+    }
+  } else if (d[0] == 0x20 && n >= 3) {
+    const uint8_t masque = d[1] == 0x0B ? 1 : (d[1] == 0x0F ? 2 : 0);
+    if (masque == 0) return;
+    bsBoutonsTp = d[2] ? static_cast<uint8_t>(bsBoutonsTp | masque) : static_cast<uint8_t>(bsBoutonsTp & ~masque);
+    btSourisEnvoi(bsBoutonsTp, 0, 0, 0);
+  }
+}
+
 /// Clic (bouton enfonce `ms`, 40 ms au moins), deplacement ou molette pendant `ms`.
 static void btSourisAction(const BtSouris *s, uint32_t ms) {
   if (btSourisEnvoi == nullptr || bsTimerPas == nullptr) return;
