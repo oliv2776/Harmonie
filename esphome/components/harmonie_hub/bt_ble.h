@@ -1,5 +1,5 @@
-// Bluetooth vers un PC (media center Linux ou Windows) : le Hub Harmonie se presente comme un
-// clavier Bluetooth Low Energy (HID over GATT), avec les touches media.
+// Bluetooth vers un PC ou un Mac : le Hub Harmonie se presente comme un clavier et une souris
+// Bluetooth Low Energy (HID over GATT), avec les touches media.
 //
 // BLE seul, pile NimBLE : la partie « Bluetooth classique » (consoles) n'est pas compilee et
 // le coeur Arduino rend sa memoire au demarrage (bleInUse vrai, btClassicInUse faux).
@@ -15,6 +15,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include "esp_bt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "nimble/nimble_port.h"
@@ -71,7 +72,7 @@ static volatile bool bpConnecte = false;
 static volatile bool bpVisible = false;      // fenetre d'appairage ouverte
 static uint16_t bpConn = BLE_HS_CONN_HANDLE_NONE;
 static uint8_t bpAdrType = BLE_OWN_ADDR_PUBLIC;
-static uint16_t bpHClavier = 0, bpHMedia = 0, bpHBatterie = 0;
+static uint16_t bpHClavier = 0, bpHMedia = 0, bpHSouris = 0, bpHBatterie = 0;
 static esp_timer_handle_t bpTimerRelache = nullptr;
 static esp_timer_handle_t bpTimerVisible = nullptr;
 static volatile uint8_t bpRapportRelache = 0;
@@ -90,6 +91,7 @@ static const uint8_t BP_VIDE[8] = {0};
 static const uint8_t BP_REF_CLAVIER[] = {0x01, 0x01};    // rapport 1, entree
 static const uint8_t BP_REF_MEDIA[] = {0x02, 0x01};      // rapport 2, entree
 static const uint8_t BP_REF_VOYANTS[] = {0x01, 0x02};    // rapport 1, sortie
+static const uint8_t BP_REF_SOURIS[] = {0x03, 0x01};     // rapport 3, entree
 
 static const BpValeur bvInfo = {BP_HID_INFO, sizeof(BP_HID_INFO)};
 static const BpValeur bvCarte = {btDescripteur, sizeof(btDescripteur)};
@@ -97,12 +99,14 @@ static const BpValeur bvProtocole = {BP_PROTOCOLE, sizeof(BP_PROTOCOLE)};
 static const BpValeur bvClavier = {BP_VIDE, 8};
 static const BpValeur bvMedia = {BP_VIDE, 2};
 static const BpValeur bvVoyants = {BP_VIDE, 1};
+static const BpValeur bvSouris = {BP_VIDE, 4};
 static const BpValeur bvBatterie = {BP_BATTERIE, sizeof(BP_BATTERIE)};
 static const BpValeur bvPnp = {BP_PNP, sizeof(BP_PNP)};
 static const BpValeur bvFabricant = {BP_FABRICANT, sizeof(BP_FABRICANT)};
 static const BpValeur bvRefClavier = {BP_REF_CLAVIER, 2};
 static const BpValeur bvRefMedia = {BP_REF_MEDIA, 2};
 static const BpValeur bvRefVoyants = {BP_REF_VOYANTS, 2};
+static const BpValeur bvRefSouris = {BP_REF_SOURIS, 2};
 
 /// Lecture d'une valeur fixe ; ecritures acceptees et ignorees (voyants, point de controle).
 static int bpAcces(uint16_t, uint16_t, struct ble_gatt_access_ctxt *ctxt, void *arg) {
@@ -123,8 +127,8 @@ static ble_uuid16_t bpU(uint16_t v) {
 
 // UUID (memoire statique : NimBLE garde les pointeurs)
 static ble_uuid16_t uHid, uInfo, uCarte, uCtrl, uProto, uRapport, uRef, uBatt, uNiveau, uDev, uPnp, uFab;
-static ble_gatt_dsc_def dRefClavier[2], dRefMedia[2], dRefVoyants[2];
-static ble_gatt_chr_def cHid[8], cBatt[2], cDev[3];
+static ble_gatt_dsc_def dRefClavier[2], dRefMedia[2], dRefVoyants[2], dRefSouris[2];
+static ble_gatt_chr_def cHid[9], cBatt[2], cDev[3];
 static ble_gatt_svc_def bpServices[4];
 
 static void bpDsc(ble_gatt_dsc_def *d, const BpValeur *v) {
@@ -153,6 +157,7 @@ static void bpConstruireGatt() {
   bpDsc(dRefClavier, &bvRefClavier);
   bpDsc(dRefMedia, &bvRefMedia);
   bpDsc(dRefVoyants, &bvRefVoyants);
+  bpDsc(dRefSouris, &bvRefSouris);
 
   memset(cHid, 0, sizeof(cHid));
   bpChr(&cHid[0], &uInfo, BLE_GATT_CHR_F_READ, &bvInfo);
@@ -168,7 +173,9 @@ static void bpConstruireGatt() {
         BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP |
             BLE_GATT_CHR_F_WRITE_ENC,
         &bvVoyants, nullptr, dRefVoyants);
-  // cHid[7] : zero, fin de liste
+  bpChr(&cHid[7], &uRapport, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY,
+        &bvSouris, &bpHSouris, dRefSouris);
+  // cHid[8] : zero, fin de liste
 
   memset(cBatt, 0, sizeof(cBatt));
   bpChr(&cBatt[0], &uNiveau, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY, &bvBatterie, &bpHBatterie);
@@ -192,7 +199,7 @@ static int bpGap(struct ble_gap_event *ev, void *) {
       if (ev->connect.status == 0) {
         bpConn = ev->connect.conn_handle;
         bpConnecte = true;
-        bpNoter("PC connecte");
+        bpNoter("connecte");
       } else {
         bpNoter("connexion echouee (%d)", ev->connect.status);
         bpAnnoncer();
@@ -201,7 +208,8 @@ static int bpGap(struct ble_gap_event *ev, void *) {
     case BLE_GAP_EVENT_DISCONNECT:
       bpConnecte = false;
       bpConn = BLE_HS_CONN_HANDLE_NONE;
-      bpNoter("PC deconnecte (raison 0x%03x)", ev->disconnect.reason);
+      bsArreter();
+      bpNoter("deconnecte (raison 0x%03x)", ev->disconnect.reason);
       bpAnnoncer();
       return 0;
     case BLE_GAP_EVENT_ADV_COMPLETE:
@@ -281,6 +289,13 @@ static void bpEnvoyer(uint8_t rapport, uint16_t code) {
   ble_gatts_notify_custom(bpConn, rapport == 1 ? bpHClavier : bpHMedia, om);   // libere om
 }
 
+static void bpSouris(uint8_t boutons, int8_t dx, int8_t dy, int8_t molette) {
+  if (!bpConnecte) return;
+  const uint8_t r[4] = {boutons, static_cast<uint8_t>(dx), static_cast<uint8_t>(dy), static_cast<uint8_t>(molette)};
+  struct os_mbuf *om = ble_hs_mbuf_from_flat(r, sizeof(r));
+  if (om) ble_gatts_notify_custom(bpConn, bpHSouris, om);
+}
+
 static void bpRelacher(void *) {
   const uint8_t r = bpRapportRelache;
   bpRapportRelache = 0;
@@ -295,7 +310,11 @@ static void bpMasquer(void *) {
 
 /// Demarre la pile (une fois, quelques secondes apres le Wi-Fi). Faux si elle n'a pas pu.
 static bool harmonie_bt_demarrer() {
-  esp_err_t e = nimble_port_init();
+  // La memoire du controleur reservee au Bluetooth classique ne sert pas en BLE : on la rend au
+  // tas (le coeur Arduino ne le fait pas toujours lui-meme). Sans effet si deja rendue.
+  esp_err_t e = esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+  if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) bpNoter("liberation BT classique : %s", esp_err_to_name(e));
+  e = nimble_port_init();
   if (e != ESP_OK) { bpNoter("demarrage impossible : %s", esp_err_to_name(e)); return false; }
   ble_hs_cfg.sync_cb = bpSync;
   ble_hs_cfg.reset_cb = bpReset;
@@ -323,6 +342,8 @@ static bool harmonie_bt_demarrer() {
   a.callback = bpMasquer;
   a.name = "bt_visible";
   esp_timer_create(&a, &bpTimerVisible);
+  btSourisEnvoi = bpSouris;
+  btSourisInit();
 
   nimble_port_freertos_init(bpTache);
   return true;
@@ -361,6 +382,11 @@ static bool harmonie_bt_touche(const char *nom, uint32_t ms) {
     bpEnvoyer(t.rapport, t.code);
     bpRapportRelache = t.rapport;
     esp_timer_start_once(bpTimerRelache, static_cast<uint64_t>(ms < 20 ? 20 : ms) * 1000ULL);
+    return true;
+  }
+  if (const BtSouris *m = btSourisTrouver(nom)) {
+    if (!bpConnecte) return false;
+    btSourisAction(m, ms);
     return true;
   }
   bpNoter("touche inconnue : %s", nom);

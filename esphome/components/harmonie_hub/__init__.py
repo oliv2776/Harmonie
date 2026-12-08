@@ -196,7 +196,16 @@ async def to_code(config):
                        ("CONFIG_BT_NIMBLE_MAX_CCCDS", 8), ("CONFIG_BT_NIMBLE_NVS_PERSIST", True),
                        ("CONFIG_BT_NIMBLE_SECURITY_ENABLE", True), ("CONFIG_BT_NIMBLE_SM_SC", True),
                        ("CONFIG_BT_NIMBLE_SM_LEGACY", True), ("CONFIG_BT_NIMBLE_PINNED_TO_CORE_0", True),
-                       ("CONFIG_BT_NIMBLE_LOG_LEVEL_NONE", True))
+                       ("CONFIG_BT_NIMBLE_LOG_LEVEL_NONE", True),
+                       # serveur GATT seul (pas de client), sans BLE 5 (absent de l'ESP32), sans
+                       # services d'exemple ; tampons de transport a la mesure d'un clavier :
+                       # une connexion, des rapports de 8 octets au plus
+                       ("CONFIG_BT_NIMBLE_GATT_CLIENT", False), ("CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT", False),
+                       ("CONFIG_BT_NIMBLE_PROX_SERVICE", False), ("CONFIG_BT_NIMBLE_ANS_SERVICE", False),
+                       ("CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT", 12), ("CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT", 8),
+                       ("CONFIG_BT_NIMBLE_TRANSPORT_ACL_FROM_LL_COUNT", 8),
+                       ("CONFIG_BT_NIMBLE_TRANSPORT_EVT_COUNT", 12),
+                       ("CONFIG_BT_NIMBLE_TRANSPORT_EVT_DISCARD_COUNT", 4))
         else:
             cg.add_define("HARMONIE_BT_CLASSIQUE")
             # Bluetooth classique seul avec Bluedroid, reduit au profil clavier (HID device) :

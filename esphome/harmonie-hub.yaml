@@ -111,7 +111,8 @@ harmonie_hub:
   transmitter: ir_tx
   forward_ir: true      # rejoue aussi sur la LED IR les ordres IR de la telecommande
   # Clavier Bluetooth du hub, un appareil connecte a la fois. aucun : desactive.
-  # ble : PC media center (Linux, Windows), le plus leger. classique : PC et PS4.
+  # ble : PC (Linux, Windows) et Mac, clavier + souris, le plus leger (conseille).
+  # classique : aussi la PS4, mais trop lourd pour un ESP32 sans PSRAM (plantages).
   # Surveiller « Memoire libre » apres l'activation.
   bluetooth: aucun     # ble ou classique : passer aussi wifi > power_save_mode a light
   # Identite du compte : celle que la telecommande a deja enregistree (lue par USB avec

@@ -487,7 +487,37 @@ TOUCHES_BT = {"DirectionUp": "haut", "DirectionDown": "bas", "DirectionLeft": "g
               "Play": "lecture_pause", "Pause": "lecture_pause", "Stop": "stop",
               "FastForward": "avance", "Rewind": "recul", "ChannelUp": "suivant",
               "ChannelDown": "precedent", "VolumeUp": "volume_plus", "VolumeDown": "volume_moins",
-              "VolumeMute": "muet"}
+              "VolumeMute": "muet",
+              # écran de gestes de la télécommande (GestureRemoteButton) : souris du hub
+              "SwipeUp": "souris_haut", "SwipeDown": "souris_bas", "SwipeLeft": "souris_gauche",
+              "SwipeRight": "souris_droite", "Tap": "clic"}
+# Gestes de l'écran tactile : la télécommande Harmony les décrit, par activité, comme des
+# GestureRemoteButton de la carte (ButtonKey = nom du geste, même ButtonAction qu'une touche).
+GESTES = frozenset({"SwipeUp", "SwipeDown", "SwipeLeft", "SwipeRight", "Tap"})
+# Commandes d'un appareil Bluetooth du hub (même liste que le panneau, _addBtDevice) :
+# (libellé, touche du hub)
+COMMANDES_BT = (("Haut", "haut"), ("Bas", "bas"), ("Gauche", "gauche"), ("Droite", "droite"),
+                ("OK", "ok"), ("Retour", "retour"), ("Menu", "menu"), ("Accueil", "accueil"),
+                ("Lecture/Pause", "lecture_pause"), ("Stop", "stop"), ("Suivant", "suivant"),
+                ("Précédent", "precedent"), ("Avance rapide", "avance"), ("Retour rapide", "recul"),
+                ("Volume +", "volume_plus"), ("Volume -", "volume_moins"), ("Muet", "muet"),
+                ("Plein écran", "plein_ecran"), ("Espace", "espace"), ("Page précédente", "page_haut"),
+                ("Page suivante", "page_bas"), ("Souris ↑", "souris_haut"), ("Souris ↓", "souris_bas"),
+                ("Souris ←", "souris_gauche"), ("Souris →", "souris_droite"), ("Clic", "clic"),
+                ("Clic droit", "clic_droit"), ("Molette ↑", "molette_haut"), ("Molette ↓", "molette_bas"))
+
+
+def completer_bt(dev: dict) -> None:
+    """Appareil Bluetooth du hub ajouté avant une version du hub : ajoute les commandes qui lui
+    manquent (souris…). Un appareil Bluetooth n'a que des commandes « bt:… »."""
+    cmds = dev.get("commands") or []
+    if dev.get("type") != "ha" or not cmds or not all(str(c.get("keycode") or "").startswith("bt:") for c in cmds):
+        return
+    vues = {str(c["keycode"])[3:] for c in cmds}
+    noms = {c.get("name") for c in cmds}
+    for nom, cle in COMMANDES_BT:
+        if cle not in vues and nom not in noms:
+            cmds.append({"name": nom, "keycode": "bt:" + cle})
 
 
 def _appareils_etapes(cfg: dict, act: dict) -> list[dict]:
@@ -580,6 +610,7 @@ def _cartes_activites(lot: dict, cfg: dict, presentes: set, nouvelles: list[tupl
     tous = [b for m in cartes for b in m.get("Buttons") or []]
     douce = next((b for b in tous if "SoftRemoteButton" in str(b.get("__type"))), None)
     dure = next((b for b in tous if "HardRemoteButton" in str(b.get("__type"))), None)
+    geste = next((b for b in tous if "GestureRemoteButton" in str(b.get("__type"))), None)
     if modele is None or douce is None:
         ml["ButtonMaps"] = cartes
         return
@@ -597,7 +628,14 @@ def _cartes_activites(lot: dict, cfg: dict, presentes: set, nouvelles: list[tupl
         # touches physiques d'abord (luminosité au volume), puis touches d'écran
         if dure is not None:
             for touche, (d, cmd) in touches_activite(cfg, a).items():
-                b = copy.deepcopy(dure)
+                if touche in GESTES:
+                    # modèle : un geste du lot ; sinon une touche physique retypée
+                    b = copy.deepcopy(geste) if geste is not None else copy.deepcopy(dure)
+                    b["__type"] = "GestureRemoteButton"
+                    if b.get("ButtonState") == 4:          # geste effacé sur la télécommande
+                        b["ButtonState"] = None
+                else:
+                    b = copy.deepcopy(dure)
                 b["ButtonKey"] = touche
                 b["ButtonAction"]["CommandName"] = cmd
                 b["ButtonAction"]["DeviceId-"] = id_appareil.get(d.get("id"))

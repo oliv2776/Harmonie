@@ -102,6 +102,12 @@ static void btEnvoyer(uint8_t rapport, uint16_t code) {
   }
 }
 
+static void btSouris(uint8_t boutons, int8_t dx, int8_t dy, int8_t molette) {
+  if (!btConnecte) return;
+  uint8_t r[4] = {boutons, static_cast<uint8_t>(dx), static_cast<uint8_t>(dy), static_cast<uint8_t>(molette)};
+  esp_bt_hid_device_send_report(ESP_HIDD_REPORT_TYPE_INTRDATA, 3, sizeof(r), r);
+}
+
 static void btRelacher(void *) {
   const uint8_t r = btRapportRelache;
   btRapportRelache = 0;
@@ -258,6 +264,7 @@ static void btHid(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param) {
       if (param->close.conn_status == ESP_HIDD_CONN_STATE_DISCONNECTED) {
         btConnecte = false;
         btConnexionEnCours = false;
+        bsArreter();
         btNoter("HID : deconnecte (statut %d)", param->close.status);
         btPlanifierReconnexion();   // sans effet pendant la fenetre d'appairage
       }
@@ -331,6 +338,8 @@ static bool harmonie_bt_demarrer() {
   a.callback = btEnvoyerAttente;
   a.name = "bt_attente";
   esp_timer_create(&a, &btTimerAttente);
+  btSourisEnvoi = btSouris;
+  btSourisInit();
   esp_bt_hid_device_register_callback(btHid);
   if ((e = esp_bt_hid_device_init()) != ESP_OK) { btNoter("HID : %s", esp_err_to_name(e)); return false; }
   btNoter("Bluetooth classique demarre");
@@ -356,7 +365,16 @@ static bool harmonie_bt_touche(const char *nom, uint32_t ms) {
   const BtTouche *t = nullptr;
   for (const auto &x : BT_TOUCHES)
     if (strcmp(x.nom, nom) == 0) { t = &x; break; }
-  if (t == nullptr) { btNoter("touche inconnue : %s", nom); return false; }
+  if (t == nullptr) {
+    const BtSouris *m = btSourisTrouver(nom);
+    if (m == nullptr) { btNoter("touche inconnue : %s", nom); return false; }
+    if (!btConnecte) {                      // pas gardee : un mouvement differe n'a pas de sens
+      btConnecter("souris");
+      return false;
+    }
+    btSourisAction(m, ms);
+    return true;
+  }
   if (!btConnecte) {
     if (!btPret || !btHoteConnu) return false;
     btAttente = t;

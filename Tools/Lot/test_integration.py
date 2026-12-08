@@ -323,6 +323,37 @@ class Tests(unittest.TestCase):
         # « Power » (ancienne valeur par défaut des étapes) : allumage, pas un code « Power »
         self.assertEqual(ir.sequence_perso(L, [(2, "Power", 0, None)], set()), [("alim", 2, True, [("ir", 2, "On")])])
 
+    def test_souris_et_gestes_bluetooth(self):
+        """Appareil Bluetooth ancien : commandes souris ajoutées ; activité créée dans HA : gestes de
+        l'écran tactile (GestureRemoteButton) vers la souris, touches maintenues répétées."""
+        act = sys.modules["harmonie.activites"]
+        l = self._lot_ecran()
+        cfg = harmonie._clean(lot.vers_config(l))
+        cfg["devices"].append({"id": "mac", "name": "Mac", "type": "ha", "ha_entity": "binary_sensor.hub_bluetooth_connecte",
+                               "commands": [{"name": "Haut", "keycode": "bt:haut"}, {"name": "OK", "keycode": "bt:ok"}]})
+        cfg["activities"].append({"id": "m", "name": "MacBook", "type": 5, "steps": [{"device": "mac"}]})
+        cfg = harmonie._clean(cfg)
+        mac = next(d for d in cfg["devices"] if d["id"] == "mac")
+        cles = [c["keycode"] for c in mac["commands"]]
+        self.assertEqual(cles[:2], ["bt:haut", "bt:ok"])
+        self.assertIn("bt:souris_droite", cles)
+        self.assertIn("bt:clic", cles)
+        self.assertEqual(len(cles), len(set(cles)))
+        out = lot.appliquer(l, cfg)
+        aid = trouver(out, "ActivityList")["Activities"][-1]["Id-"]
+        carte = next(m for m in trouver(out, "MapList")["ButtonMaps"] if m.get("ActivityId-") == aid)
+        gestes = {b["ButtonKey"]: b["ButtonAction"]["CommandName"] for b in carte["Buttons"]
+                  if b["__type"] == "GestureRemoteButton"}
+        self.assertEqual(gestes, {"SwipeUp": "Souris ↑", "SwipeDown": "Souris ↓", "SwipeLeft": "Souris ←",
+                                  "SwipeRight": "Souris →", "Tap": "Clic"})
+        dures = {b["ButtonKey"] for b in carte["Buttons"] if b["__type"] == "HardRemoteButton"}
+        self.assertIn("DirectionUp", dures)
+        self.assertFalse(dures & lot.GESTES)
+        # touche maintenue : répétée pour la souris et les flèches, pas pour OK
+        self.assertEqual(act._touche_bt(mac, "Souris →"), "souris_droite")
+        self.assertIn("souris_droite", act.BT_REPETEES)
+        self.assertNotIn("ok", act.BT_REPETEES)
+
     def test_touche_carte_vers_appareil_ha(self):
         """Touche de la carte de la télécommande vers un appareil HA (Mac en Bluetooth) : pas d'IR."""
         act = sys.modules["harmonie.activites"]

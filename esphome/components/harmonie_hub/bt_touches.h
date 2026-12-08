@@ -1,12 +1,16 @@
-// Clavier du Hub Harmonie, commun au Bluetooth BLE (bt_ble.h) et classique (bt_classique.h) :
-// descripteur HID et noms des touches envoyees par Home Assistant (action bt_touche).
+// Clavier et souris du Hub Harmonie, communs au Bluetooth BLE (bt_ble.h) et classique
+// (bt_classique.h) : descripteur HID, noms des touches envoyees par Home Assistant (action
+// bt_touche) et deplacements de la souris.
 #pragma once
 #if defined(HARMONIE_CORE_CONTEXT) && (defined(HARMONIE_BT_BLE) || defined(HARMONIE_BT_CLASSIQUE))
 #include <cstdint>
+#include <cstring>
+#include "esp_timer.h"
 
 // ---------------------------------------------------------------------------
 // Descripteur HID : rapport 1 clavier (modificateurs, reserve, 6 touches ; voyants en sortie),
-// rapport 2 touches media (usage Consumer 16 bits).
+// rapport 2 touches media (usage Consumer 16 bits), rapport 3 souris (3 boutons, X, Y, molette
+// relatifs, 4 octets).
 // ---------------------------------------------------------------------------
 static const uint8_t btDescripteur[] = {
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01,             // clavier, rapport 1
@@ -21,6 +25,15 @@ static const uint8_t btDescripteur[] = {
     0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x02,             // media, rapport 2
     0x15, 0x00, 0x26, 0xFF, 0x03, 0x19, 0x00, 0x2A, 0xFF, 0x03,
     0x75, 0x10, 0x95, 0x01, 0x81, 0x00,
+    0xC0,
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x03,             // souris, rapport 3
+    0x09, 0x01, 0xA1, 0x00,                                     //   pointeur
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01,
+    0x95, 0x03, 0x75, 0x01, 0x81, 0x02,                         //   3 boutons
+    0x95, 0x01, 0x75, 0x05, 0x81, 0x01,                         //   bourrage
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38,
+    0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06, //   X, Y, molette relatifs
+    0xC0,
     0xC0,
 };
 
@@ -40,5 +53,88 @@ static const BtTouche BT_TOUCHES[] = {
     {"volume_plus", 2, 0x00E9}, {"volume_moins", 2, 0x00EA}, {"muet", 2, 0x00E2},
     {"accueil", 2, 0x0223},
 };
+
+// ---------------------------------------------------------------------------
+// Souris. Un deplacement dure `ms` (250 ms au moins : un balayage sur l'ecran de la
+// telecommande arrive en une seule fois) ; le pointeur accelere de 4 a 24 px par rapport
+// (toutes les 15 ms). Le meme deplacement redemande avant la fin (touche maintenue, repetee
+// par Home Assistant) prolonge le mouvement sans repartir lentement.
+// ---------------------------------------------------------------------------
+struct BtSouris { const char *nom; int8_t dx, dy, molette; uint8_t boutons; };
+static const BtSouris BT_SOURIS[] = {
+    {"souris_haut", 0, -1, 0, 0}, {"souris_bas", 0, 1, 0, 0},
+    {"souris_gauche", -1, 0, 0, 0}, {"souris_droite", 1, 0, 0, 0},
+    {"clic", 0, 0, 0, 1}, {"clic_droit", 0, 0, 0, 2}, {"clic_milieu", 0, 0, 0, 4},
+    {"molette_haut", 0, 0, 1, 0}, {"molette_bas", 0, 0, -1, 0},
+};
+
+using BtSourisEnvoi = void (*)(uint8_t boutons, int8_t dx, int8_t dy, int8_t molette);
+static BtSourisEnvoi btSourisEnvoi = nullptr;     // fourni par bt_ble.h / bt_classique.h
+static esp_timer_handle_t bsTimerPas = nullptr, bsTimerClic = nullptr;
+static const BtSouris *volatile bsMouvement = nullptr;
+static volatile int64_t bsFin = 0;
+static volatile uint16_t bsPas = 0;
+static constexpr uint64_t BS_PERIODE_US = 15000;
+
+static const BtSouris *btSourisTrouver(const char *nom) {
+  for (const auto &s : BT_SOURIS)
+    if (strcmp(s.nom, nom) == 0) return &s;
+  return nullptr;
+}
+
+static void bsArreter() {
+  if (bsTimerPas) esp_timer_stop(bsTimerPas);
+  bsMouvement = nullptr;
+  bsPas = 0;
+}
+
+static void bsTic(void *) {
+  const BtSouris *m = bsMouvement;
+  if (m == nullptr || btSourisEnvoi == nullptr || esp_timer_get_time() >= bsFin) { bsArreter(); return; }
+  const uint16_t n = bsPas;
+  bsPas = n + 1;
+  if (m->molette) {
+    if (n % 8 == 0) btSourisEnvoi(0, 0, 0, m->molette);       // un cran toutes les 120 ms
+    return;
+  }
+  const int v = n < 20 ? 4 + n : 24;
+  btSourisEnvoi(0, static_cast<int8_t>(m->dx * v), static_cast<int8_t>(m->dy * v), 0);
+}
+
+static void bsRelacherClic(void *) {
+  if (btSourisEnvoi) btSourisEnvoi(0, 0, 0, 0);
+}
+
+static void btSourisInit() {
+  esp_timer_create_args_t a = {};
+  a.callback = bsTic;
+  a.name = "bt_souris";
+  esp_timer_create(&a, &bsTimerPas);
+  a.callback = bsRelacherClic;
+  a.name = "bt_clic";
+  esp_timer_create(&a, &bsTimerClic);
+}
+
+/// Clic (bouton enfonce `ms`, 40 ms au moins), deplacement ou molette pendant `ms`.
+static void btSourisAction(const BtSouris *s, uint32_t ms) {
+  if (btSourisEnvoi == nullptr || bsTimerPas == nullptr) return;
+  if (s->boutons) {
+    bsArreter();
+    esp_timer_stop(bsTimerClic);
+    btSourisEnvoi(s->boutons, 0, 0, 0);
+    esp_timer_start_once(bsTimerClic, static_cast<uint64_t>(ms < 40 ? 40 : ms) * 1000ULL);
+    return;
+  }
+  const int64_t fin = esp_timer_get_time() + static_cast<int64_t>(ms < 250 ? 250 : ms) * 1000;
+  if (bsMouvement == s) {        // meme geste encore demande : on prolonge, sans ralentir
+    bsFin = fin;
+    return;
+  }
+  bsArreter();
+  bsMouvement = s;
+  bsFin = fin;
+  bsTic(nullptr);                // premier pas tout de suite
+  esp_timer_start_periodic(bsTimerPas, BS_PERIODE_US);
+}
 
 #endif

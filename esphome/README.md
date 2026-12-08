@@ -88,16 +88,17 @@ Valeurs réglables : `HARMONIE_ACCOUNT_ID`, `HARMONIE_REMOTE_ID`, `HARMONIE_EMAI
 Test hôte (sans ESP32) : `cd esphome/tests && g++ -std=c++11 -o /tmp/tp test_provision.cpp && /tmp/tp`.
 Mode hub vérifié sur la télécommande, avec le firmware ESPHome comme avec le contrôleur PlatformIO.
 
-## Clavier Bluetooth (`bluetooth: ble` ou `classique`)
+## Clavier et souris Bluetooth (`bluetooth: ble` ou `classique`)
 
-Le hub se présente aussi comme un clavier Bluetooth (« Harmonie ») avec touches multimédia. Un seul
+Le hub se présente aussi comme un clavier Bluetooth (« Harmonie ») avec touches multimédia et une
+souris. Un seul
 appareil connecté à la fois ; plusieurs peuvent rester appairés, le premier qui se reconnecte est servi.
 
 | Mode | Pile | Appareils | Mémoire |
 |---|---|---|---|
 | `aucun` (défaut) | — | — | rien n'est compilé |
-| `ble` | NimBLE, BLE seul | PC Linux / Windows | la plus légère |
-| `classique` | Bluedroid réduit au clavier, Bluetooth classique seul | PC et PS4 | plus lourde |
+| `ble` (conseillé) | NimBLE, BLE seul | PC Linux / Windows, Mac | la plus légère |
+| `classique` | Bluedroid réduit au clavier, Bluetooth classique seul | PC, Mac et PS4 | lourde : sur un ESP32 sans PSRAM, le hub a planté (« exception/panic ») avec le Mac connecté |
 
 Dans les deux modes, la mémoire de l'autre type de Bluetooth est rendue au démarrage et les grands
 tampons radio du hub passent dans le tas. Le Bluetooth démarre 8 s après le boot ; un échec est écrit
@@ -114,7 +115,15 @@ dans « Bluetooth (journal) » sans bloquer le hub.
 3. Ajouter l'appareil à une activité ; ses touches passent par le service `harmonie.bt_touche`
    (`touche` : haut, bas, gauche, droite, ok, retour, menu, accueil, lecture_pause, stop, suivant,
    precedent, avance, recul, volume_plus, volume_moins, muet, plein_ecran, espace, page_haut,
-   page_bas, f1…f4).
+   page_bas, f1…f4 ; souris : souris_haut, souris_bas, souris_gauche, souris_droite, clic,
+   clic_droit, clic_milieu, molette_haut, molette_bas).
+
+Souris : la télécommande n'a pas de vrai trackpad, mais son écran de gestes (poignée sous les
+touches d'écran de l'activité) envoie un balayage haut, bas, gauche, droite ou un toucher. Dans une
+activité créée dans Home Assistant avec un appareil Bluetooth, un balayage déplace le pointeur
+(~150 px, en accélérant ; plus loin si le doigt reste posé) et un toucher clique. Réglable par
+activité dans le panneau (touches « Geste ↑ (écran) »…). Les commandes souris existent aussi en
+touches d'écran.
 
 Sur un Mac, macOS ouvre l'« Assistant réglages clavier » après l'appairage : fermez-le, il est inutile.
 

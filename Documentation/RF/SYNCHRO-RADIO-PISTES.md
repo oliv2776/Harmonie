@@ -736,3 +736,22 @@ Changements, avec le Bluetooth seulement :
   anciennes du panneau gardent « Power », ancienne valeur par défaut. Or les appareils Harmony
   n'ont que PowerOn / PowerToggle. Dans `ir.sequence_perso`, « Power » vaut maintenant
   « Allumer » quand l'appareil n'a pas de commande de ce nom.
+
+### v0.11.0 — souris, gestes, BLE allégé (2026-12-08)
+
+- Firmware de la télécommande (stock) : pas de trackpad libre. L'écran de gestes (poignée sous
+  les touches d'écran) reconnaît balayage haut/bas/gauche/droite et toucher ; chaque geste est un
+  `GestureRemoteButton` de la carte de l'activité (ButtonKey `SwipeUp`…`Tap`, même ButtonAction
+  qu'une touche ; maintien `ButtonLongPressAction`, double toucher `ButtonDoublePressAction`,
+  `ButtonState` 4 = geste effacé). Source : outil de migration de harmony-ng
+  (tools/migrate_hub_configs.py) et sa doc ; firmware 4.15.330 non relu cette fois
+  (téléchargement Logitech bloqué ici, Mac hors ligne).
+- Encodage radio d'un geste vers le hub : INCONNU. `TOUCHES_HAL` (29 noms, alphabétique) n'a pas
+  les gestes. Un numéro de touche hors table est maintenant journalisé (« Touche n° … inconnue »).
+- Hub : rapport HID 3 souris (3 boutons, X, Y, molette), commun BLE / classique (bt_touches.h).
+  Déplacement de 250 ms au moins, accélération 4 → 24 px tous les 15 ms ; prolongé si redemandé.
+- BLE : `esp_bt_controller_mem_release(CLASSIC_BT)` avant NimBLE ; NimBLE sans client GATT, sans
+  BLE 5 ni services d'exemple, tampons réduits (MSYS_2 8, ACL 8, EVT 12).
+- Intégration : commandes souris ajoutées aux appareils Bluetooth existants (`completer_bt`),
+  gestes écrits dans la carte des activités créées dans HA, répétition des touches Bluetooth
+  maintenues (flèches, volume, souris).

@@ -110,6 +110,7 @@ def _clean(cfg: dict) -> dict:
             dev["icon"] = ic if isinstance(ic, str) and re.fullmatch(r"[a-z]{2,12}", ic) else ""
             dev["commands"] = [{"name": _txt(c.get("name")), "keycode": c.get("keycode", "")[:MAX_KEYCODE] if isinstance(c.get("keycode"), str) else ""}
                                for c in (d.get("commands") or [])[:MAX_COMMANDS] if isinstance(c, dict) and _txt(c.get("name"))]
+            lotmod.completer_bt(dev)
             dev["inputs"] = []
             for i in (d.get("inputs") or [])[:40]:
                 if isinstance(i, dict) and _txt(i.get("name")):

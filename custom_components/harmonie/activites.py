@@ -42,8 +42,19 @@ PAS_LUMINOSITE = 10      # « Luminosité + / - » : pas en %
 TOUCHES_LONGUES = frozenset({"Select", "Menu", "Home", "Play", "Pause"})
 # Touches répétées tant qu'elles restent enfoncées (voir gestes.py)
 TOUCHES_REPETEES = frozenset({"DirectionUp", "DirectionDown", "DirectionLeft", "DirectionRight",
-                              "VolumeUp", "VolumeDown", "ChannelUp", "ChannelDown"})
+                              "VolumeUp", "VolumeDown", "ChannelUp", "ChannelDown",
+                              "SwipeUp", "SwipeDown", "SwipeLeft", "SwipeRight"})
+# Touches du clavier / de la souris Bluetooth du hub répétées quand la touche reste enfoncée
+BT_REPETEES = frozenset({"haut", "bas", "gauche", "droite", "volume_plus", "volume_moins",
+                         "souris_haut", "souris_bas", "souris_gauche", "souris_droite",
+                         "molette_haut", "molette_bas", "page_haut", "page_bas"})
 RIEN = ("rien",)        # action « événement seulement » choisie dans le panneau
+
+
+def _touche_bt(appareil: dict, commande: str) -> str | None:
+    """Touche du clavier Bluetooth du hub derrière une commande d'appareil, sinon None."""
+    a = appel_service(appareil, commande)
+    return a[2].get("touche") if a and a[:2] == ("harmonie", "bt_touche") else None
 
 
 def _est_capteur(hass: HomeAssistant, entity_id: str, suffixe: str = SUFFIXE_CAPTEUR) -> bool:
@@ -348,6 +359,10 @@ class Activites:
         if physique and self._relaches_vus and m:
             # hub à jour : appui bref / long / multi-clic décidés ici (gestes.py)
             touche_nom = str(data["buttonKey"])
+            if isinstance(data["buttonKey"], int):
+                # numéro hors de TOUCHES_HAL (geste de l'écran tactile ?) : à identifier
+                _LOGGER.warning("Touche n° %s inconnue (%s, brut %s)", data["buttonKey"], cmd,
+                                infos.get("brut"))
             self._gestes.touche(touche_nom, m.group(1), self._plan_touche(touche_nom))
             return
         if appareil is None or commande is None:
@@ -497,7 +512,8 @@ class Activites:
             d, c = touches_activite(self._config(), act).get(touche_nom, (None, None))
             if d is not None:
                 court = ("panneau", d, c)
-        repeter = touche_nom in TOUCHES_REPETEES and long_ is None and court is not None and court[0] == "lot"
+        repeter = touche_nom in TOUCHES_REPETEES and long_ is None and court is not None and (
+            court[0] == "lot" or (court[0] == "panneau" and _touche_bt(court[1], court[2]) in BT_REPETEES))
         if conf.get("short"):
             court = self._action_panneau(conf["short"]) or court
         if conf.get("long"):

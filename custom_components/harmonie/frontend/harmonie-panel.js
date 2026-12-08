@@ -36,7 +36,9 @@ const TOUCHES = [["Select", "OK"], ["Menu", "Menu"], ["Home", "Accueil"], ["Exit
   ["VolumeUp", "Volume +"], ["VolumeDown", "Volume −"], ["VolumeMute", "Muet"], ["ChannelUp", "Chaîne +"], ["ChannelDown", "Chaîne −"],
   ["PrevChannel", "Chaîne précédente"], ["Play", "Lecture"], ["Pause", "Pause"], ["Stop", "Stop"], ["Rewind", "Retour rapide"],
   ["FastForward", "Avance rapide"], ["Record", "Enregistrer"], ["DVR", "DVR"], ["Favorites", "Favoris"],
-  ["Red", "Rouge"], ["Green", "Vert"], ["Yellow", "Jaune"], ["Blue", "Bleu"]];
+  ["Red", "Rouge"], ["Green", "Vert"], ["Yellow", "Jaune"], ["Blue", "Bleu"],
+  ["SwipeUp", "Geste ↑ (écran)"], ["SwipeDown", "Geste ↓ (écran)"], ["SwipeLeft", "Geste ← (écran)"],
+  ["SwipeRight", "Geste → (écran)"], ["Tap", "Toucher (écran)"]];
 const GESTES = [["short", "Appui bref"], ["long", "Appui long"], ["double", "Double clic"], ["triple", "Triple clic"]];
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -869,7 +871,8 @@ class HarmoniePanel extends HTMLElement {
       ["Menu", "menu"], ["Accueil", "accueil"], ["Lecture/Pause", "lecture_pause"], ["Stop", "stop"], ["Suivant", "suivant"],
       ["Précédent", "precedent"], ["Avance rapide", "avance"], ["Retour rapide", "recul"], ["Volume +", "volume_plus"],
       ["Volume -", "volume_moins"], ["Muet", "muet"], ["Plein écran", "plein_ecran"], ["Espace", "espace"], ["Page précédente", "page_haut"],
-      ["Page suivante", "page_bas"]];
+      ["Page suivante", "page_bas"], ["Souris ↑", "souris_haut"], ["Souris ↓", "souris_bas"], ["Souris ←", "souris_gauche"],
+      ["Souris →", "souris_droite"], ["Clic", "clic"], ["Clic droit", "clic_droit"], ["Molette ↑", "molette_haut"], ["Molette ↓", "molette_bas"]];
     const fermer = () => { this._adding = false; this._bt = null; this._render(); };
     const appairer = async () => {
       try {
@@ -887,7 +890,7 @@ class HarmoniePanel extends HTMLElement {
       this._adding = false; this._bt = null; this._save();
     };
     if (!capteur) return h("div", { class: "pick" }, h("p", { class: "warn" },
-      "Le Bluetooth du hub n'est pas activé. Dans le YAML ESPHome du hub, mettez « bluetooth: ble » (PC) ou « bluetooth: classique » (PC et PS4) sous harmonie_hub et ajoutez les actions bt_touche, bt_appairer et bt_oublier (voir esphome/harmonie-hub.yaml du dépôt), puis reflashez."),
+      "Le Bluetooth du hub n'est pas activé. Dans le YAML ESPHome du hub, mettez « bluetooth: ble » (PC, Mac : conseillé, moins de mémoire) ou « bluetooth: classique » (PS4) sous harmonie_hub et ajoutez les actions bt_touche, bt_appairer et bt_oublier (voir esphome/harmonie-hub.yaml du dépôt), puis reflashez."),
       h("button", { class: "danger", onclick: fermer }, "Annuler"));
     const conn = st[capteur].state === "on";
     const nom = h("input", { value: B.nom, "aria-label": "Nom de l'appareil" });
@@ -900,7 +903,7 @@ class HarmoniePanel extends HTMLElement {
       h("button", { onclick: appairer }, "Rendre le hub visible (2 min)"),
       B.msg ? h("p", { class: "mut", role: "status" }, B.msg) : null,
       h("p", { class: "mut" }, B.type === "ps4" ? "La PS4 demande « bluetooth: classique ». Le hub navigue dans les menus et pilote la vidéo ; la manette reste nécessaire pour allumer la console, et certaines applications ignorent le clavier."
-        : "Le hub se présente comme un clavier avec touches multimédia. Un seul appareil connecté à la fois."),
+        : "Le hub se présente comme un clavier avec touches multimédia et une souris : sur l'écran de gestes de la télécommande, un balayage déplace le pointeur et un toucher clique. Un seul appareil connecté à la fois."),
       h("div", { class: "wnav" }, h("button", { class: "danger", onclick: fermer }, "Annuler"),
         h("button", { class: "pri", onclick: ajouter }, "Ajouter")));
   }
