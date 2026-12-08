@@ -737,7 +737,7 @@ Changements, avec le Bluetooth seulement :
   n'ont que PowerOn / PowerToggle. Dans `ir.sequence_perso`, « Power » vaut maintenant
   « Allumer » quand l'appareil n'a pas de commande de ce nom.
 
-### v0.11.0 — souris, gestes, BLE allégé (2026-12-08)
+### v0.10.7 — souris (publiée d'abord sous 0.11.0), gestes, BLE allégé (2026-12-08)
 
 - Firmware de la télécommande (stock) : pas de trackpad libre. L'écran de gestes (poignée sous
   les touches d'écran) reconnaît balayage haut/bas/gauche/droite et toucher ; chaque geste est un
@@ -756,7 +756,7 @@ Changements, avec le Bluetooth seulement :
   gestes écrits dans la carte des activités créées dans HA, répétition des touches Bluetooth
   maintenues (flèches, volume, souris).
 
-### v0.12.0 — trackpad de la télécommande (firmware 4.15.330, dépôt Firmware_harmony)
+### v0.10.8 — trackpad (publiée d'abord sous 0.11.1 / 0.12.0) de la télécommande (firmware 4.15.330, dépôt Firmware_harmony)
 
 - `luadraws/hops/wii.lua` : écran trackpad. Rapports envoyés par `Hbus:command({command =
   "hot.1.bthid.report", binaryData = …})` (JSON hbus puis octets bruts), un à la fois (attend la
