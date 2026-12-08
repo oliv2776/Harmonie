@@ -466,7 +466,7 @@ void HarmonieHub::bt_trackpad(const std::string &appareils) {
   if (change) memcpy(g_bt_ids, ids, k + 1);
   portEXIT_CRITICAL(&g_bt_ids_mux);
   if (!change) return;
-  Preferences pr;
+  ::Preferences pr;            // celle d'Arduino (esphome::Preferences est une autre classe)
   pr.begin("harmonie", false);
   pr.putString("bt_trackpad", ids);
   pr.end();
