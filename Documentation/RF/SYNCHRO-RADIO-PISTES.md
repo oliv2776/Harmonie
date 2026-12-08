@@ -821,3 +821,15 @@ Changements, avec le Bluetooth seulement :
   - chaque requête JSON reçue (sauf `proxy.resource`), avec son début ;
   - chaque objet illisible (zlib) ;
   - chaque requête brute inconnue (1er octet > 5).
+
+### v0.10.12 — version du composant dans les logs du hub
+
+- Logs du 2026-12-08 à 22:06 : le hub redémarre après un OTA, mais avec un firmware « compiled on
+  2026-12-08 21:11:55 », donc antérieur à v0.10.10 (21:19) et à v0.10.11 (21:52). Les essais du
+  trackpad de 21:42 et 22:06 tournaient donc sans le journal des rapports : leur silence ne
+  prouve rien.
+- Pendant cet essai, seules des requêtes optimisées sont arrivées : `indexInMenu` 25 (touche d'écran
+  de l'activité), appui puis relâche, et le relâchement de Home. Aucune requête JSON.
+- `dump_config` affiche désormais « Hub Harmonie vX.Y.Z », lu dans le manifest au moment de la
+  compilation. La ligne est rejouée à chaque ouverture des logs : on voit tout de suite quel code
+  tourne.

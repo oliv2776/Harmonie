@@ -155,10 +155,23 @@ def _wifi_compatible_bluetooth(config):
 FINAL_VALIDATE_SCHEMA = _wifi_compatible_bluetooth
 
 
+def _version_harmonie():
+    """Version du depot (manifest de l'integration), affichee par le hub dans ses logs : on voit
+    ainsi quel code tourne vraiment apres un flash (la date de compilation d'ESPHome n'en dit rien)."""
+    import json
+    from pathlib import Path
+    try:
+        m = Path(__file__).resolve().parents[3] / "custom_components" / "harmonie" / "manifest.json"
+        return json.loads(m.read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError, IndexError):
+        return "inconnue"
+
+
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
 
+    cg.add_define("HARMONIE_VERSION", cg.RawExpression('"%s"' % _version_harmonie()))
     cg.add_define("HARMONIE_CE_PIN", config[CONF_CE_PIN])
     cg.add_define("HARMONIE_CSN_PIN", config[CONF_CSN_PIN])
     for cle, macro in ((CONF_ACCOUNT_ID, "HARMONIE_ACCOUNT_ID"), (CONF_REMOTE_ID, "HARMONIE_REMOTE_ID"),
