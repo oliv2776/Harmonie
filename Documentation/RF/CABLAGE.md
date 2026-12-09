@@ -10,7 +10,8 @@ Les broches sont celles de `esphome/harmonie-hub.yaml` (hub ESPHome) et du contr
 - ESP32 DevKit (ESP32-WROOM-32, carte `esp32dev`), alimenté par USB ;
 - module nRF24L01+ PA/LNA (antenne externe) + condensateur électrolytique 47–100 µF ;
 - LED infrarouge 940 nm, transistor NPN 2N2222 ou BC337, résistances 220 Ω et 33 Ω ;
-- facultatif, banc PlatformIO seulement : récepteur VS1838B.
+- facultatif : récepteur IR VS1838B (ou TSOP38238), pour apprendre les codes d'une ancienne
+  télécommande. Il sert aussi au banc PlatformIO.
 
 ## Tableau des connexions
 
@@ -27,13 +28,25 @@ Les broches sont celles de `esphome/harmonie-hub.yaml` (hub ESPHome) et du contr
 | MISO | GPIO19 | données depuis le module |
 | IRQ | *(non connecté)* | non utilisé par le firmware |
 
-### VS1838B (récepteur infrarouge, facultatif — banc PlatformIO seulement)
+### VS1838B (récepteur infrarouge, facultatif)
+
+Il sert à apprendre les codes d'une ancienne télécommande. Dans le panneau Harmonie :
+Appareils → Ajouter → « Apprendre un code ». Il faut aussi activer le bloc `apprentissage-ir`
+de `esphome/harmonie-hub.yaml` (voir [`esphome/README.md`](../../esphome/README.md)).
 
 | Broche | ESP32 | Remarque |
 |---|---|---|
-| OUT | GPIO27 | sortie démodulée |
+| OUT | GPIO27 | sortie démodulée, au repos à l'état haut |
 | GND | GND | |
-| VCC | 3V3 | vérifier le marquage : certains modules acceptent 5 V |
+| VCC | **3V3** | **pas 5 V** : la sortie monterait à 5 V et entrerait dans le GPIO27 |
+
+Brochage :
+- **composant seul** (3 pattes, bombé face à soi) : de gauche à droite, **OUT, GND, VCC** ;
+- **module sur petite carte** (KY-022 et semblables) : l'ordre varie, suivre le marquage
+  (S ou OUT = signal, « - » = GND).
+
+Le récepteur peut rester branché : le hub ne transmet ce qu'il capte que pendant un
+apprentissage. Le placer de façon à voir l'ancienne télécommande, et loin de la LED IR du hub.
 
 ### Émetteur infrarouge
 
@@ -55,7 +68,7 @@ directement sur un GPIO** : il ne peut pas fournir le courant nécessaire.
 - **Vérifier la sérigraphie** de la carte : les numéros de GPIO varient selon
   le modèle d'ESP32 (certaines cartes n'exposent pas les mêmes broches).
 - La broche **IRQ** du nRF24 n'est pas utilisée : inutile de la câbler.
-- Le hub ESPHome n'utilise pas de récepteur IR : il n'est câblé que sur le banc PlatformIO.
+- Le récepteur IR est facultatif : sans lui, tout fonctionne sauf l'apprentissage des codes.
 
 ## Mise en service
 
