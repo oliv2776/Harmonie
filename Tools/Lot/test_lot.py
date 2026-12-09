@@ -12,6 +12,8 @@ import sys
 import unittest
 
 ICI = os.path.dirname(os.path.abspath(__file__))
+import sys as _sys  # noqa: E402
+_sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "custom_components", "harmonie"))
 spec = importlib.util.spec_from_file_location(
     "lot", os.path.join(ICI, "..", "..", "custom_components", "harmonie", "lot.py"))
 lot = importlib.util.module_from_spec(spec)

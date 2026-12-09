@@ -395,6 +395,16 @@ class Tests(unittest.TestCase):
         cfg = harmonie._clean(lot.vers_config(l))
         self.assertEqual(lot.appliquer(l, cfg), l)
 
+    def test_signal_ir_garde_si_valide(self):
+        cfg = harmonie._clean({"devices": [{"id": "a", "name": "Ampli", "commands": [
+            {"name": "Power", "keycode": "", "ir": "irp:NEC1:4:-1:8"},
+            {"name": "Mute", "keycode": "", "ir": "irp:XMP:1:2:3"},
+            {"name": "Vol", "keycode": "", "ir": "0000 006D 0002 0000 0156 00AB 0015 0640"}]}], "activities": []})
+        cmds = cfg["devices"][0]["commands"]
+        self.assertEqual(cmds[0]["ir"], "irp:NEC1:4:-1:8")
+        self.assertNotIn("ir", cmds[1])
+        self.assertIn("ir", cmds[2])
+
     def test_appareil_sans_nom_conserve(self):
         cfg = harmonie._clean(lot.vers_config(exemple()))
         self.assertEqual([d["origin_id"] for d in cfg["devices"]], [84028673, 84028680])

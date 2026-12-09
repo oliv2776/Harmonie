@@ -21,7 +21,7 @@ from homeassistant.helpers.storage import Store
 
 _LOGGER = logging.getLogger(__name__)
 
-from . import hubpush, ir
+from . import apercu, archive_ir, hubpush, ir, irsig
 from .activites import Activites
 from . import lot as lotmod
 from .lot import REGLAGES_IGNORES
@@ -30,6 +30,8 @@ from .const import (DOMAIN, MAX_ACTIVITIES, MAX_DEVICES, MAX_TEXT, STORAGE_KEY,
 
 LOT_KEY = "harmonie.lot"
 IDS_KEY = "harmonie.ids"     # Id- des activités sur la télécommande → id du panneau
+PROTOS_KEY = "harmonie.protocoles"   # protocoles Logitech pris dans l'archive (absents du lot)
+SYNCHRO_KEY = "harmonie.synchro"     # résumé de la dernière synchro (aperçu des changements)
 MAX_WALLPAPERS = 6
 EMPTY = {"devices": [], "activities": [], "settings": {}, "wallpaper": None, "wallpapers": [], "favoris": [], "pending": False}
 
@@ -99,6 +101,15 @@ def _touches(v, ids: set) -> dict:
     return out
 
 
+def _commande(c: dict) -> dict:
+    out = {"name": _txt(c.get("name")),
+           "keycode": c.get("keycode", "")[:MAX_KEYCODE] if isinstance(c.get("keycode"), str) else ""}
+    sig = c.get("ir")
+    if isinstance(sig, str) and irsig.valide(sig.strip()):
+        out["ir"] = sig.strip()          # signal porté par la commande (base publique, code appris)
+    return out
+
+
 def _clean(cfg: dict) -> dict:
     """Ne garde que les champs connus, bornés : la configuration vient du navigateur."""
     devices = []
@@ -108,8 +119,8 @@ def _clean(cfg: dict) -> dict:
             dev["origin_id"] = _origin(d)
             ic = d.get("icon")
             dev["icon"] = ic if isinstance(ic, str) and re.fullmatch(r"[a-z]{2,12}", ic) else ""
-            dev["commands"] = [{"name": _txt(c.get("name")), "keycode": c.get("keycode", "")[:MAX_KEYCODE] if isinstance(c.get("keycode"), str) else ""}
-                               for c in (d.get("commands") or [])[:MAX_COMMANDS] if isinstance(c, dict) and _txt(c.get("name"))]
+            dev["commands"] = [_commande(c) for c in (d.get("commands") or [])[:MAX_COMMANDS]
+                               if isinstance(c, dict) and _txt(c.get("name"))]
             lotmod.completer_bt(dev)
             dev["inputs"] = []
             for i in (d.get("inputs") or [])[:40]:
@@ -337,6 +348,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             data["pending"] = ancien.get("pending", False)
         hass.data[DOMAIN]["data"] = data
         await hass.data[DOMAIN]["store"].async_save(data)
+        hass.async_create_task(_completer_protocoles())
         connection.send_result(msg["id"], {**data, "images_perso": lotmod.images_perso(data, hass.data[DOMAIN].get("lot")),
                                                  **lotmod.occupation(data, hass.data[DOMAIN].get("lot"))})
 
@@ -348,6 +360,44 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     state["a_servir"] = None
     ids_store = Store(hass, STORAGE_VERSION, IDS_KEY)
     state["ids"] = await ids_store.async_load() or {}
+    protos_store = Store(hass, STORAGE_VERSION, PROTOS_KEY)
+    state["protos_ext"] = await protos_store.async_load() or {}
+    synchro_store = Store(hass, STORAGE_VERSION, SYNCHRO_KEY)
+    state["synchro"] = await synchro_store.async_load() or {}
+
+    def _session():
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+        return async_get_clientsession(hass)
+
+    async def _completer_protocoles() -> None:
+        """Codes « G:… » d'appareils ajoutés depuis l'archive dont le protocole manque à la
+        ProtocolList du lot : définition reprise de l'archive, sinon ces touches restent muettes."""
+        if not state.get("lot"):
+            return
+        connus = set(ir.protocoles({**state["lot"], ir.PROTOCOLES_EXT: state["protos_ext"]}))
+        voulus = {ir.protocole_du_keycode(c.get("keycode")) for d in state["data"].get("devices") or []
+                  for c in d.get("commands") or [] if not c.get("ir")}
+        manquants = sorted(n for n in voulus - connus if n)
+        if not manquants:
+            return
+        ajoutes = 0
+        for nom in manquants[:20]:
+            try:
+                definition = await archive_ir.protocole(_session(), nom)
+            except Exception as err:  # noqa: BLE001 - archive injoignable : réessayé au prochain enregistrement
+                _LOGGER.warning("Protocole IR %s : archive injoignable (%s)", nom, err)
+                return
+            if definition is None:
+                _LOGGER.warning("Protocole IR %s absent de l'archive : touches muettes", nom)
+                continue
+            state["protos_ext"][nom] = definition
+            ajoutes += 1
+        if ajoutes:
+            state["protos_version"] = state.get("protos_version", 0) + 1
+            await protos_store.async_save(state["protos_ext"])
+            _LOGGER.info("Protocoles IR repris de l'archive : %s", ", ".join(manquants))
+
+    hass.async_create_task(_completer_protocoles())
 
     def _ids() -> dict:
         """Correspondance envoyée à la télécommande à la dernière synchro ; à défaut, celle
@@ -382,9 +432,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         """Lot tel qu'envoyé à la télécommande (rôles, codes IR), recalculé si la config change."""
         if not state.get("lot"):
             return None
-        cle = (id(state["lot"]), id(state["data"]))
+        cle = (id(state["lot"]), id(state["data"]), state.get("protos_version", 0))
         if state.get("lot_applique_cle") != cle:
-            state["lot_applique"] = lotmod.appliquer(state["lot"], state["data"], {})
+            applique = lotmod.appliquer(state["lot"], state["data"], {})
+            if state["protos_ext"]:
+                applique[ir.PROTOCOLES_EXT] = state["protos_ext"]
+            state["lot_applique"] = applique
             state["lot_applique_cle"] = cle
         return state["lot_applique"]
 
@@ -419,6 +472,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         state["lot"] = lot
         state["ids"] = {}               # nouveau lot : les Id- de ses activités font foi
         await ids_store.async_save({})
+        # la télécommande a reçu ce lot : il devient la référence de l'aperçu
+        state["synchro"] = {"resume": apercu.resume(_clean(lotmod.vers_config(lot))),
+                            "etags": {r["uri"]: r["etag"] for r in lotmod.a_servir(lot, lot)}, "date": None}
+        await synchro_store.async_save(state["synchro"])
+        hass.async_create_task(_completer_protocoles())
         await lot_store.async_save(lot)
         state["a_servir"] = None
         data = _clean(lotmod.vers_config(lot))
@@ -465,6 +523,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         appels = await _pousser(node)
         state["ids"] = ids
         await ids_store.async_save(ids)
+        from datetime import datetime, timezone
+        state["synchro"] = {"resume": apercu.resume(state["data"]),
+                            "etags": {r["uri"]: r["etag"] for r in state["a_servir"]},
+                            "date": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        await synchro_store.async_save(state["synchro"])
         data = dict(state["data"])
         data["pending"] = False
         state["data"] = data
@@ -596,6 +659,124 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vol.Optional("secondes"): vol.All(int, vol.Range(min=10, max=600))}))
     hass.services.async_register(DOMAIN, "bt_oublier", _service_bt_oublier, schema=vol.Schema({}))
 
+    # ----- Codes IR hors archive Logitech : fichiers Flipper / irdb, apprentissage, essai
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/ir_convertir",
+                                      vol.Required("format"): vol.In(["flipper", "irdb"]),
+                                      vol.Required("texte"): vol.All(str, vol.Length(max=400_000))})
+    @callback
+    def ws_ir_convertir(hass, connection, msg):
+        """Fichier .ir (Flipper Zero) ou CSV (irdb) lu par le navigateur → commandes."""
+        lire = irsig.flipper_lire if msg["format"] == "flipper" else irsig.irdb_lire
+        cmds = lire(msg["texte"])[:MAX_COMMANDS]
+        connection.send_result(msg["id"], {"commandes": [c for c in cmds if "ir" in c],
+                                           "ignorees": [c for c in cmds if "ir" not in c]})
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/ir_essayer",
+                                      vol.Required("ir"): vol.All(str, vol.Length(min=4, max=MAX_KEYCODE))})
+    @websocket_api.async_response
+    async def ws_ir_essayer(hass, connection, msg):
+        """Émet un signal par le hub, pour vérifier un code avant de l'enregistrer."""
+        try:
+            await _emettre_ir(*irsig.vers_durees(msg["ir"]))
+        except Exception as err:  # noqa: BLE001 - renvoyé tel quel à l'interface
+            connection.send_error(msg["id"], "ir_failed", str(err))
+            return
+        connection.send_result(msg["id"], {})
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/ir_apprendre",
+                                      vol.Optional("secondes", default=15): vol.All(int, vol.Range(min=3, max=60))})
+    @websocket_api.async_response
+    async def ws_ir_apprendre(hass, connection, msg):
+        """Le hub écoute son récepteur IR ; on garde ce qu'il capte pendant 0,4 s après le 1er
+        signal (trames répétées d'un même appui), puis on le reconnaît."""
+        import asyncio
+        noms = [n for n in hass.services.async_services().get("esphome", {}) if n.endswith("_ir_apprendre")]
+        if not noms:
+            connection.send_error(msg["id"], "no_receiver",
+                                  "récepteur IR absent du hub : voir « Apprentissage IR » dans harmonie-hub.yaml")
+            return
+        recu: list[list[int]] = []
+        premier = asyncio.Event()
+
+        @callback
+        def _capte(event):
+            try:
+                vals = [int(x) for x in str(event.data.get("durees", "")).split(",") if x.strip()]
+            except ValueError:
+                return
+            if len(vals) >= 6:
+                recu.append(vals)
+                premier.set()
+        fin = hass.bus.async_listen("esphome.harmonie_ir_appris", _capte)
+        try:
+            await hass.services.async_call("esphome", noms[0], {"secondes": msg["secondes"]}, blocking=True)
+            try:
+                await asyncio.wait_for(premier.wait(), msg["secondes"] + 2)
+            except asyncio.TimeoutError:
+                connection.send_error(msg["id"], "timeout", "aucun signal IR reçu : vise le récepteur du hub")
+                return
+            await asyncio.sleep(0.4)
+        finally:
+            fin()
+        imp: list[int] = []
+        for r in recu:
+            if imp and imp[-1] > 0:
+                imp.append(-20000)
+            imp += r
+        if imp and imp[-1] > 0:
+            imp.append(-20000)
+        try:
+            signal = irsig.signal_appris(imp)
+        except irsig.SignalInconnu as err:
+            connection.send_error(msg["id"], "unreadable", str(err))
+            return
+        reco = irsig.reconnaitre(imp)
+        connection.send_result(msg["id"], {"ir": signal, "reconnu": reco, "cle": irsig.empreinte_signal(signal),
+                                           "impulsions": len(imp), "trames": len(irsig.trames(imp))})
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/ir_suggestions",
+                                      vol.Required("signaux"): vol.All([str], vol.Length(max=60)),
+                                      vol.Optional("nom", default=""): vol.All(str, vol.Length(max=80))})
+    @websocket_api.async_response
+    async def ws_ir_suggestions(hass, connection, msg):
+        """Codes appris → modèles de l'archive qui les envoient (index d'Afterglow)."""
+        cles = [k for k in (irsig.empreinte_signal(x) for x in msg["signaux"]) if k]
+        try:
+            res = await archive_ir.suggestions(_session(), cles, msg["nom"])
+        except Exception as err:  # noqa: BLE001 - archive injoignable
+            connection.send_error(msg["id"], "archive_failed", str(err))
+            return
+        # nom de commande probable pour chaque signal
+        par_cle = res.get("noms", {})
+        res["noms"] = {x: par_cle.get(irsig.empreinte_signal(x) or "") for x in msg["signaux"]}
+        connection.send_result(msg["id"], res)
+
+    # ----- Aperçu de la synchronisation
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "harmonie/apercu_synchro"})
+    @callback
+    def ws_apercu_synchro(hass, connection, msg):
+        if not state.get("lot"):
+            connection.send_error(msg["id"], "no_lot", "importez d'abord un lot (onglet Lot)")
+            return
+        ref = state.get("synchro") or {}
+        if not ref.get("resume"):
+            # pas encore de synchro depuis la mise à jour : référence = le lot importé
+            ref = {"resume": apercu.resume(_clean(lotmod.vers_config(state["lot"]))),
+                   "etags": {r["uri"]: r["etag"] for r in lotmod.a_servir(state["lot"], state["lot"])}, "date": None}
+        nouveau = lotmod.appliquer(state["lot"], state["data"], {})
+        etags = {r["uri"]: r["etag"] for r in lotmod.a_servir(nouveau, state["lot"])}
+        connection.send_result(msg["id"], {
+            "changements": apercu.differences(ref.get("resume"), apercu.resume(state["data"])),
+            "ressources": apercu.ressources(ref.get("etags"), etags),
+            "derniere": ref.get("date")})
+
+    for commande in (ws_ir_convertir, ws_ir_essayer, ws_ir_apprendre, ws_ir_suggestions, ws_apercu_synchro):
+        websocket_api.async_register_command(hass, commande)
     websocket_api.async_register_command(hass, ws_pousser)
     websocket_api.async_register_command(hass, ws_synchroniser)
     websocket_api.async_register_command(hass, ws_synchro_telecommande)

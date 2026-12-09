@@ -70,6 +70,56 @@ api:
       variables: {appareils: string}
       then:
         - lambda: 'id(hub)->bt_trackpad(appareils);'
+    # Apprentissage IR (panneau Harmonie > Ajouter un appareil > Apprendre) : le hub ecoute son
+    # recepteur IR pendant « secondes ». Sans recepteur (bloc remote_receiver plus bas), rien n'arrive.
+    - action: ir_apprendre
+      variables: {secondes: int}
+      then:
+        - script.execute: {id: ir_ecoute, secondes: !lambda 'return secondes;'}
+
+globals:
+  - id: ir_apprentissage
+    type: bool
+    initial_value: 'false'
+
+script:
+  - id: ir_ecoute
+    mode: restart
+    parameters: {secondes: int}
+    then:
+      - globals.set: {id: ir_apprentissage, value: 'true'}
+      - delay: !lambda 'return secondes * 1000;'
+      - globals.set: {id: ir_apprentissage, value: 'false'}
+
+# --- Apprentissage IR (facultatif) ----------------------------------------------------------
+# Recepteur IR 38 kHz a 3 pattes (TSOP38238, VS1838B...) : VCC sur 3,3 V, GND, sortie sur GPIO27.
+# Decommenter le bloc ci-dessous (enlever « # » au debut de chaque ligne jusqu'a « fin »).
+# Home Assistant recoit chaque code capte pendant l'apprentissage, le reconnait (NEC, Sony,
+# RC5, RC6...) et cherche le modele de l'appareil dans l'archive des codes Harmony.
+# apprentissage-ir-debut
+# remote_receiver:
+#   id: ir_rx
+#   pin:
+#     number: GPIO27
+#     inverted: true
+#     mode: {input: true, pullup: true}
+#   idle: 15ms
+#   tolerance: 25%
+#   buffer_size: 2kb
+#   on_raw:
+#     then:
+#       - if:
+#           condition:
+#             lambda: 'return id(ir_apprentissage);'
+#           then:
+#             - homeassistant.event:
+#                 event: esphome.harmonie_ir_appris
+#                 data:
+#                   durees: !lambda |-
+#                     std::string s;
+#                     for (auto v : x) { if (!s.empty()) s += ','; s += std::to_string(v); }
+#                     return s;
+# apprentissage-ir-fin
 # Heure et fuseau fournis par Home Assistant : le hub les transmet a la telecommande
 # (harmony.engine?getTime), qui regle ainsi son horloge.
 time:

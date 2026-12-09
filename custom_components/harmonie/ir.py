@@ -18,6 +18,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+try:
+    from . import irsig
+except ImportError:          # module chargé seul (Tools/Lot)
+    import irsig
+
 MAX_DUREES = 320          # au-delà, le hub refuse
 _KEYCODE = re.compile(r"^G:(?P<proto>[^:]+):(?P<groupes>(?:\([^()]*\))+):(?P<n>\d+)$")
 
@@ -29,15 +34,30 @@ def _ressource(lot: dict, nom: str) -> dict | None:
     return None
 
 
+# Clés ajoutées au lot appliqué par Home Assistant, jamais servies à la télécommande (a_servir ne
+# lit que lot["responses"]) : signaux des commandes « ir » et protocoles pris dans l'archive.
+SIGNAUX = "_signaux"
+PROTOCOLES_EXT = "_protocoles_ext"
+
+
 def protocoles(lot: dict) -> dict[str, dict]:
-    """Nom de segment (« Sony 12 Bit », « Toshiba 32 Bit KeyCodeRepeat »…) → (protocole, segment, type)."""
+    """Nom de segment (« Sony 12 Bit », « Toshiba 32 Bit KeyCodeRepeat »…) → (protocole, segment, type).
+    Aussi : « S:… » → signal d'une commande qui porte le sien (champ « ir » du panneau)."""
     out: dict[str, Any] = {}
-    for p in (_ressource(lot, "/ProtocolList") or {}).get("Protocols", []):
+    ext = list(((lot or {}).get(PROTOCOLES_EXT) or {}).values())
+    for p in ext + (_ressource(lot, "/ProtocolList") or {}).get("Protocols", []):
         for s in p.get("IRSegments") or []:
             out[s.get("Name")] = (p, s, "ir")
         for s in p.get("CodeSegments") or []:
             out[s.get("Name")] = (p, s, "code")
+    for k, v in ((lot or {}).get(SIGNAUX) or {}).items():
+        out[k] = v
     return out
+
+
+def protocole_du_keycode(keycode: str) -> str | None:
+    m = _KEYCODE.match(keycode or "")
+    return m["proto"] if m else None
 
 
 def _atomes(liste) -> list[tuple[bool, int]]:
@@ -66,6 +86,12 @@ def _trame(segment: dict, valeur: int | None, padded: bool) -> list[tuple[bool, 
 
 def encoder(keycode: str, protos: dict) -> tuple[int, list[int]] | None:
     """KeyCode → (kHz, durées marque/silence en µs, en commençant par une marque). None si inconnu."""
+    if isinstance(keycode, str) and keycode.startswith("S:"):
+        ir = protos.get(keycode)
+        try:
+            return irsig.vers_durees(ir) if isinstance(ir, str) else None
+        except irsig.SignalInconnu:
+            return None
     m = _KEYCODE.match(keycode or "")
     if not m:
         return None
@@ -126,7 +152,7 @@ def appareils_ir(lot: dict) -> dict[int, dict]:
     for d in (_ressource(lot, "/DeviceList") or {}).get("DevicesWithFeatures", []):
         dev = d.get("Device") or {}
         cmds = {c.get("Name"): c.get("KeyCode") for c in d.get("Commands") or []
-                if isinstance(c.get("KeyCode"), str) and c["KeyCode"].startswith("G:")}
+                if isinstance(c.get("KeyCode"), str) and c["KeyCode"].startswith(("G:", "S:"))}
         if not cmds:
             continue                          # appareil Home Assistant (KeyCode « ha: »)
         feats = d.get("DeviceFeatures") or []

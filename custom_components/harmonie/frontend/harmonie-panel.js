@@ -41,6 +41,20 @@ const TOUCHES = [["Select", "OK"], ["Menu", "Menu"], ["Home", "Accueil"], ["Exit
   ["SwipeRight", "Geste → (écran)"], ["Tap", "Toucher (écran)"]];
 const GESTES = [["short", "Appui bref"], ["long", "Appui long"], ["double", "Double clic"], ["triple", "Triple clic"]];
 const uid = () => Math.random().toString(36).slice(2, 10);
+// Signal porté par une commande (champ « ir ») : « irp:NEC1:4:-1:8 » ou code Pronto.
+function irLabel(ir) {
+  const m = /^irp:([^:]+):(-?\d+):(-?\d+):(-?\d+)$/.exec(ir || "");
+  if (m) return m[1] + " " + m[2] + (m[3] !== "-1" ? "." + m[3] : "") + " / " + m[4];
+  return ir ? "code brut" : "sans code";
+}
+// Alimentation devinée d'après les noms des commandes (PowerOn/PowerOff, sinon une bascule).
+function devinerAlim(cmds) {
+  const n = cmds.map(c => c.name), f = re => n.find(x => re.test(x.replace(/[\s_-]/g, "")));
+  const on = f(/^(power)?on$/i), off = f(/^(power)?off$/i), tg = f(/^power(toggle)?$/i);
+  if (on && off) return { type: "discrete", on: [on], off: [off], toggle: [] };
+  if (tg) return { type: "toggle", on: [], off: [], toggle: [tg] };
+  return { type: "", on: [], off: [], toggle: [] };
+}
 
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -176,6 +190,29 @@ class HarmoniePanel extends HTMLElement {
     } catch (e) { this._err = "Chargement impossible : " + (e.message || e.code || e); }
     this._syncing = false; this._render();
   }
+  async _apercuSynchro() {
+    this._err = "";
+    try { this._preview = await this._hass.callWS({ type: "harmonie/apercu_synchro" }); }
+    catch (e) { this._preview = null; this._err = "Aperçu impossible : " + (e.message || e.code || e); }
+    this._render();
+  }
+  _previewDialog() {
+    const P = this._preview, close = () => { this._preview = null; this._render(); };
+    const ch = P.changements || [], res = P.ressources || [];
+    const quand = P.derniere ? "depuis la synchro du " + new Date(P.derniere).toLocaleString("fr-FR") : "depuis le lot importé";
+    return this._modal("Avant de charger dans le hub", close, h("div", { class: "mbody mb" },
+      h("p", { class: "mut" }, "Changements " + quand + " :"),
+      ch.length ? h("ul", {}, ...ch.map(t => h("li", {}, t))) : h("p", {}, "Aucun changement de configuration."),
+      h("p", { class: "mut" }, res.length ? "La télécommande téléchargera : " + res.map(r => r.nom + " (" + r.etat + ")").join(", ") + "."
+        : "Aucune ressource ne change : la télécommande n'aura rien à télécharger.")),
+      h("div", { class: "wnav" }, h("span", { class: "grow" }), h("button", { class: "danger", onclick: close }, "Annuler"),
+        h("button", { class: "pri", onclick: () => { this._preview = null; this._synchroniser(); } }, "Charger dans le hub")));
+  }
+  async _essayerIr(ir) {
+    try { await this._hass.callWS({ type: "harmonie/ir_essayer", ir }); this._syncMsg = "Code émis par le hub."; }
+    catch (e) { this._err = "Émission impossible : " + (e.message || e.code || e); }
+    this._render();
+  }
   async _synchroTelecommande() {
     this._remoteSync = true; this._err = ""; this._syncMsg = ""; this._render();
     try {
@@ -225,12 +262,13 @@ class HarmoniePanel extends HTMLElement {
           onclick: () => this._modeAppairage() }, "Mode appairage"),
         h("button", { class: "sec", disabled: this._local || this._syncing,
           title: "Génère la configuration et la charge dans le hub (la télécommande n'est pas modifiée)",
-          onclick: () => this._synchroniser() }, this._syncing ? "Chargement…" : "Charger dans le hub"),
+          onclick: () => this._apercuSynchro() }, this._syncing ? "Chargement…" : "Charger dans le hub"),
         h("button", { class: "pri", disabled: this._local || this._syncing || this._remoteSync,
           title: "La télécommande se synchronise : elle récupère ce que le hub sert et l'enregistre",
           onclick: () => this._synchroTelecommande() }, this._remoteSync ? "Demande…" : "Synchroniser")));
     root.append(head, tabs);
     if (this._err) root.append(h("p", { class: "err", role: "alert" }, this._err));
+    if (this._preview) root.append(this._previewDialog());
     root.append({ activites: () => this._activities(), favoris: () => this._favTab(), appareils: () => this._devices(), boutons: () => this._buttons(),
       reglages: () => this._settings(), fond: () => this._wallpaper(), lot: () => this._lot() }[this._tab]());
   }
@@ -791,9 +829,28 @@ class HarmoniePanel extends HTMLElement {
     parts.push(h("ol", {}, ...d.commands.map((c, i) => {
       const n = h("input", { value: c.name, maxlength: 80, "aria-label": "Nom de la commande" });
       n.addEventListener("change", () => rename(c, n.value));
-      return h("li", {}, n, h("small", { class: "kc" }, c.keycode || "sans code"),
+      return h("li", {}, n, h("small", { class: "kc", title: c.ir || c.keycode || "" }, c.ir ? irLabel(c.ir) : (c.keycode || "sans code")),
+        c.ir ? h("button", { class: "sec", title: "Émettre ce code par le hub", onclick: () => this._essayerIr(c.ir) }, "Essayer") : null,
         h("button", { class: "x", "aria-label": "Supprimer la commande", onclick: () => { d.commands.splice(i, 1); save(); } }, "✕"));
     })));
+    if (!isHa) {
+      const E = this._apEd = this._apEd && this._apEd.dev === d.id ? this._apEd : { dev: d.id, nom: "", busy: false, msg: "" };
+      const ln = h("input", { value: E.nom, placeholder: "Nom de la commande à apprendre", "aria-label": "Nom de la commande à apprendre", maxlength: 80 });
+      ln.addEventListener("input", () => { E.nom = ln.value; });
+      parts.push(h("div", { class: "inl" }, ln, h("button", { class: "sec", disabled: E.busy, title: "Le hub écoute son récepteur IR 15 s : appuie sur la touche de l'ancienne télécommande",
+        onclick: async () => {
+          if (!E.nom.trim()) { E.msg = "Donne d'abord un nom à la commande."; this._render(); return; }
+          E.busy = true; E.msg = "Vise le récepteur du hub et appuie sur la touche…"; this._render();
+          try {
+            const r = await this._hass.callWS({ type: "harmonie/ir_apprendre", secondes: 15 });
+            const ex = d.commands.find(c => c.name === E.nom.trim());
+            if (ex) { ex.ir = r.ir; } else d.commands.push({ name: E.nom.trim(), keycode: "", ir: r.ir });
+            E.msg = "Appris : " + irLabel(r.ir); E.nom = ""; save();
+          } catch (e) { E.msg = "Apprentissage impossible : " + (e.message || e.code || e); }
+          E.busy = false; this._render();
+        } }, E.busy ? "Écoute…" : "Apprendre")));
+      if (E.msg) parts.push(h("small", { class: "mut", role: "status" }, E.msg));
+    }
     const an = h("input", { placeholder: "Nouvelle commande", "aria-label": "Nom de la nouvelle commande", maxlength: 80 });
     const ak = h("input", { placeholder: "Code (facultatif)", "aria-label": "Code de la nouvelle commande", maxlength: 160 });
     parts.push(h("div", { class: "inl" }, an, ak, h("button", { class: "sec", onclick: () => { if (an.value.trim()) { d.commands.push({ name: an.value.trim(), keycode: ak.value.trim() }); save(); } } }, "Ajouter")));
@@ -909,15 +966,152 @@ class HarmoniePanel extends HTMLElement {
   }
   // Fenêtre modale : fond assombri, Échap ou clic à côté pour fermer.
   _addDialog() {
-    const close = () => { this._adding = false; this._ar = null; this._haf = null; this._render(); };
+    const close = () => { this._adding = false; this._ar = null; this._haf = null; this._pb = null; this._ap = null; this._render(); };
     const tab = (k, l) => h("button", { class: "chip" + (this._addTab === k ? " on" : ""), onclick: () => { this._addTab = k; this._render(); } }, l);
-    const body = this._addTab === "ha" ? this._addHaDevice() : this._addTab === "bt" ? this._addBtDevice() : this._addDevice();
+    const body = this._addTab === "ha" ? this._addHaDevice() : this._addTab === "bt" ? this._addBtDevice()
+      : this._addTab === "pub" ? this._addPublic() : this._addTab === "app" ? this._addLearn() : this._addDevice();
     const dlg = h("div", { class: "dlg", role: "dialog", "aria-modal": "true", "aria-label": "Ajouter un appareil" },
       h("div", { class: "dhd" }, h("h2", {}, "Ajouter un appareil"), h("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕")),
-      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("ha", "Home Assistant (lumières, prises…)"), tab("bt", "Bluetooth (PC, Mac, PS4)")), body);
+      h("div", { class: "chips" }, tab("ir", "Télé, hi-fi, lecteurs…"), tab("pub", "Autres bases (Flipper, irdb)"), tab("app", "Apprendre un code"),
+        tab("ha", "Home Assistant (lumières, prises…)"), tab("bt", "Bluetooth (PC, Mac, PS4)")), body);
     const ovl = h("div", { class: "ovl", onclick: e => { if (e.target === ovl) close(); } }, dlg);
     this._installEsc();
     return ovl;
+  }
+  // Bases publiques : Flipper-IRDB (fichiers .ir par modèle) et irdb (protocole + valeurs).
+  // Le navigateur lit les fichiers ; Home Assistant les convertit (irsig.py).
+  _addPublic() {
+    const P = this._pb = this._pb || { src: "flipper", q: "", lists: {}, busy: "", err: "", pick: null };
+    const render = () => this._render();
+    const run = async (msg, fn) => { P.busy = msg; P.err = ""; render(); try { await fn(); } catch (e) { P.err = (e.message || e.code || e) + ""; } P.busy = ""; render(); };
+    const SRC = {
+      flipper: { nom: "Flipper-IRDB", aide: "Appareils nommés par modèle (Catégorie / Marque / Modèle).",
+        liste: async () => { const r = await fetch("https://api.github.com/repos/Lucaslhm/Flipper-IRDB/git/trees/main?recursive=1"); if (!r.ok) throw new Error("Flipper-IRDB " + r.status);
+          return (await r.json()).tree.filter(x => x.type === "blob" && x.path.endsWith(".ir")).map(x => x.path); },
+        url: p => "https://raw.githubusercontent.com/Lucaslhm/Flipper-IRDB/main/" + p.split("/").map(encodeURIComponent).join("/") },
+      irdb: { nom: "irdb", aide: "Jeux de codes par fabricant et type (protocole, device, subdevice).",
+        liste: async () => { const r = await fetch("https://cdn.jsdelivr.net/gh/probonopd/irdb@master/codes/index"); if (!r.ok) throw new Error("irdb " + r.status);
+          return (await r.text()).split("\n").map(x => x.trim()).filter(x => x.endsWith(".csv")); },
+        url: p => "https://cdn.jsdelivr.net/gh/probonopd/irdb@master/codes/" + p.split("/").map(encodeURIComponent).join("/") },
+    };
+    const S = SRC[P.src];
+    if (!P.lists[P.src] && !P.busy && !P.err) run("Chargement de " + S.nom + "…", async () => { P.lists[P.src] = await S.liste(); });
+    const norm = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const choisir = path => run("Lecture du fichier…", async () => {
+      const r = await fetch(S.url(path)); if (!r.ok) throw new Error("fichier " + r.status);
+      const conv = await this._hass.callWS({ type: "harmonie/ir_convertir", format: P.src, texte: await r.text() });
+      const seg = path.replace(/\.(ir|csv)$/, "").split("/");
+      const maker = P.src === "flipper" ? (seg[1] || "") : (seg[0] || "");
+      const model = P.src === "flipper" ? seg.slice(2).join(" ") : seg.slice(1).join(" ");
+      P.pick = { path, maker, model, name: (maker + " " + model).trim().slice(0, 80), commands: conv.commandes, ignorees: conv.ignorees };
+    });
+    const q = h("input", { value: P.q, placeholder: "Marque et modèle (ex. Samsung UE40, Yamaha RX)", "aria-label": "Rechercher dans " + S.nom });
+    const box = h("div", { class: "pl" }), foot = h("small", { class: "mut" });
+    const fill = () => {
+      const w = norm(P.q).split(/\s+/).filter(Boolean), all = P.lists[P.src] || [];
+      const rows = w.length ? all.filter(p => w.every(x => norm(p).includes(x))) : [];
+      box.replaceChildren(...rows.slice(0, 200).map(p => h("button", { class: "pi" + (P.pick && P.pick.path === p ? " sel" : ""), onclick: () => choisir(p) },
+        h("span", {}, p.replace(/\.(ir|csv)$/, "").split("/").join(" · ")))));
+      foot.textContent = !all.length ? "" : !w.length ? all.length + " fichiers : tape une marque ou un modèle" : rows.length + " résultat(s)" + (rows.length > 200 ? " : 200 affichés" : "");
+    };
+    q.addEventListener("input", () => { P.q = q.value; fill(); });
+    fill();
+    const k = P.pick;
+    let detail = h("p", { class: "mut pad" }, "Choisis un fichier dans la liste.");
+    if (k) {
+      const nm = h("input", { value: k.name, maxlength: 80, "aria-label": "Nom de l'appareil" });
+      nm.addEventListener("input", () => { k.name = nm.value; });
+      detail = h("div", { class: "pcol" }, h("small", { class: "ct" }, "Appareil"), nm,
+        h("small", { class: "mut" }, k.commands.length + " commande(s) utilisable(s)" + (k.ignorees.length ? ", " + k.ignorees.length + " ignorée(s) (protocole non pris en charge)" : "")),
+        h("div", { class: "pl" }, ...k.commands.map(c => h("div", { class: "inl" }, h("span", { class: "grow" }, c.name), h("small", { class: "kc" }, irLabel(c.ir)),
+          h("button", { class: "sec", onclick: () => this._essayerIr(c.ir) }, "Essayer")))));
+    }
+    const ajouter = () => {
+      const cmds = k.commands.map(c => ({ name: c.name, keycode: "", ir: c.ir }));
+      this._cfg.devices.push({ id: uid(), name: k.name.trim() || k.model, maker: k.maker, model: k.model, type: "", ha_entity: "", commands: cmds, inputs: [], power: devinerAlim(cmds) });
+      this._pb = null; this._adding = false; this._save();
+    };
+    return h("div", { class: "pick" },
+      h("div", { class: "chips" }, ...Object.entries(SRC).map(([key, v]) => h("button", { class: "chip" + (P.src === key ? " on" : ""), onclick: () => { P.src = key; P.pick = null; P.err = ""; render(); } }, v.nom))),
+      h("small", { class: "mut" }, S.aide + " Les codes y sont moins sûrs que dans l'archive Harmony : essaie-les avant d'ajouter."),
+      P.busy ? h("p", { class: "mut" }, P.busy) : null,
+      P.err ? h("p", { class: "err", role: "alert" }, P.err, " ", h("button", { class: "sec", onclick: () => { P.err = ""; render(); } }, "Réessayer")) : null,
+      h("div", { class: "pick3 pick2" }, h("div", { class: "pcol" }, h("small", { class: "ct" }, "Fichier"), q, box, foot), detail),
+      h("div", { class: "wnav" }, h("span", { class: "grow" }), h("button", { class: "danger", onclick: () => { this._pb = null; this._adding = false; render(); } }, "Annuler"),
+        h("button", { class: "pri", disabled: !(k && k.commands.length), onclick: ajouter }, "Ajouter l'appareil")));
+  }
+  // Apprentissage : le hub capte les codes d'une ancienne télécommande (récepteur IR sur l'ESP),
+  // Home Assistant les reconnaît et cherche le modèle dans l'archive des codes Harmony.
+  _addLearn() {
+    const A = this._ap = this._ap || { name: "", cur: "", cmds: [], busy: false, msg: "", sugg: null, noms: {} };
+    const render = () => this._render();
+    const suggestions = async () => {
+      try {
+        const r = await this._hass.callWS({ type: "harmonie/ir_suggestions", signaux: A.cmds.map(c => c.ir), nom: A.name });
+        A.sugg = r.modeles || []; A.noms = r.noms || {};
+      } catch (e) { A.sugg = []; A.msg = "Recherche du modèle impossible : " + (e.message || e.code || e); }
+      render();
+    };
+    const apprendre = async () => {
+      A.busy = true; A.msg = "Vise le récepteur du hub et appuie sur la touche de l'ancienne télécommande…"; render();
+      try {
+        const r = await this._hass.callWS({ type: "harmonie/ir_apprendre", secondes: 15 });
+        A.cmds.push({ name: A.cur.trim() || "Commande " + (A.cmds.length + 1), ir: r.ir });
+        A.msg = r.reconnu ? "Reconnu : " + r.reconnu.protocole + " (appareil " + r.reconnu.D + ", commande " + r.reconnu.F + ")." : "Code enregistré tel quel (protocole non reconnu).";
+        A.cur = ""; A.busy = false; render(); await suggestions(); return;
+      } catch (e) { A.msg = "Apprentissage impossible : " + (e.message || e.code || e); }
+      A.busy = false; render();
+    };
+    const utiliserModele = async m => {
+      A.busy = true; A.msg = "Chargement de " + m.maker + " " + m.model + "…"; render();
+      try {
+        const makers = await this._arch("index.json"), mk = makers.find(x => x.n === m.maker);
+        if (!mk) throw new Error("fabricant absent de l'archive");
+        const models = await this._arch("devices/" + mk.s + "/index.json"), mm = models.find(x => x.id === m.id);
+        if (!mm) throw new Error("modèle absent de l'archive");
+        const dv = await this._arch("devices/" + mk.s + "/" + mm.f), cs = dv.codeset ? await this._arch(dv.codeset) : { commands: [] };
+        const cmds = (cs.commands || []).map(c => ({ name: c.name, keycode: c.keycode }));
+        // les codes appris absents du modèle sont gardés
+        A.cmds.filter(c => !cmds.some(x => x.name === c.name)).forEach(c => cmds.push({ name: c.name, keycode: "", ir: c.ir }));
+        this._cfg.devices.push({ id: uid(), name: A.name.trim() || (m.maker + " " + (dv.model || m.model)).trim(), maker: m.maker, model: (dv.model || m.model).trim(),
+          type: String(dv.deviceType || ""), ha_entity: "", commands: cmds, power: dv.power || {},
+          inputs: ((dv.inputs || {}).list || []).map(i => ({ name: i.name, commands: (i.commands || []).map(x => typeof x === "string" ? x : (x && x.delayMs != null ? x.delayMs : null)).filter(x => x != null) })) });
+        this._ap = null; this._adding = false; this._save(); return;
+      } catch (e) { A.msg = "Modèle introuvable : " + (e.message || e); }
+      A.busy = false; render();
+    };
+    const nm = h("input", { value: A.name, placeholder: "Nom de l'appareil (ex. Ampli Yamaha)", maxlength: 80, "aria-label": "Nom de l'appareil" });
+    nm.addEventListener("input", () => { A.name = nm.value; });
+    const cn = h("input", { value: A.cur, placeholder: "Nom de la touche (ex. Power, VolumeUp)", maxlength: 80, "aria-label": "Nom de la touche à apprendre" });
+    cn.addEventListener("input", () => { A.cur = cn.value; });
+    cn.addEventListener("keydown", e => { if (e.key === "Enter" && !A.busy) apprendre(); });
+    const liste = h("div", { class: "pl" }, ...A.cmds.map((c, i) => {
+      const n = h("input", { value: c.name, maxlength: 80, "aria-label": "Nom de la commande apprise" });
+      n.addEventListener("change", () => { c.name = n.value.trim() || c.name; });
+      const prop = A.noms[c.ir];
+      return h("div", { class: "inl" }, n, h("small", { class: "kc" }, irLabel(c.ir)),
+        prop && prop !== c.name ? h("button", { class: "sec", title: "Nom de cette touche dans l'archive Harmony", onclick: () => { c.name = prop; render(); } }, "→ " + prop) : null,
+        h("button", { class: "sec", onclick: () => this._essayerIr(c.ir) }, "Essayer"),
+        h("button", { class: "x", "aria-label": "Retirer", onclick: () => { A.cmds.splice(i, 1); render(); if (A.cmds.length) suggestions(); else A.sugg = null; } }, "✕"));
+    }));
+    const sugg = A.sugg == null ? h("p", { class: "mut pad" }, "Après le premier code appris, les modèles qui l'envoient apparaissent ici.")
+      : !A.sugg.length ? h("p", { class: "mut pad" }, "Aucun modèle de l'archive n'envoie ces codes : ajoute l'appareil avec les codes appris.")
+      : h("div", { class: "pl" }, ...A.sugg.map(m => h("button", { class: "pi", disabled: A.busy, onclick: () => utiliserModele(m), title: "Ajouter ce modèle avec toutes ses commandes" },
+          h("span", {}, m.maker + " " + m.model), h("small", {}, (m.type || "") + " · " + m.trouves + "/" + A.cmds.length + " code(s)"))));
+    const ajouter = () => {
+      const cmds = A.cmds.map(c => ({ name: c.name, keycode: "", ir: c.ir }));
+      this._cfg.devices.push({ id: uid(), name: A.name.trim() || "Appareil appris", maker: "", model: "", type: "", ha_entity: "", commands: cmds, inputs: [], power: devinerAlim(cmds) });
+      this._ap = null; this._adding = false; this._save();
+    };
+    return h("div", { class: "pick" },
+      h("small", { class: "mut" }, "Il faut un récepteur IR sur le hub (bloc « Apprentissage IR » de harmonie-hub.yaml). Apprends 2 ou 3 touches : le modèle exact est souvent retrouvé, avec toutes ses commandes."),
+      h("div", { class: "pick3 pick2" },
+        h("div", { class: "pcol" }, h("small", { class: "ct" }, "1 · Appareil"), nm, h("small", { class: "ct" }, "2 · Touches apprises"), h("div", { class: "inl" }, cn,
+          h("button", { class: "pri", disabled: A.busy, onclick: apprendre }, A.busy ? "Écoute…" : "Apprendre")),
+          A.msg ? h("small", { class: "mut", role: "status" }, A.msg) : null, liste),
+        h("div", { class: "pcol" }, h("small", { class: "ct" }, "3 · Modèles qui envoient ces codes"), sugg)),
+      h("div", { class: "wnav" }, h("span", { class: "grow" }), h("button", { class: "danger", onclick: () => { this._ap = null; this._adding = false; render(); } }, "Annuler"),
+        h("button", { class: "pri", disabled: !A.cmds.length || A.busy, onclick: ajouter }, "Ajouter avec les codes appris")));
   }
   // Fabricant → type de matériel → modèle.
   _addDevice() {
@@ -1249,6 +1443,7 @@ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px
 .wcap{display:flex;justify-content:space-between;align-items:center;min-height:28px}.pre{border:0;text-shadow:0 1px 2px #0006}
 .three{display:grid;gap:10px}.err{color:var(--error-color)}
 .wnav{display:flex;gap:12px;margin-top:18px}.chk{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--primary-text-color);min-height:44px}.chk input{height:20px;width:20px}
+.pick3.pick2{grid-template-columns:1fr 1fr}@media(max-width:860px){.pick3.pick2{grid-template-columns:1fr}}
 `;
 const TYPES_BASE = "/harmonie_static/types/";
 // pictogrammes des touches d'écran (luadraws/appscommon/asset/commands, blancs sur fond transparent)

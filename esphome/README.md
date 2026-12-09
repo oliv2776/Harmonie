@@ -88,6 +88,19 @@ Valeurs réglables : `HARMONIE_ACCOUNT_ID`, `HARMONIE_REMOTE_ID`, `HARMONIE_EMAI
 Test hôte (sans ESP32) : `cd esphome/tests && g++ -std=c++11 -o /tmp/tp test_provision.cpp && /tmp/tp`.
 Mode hub vérifié sur la télécommande, avec le firmware ESPHome comme avec le contrôleur PlatformIO.
 
+## Apprentissage IR (facultatif)
+
+Avec un récepteur IR 38 kHz sur GPIO27 (TSOP38238, VS1838B : VCC 3,3 V, GND, sortie), le hub
+capte les codes d'une ancienne télécommande. Pour l'activer :
+
+1. décommenter le bloc entre `apprentissage-ir-debut` et `apprentissage-ir-fin` de
+   `harmonie-hub.yaml` ;
+2. reprendre dans votre copie l'action `ir_apprendre`, `globals:` et `script:`.
+
+Dans le panneau : Appareils → Ajouter → « Apprendre un code », ou le bouton « Apprendre » de
+l'éditeur d'un appareil. Home Assistant reconnaît le protocole et cherche le modèle dans
+l'archive des codes Harmony. Détails : [`Documentation/HA/CODES-IR.md`](../Documentation/HA/CODES-IR.md).
+
 ## Clavier et souris Bluetooth (`bluetooth: ble` ou `classique`)
 
 Le hub se présente aussi comme un clavier Bluetooth (« Harmonie ») avec touches multimédia et une

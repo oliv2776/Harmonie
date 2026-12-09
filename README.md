@@ -59,7 +59,10 @@ Le protocole radio (appairage Unifying, couche HOT) est écrit **une fois**, dan
 
 Fonctions du panneau : activités (colonne à réordonner par glisser-déposer, séquence d'étapes, icône,
 luminosité/couleur d'une lumière, option « laisser allumé »), appareils (IR et Home
-Assistant), réglages, fond d'écran. Détails :
+Assistant), réglages, fond d'écran. Les appareils IR viennent de l'archive Harmony, de
+Flipper-IRDB ou d'irdb. On peut aussi apprendre les codes d'une ancienne télécommande, avec un
+récepteur IR sur le hub, et retrouver le modèle exact. « Charger dans le hub » montre d'abord ce
+qui a changé. Détails :
 [`Documentation/HA/ACTIVITES-DOMOTIQUE.md`](Documentation/HA/ACTIVITES-DOMOTIQUE.md).
 
 Une version de l'intégration = un tag `vX.Y.Z` (version du `manifest.json`) et une release
@@ -72,6 +75,7 @@ GitHub, pour que HACS propose la mise à jour.
 - [`Documentation/RF/`](Documentation/RF/) : radio, appairage, HOT, plan du hub, câblage.
 - [`Documentation/HA/ARCHITECTURE-CONFIG.md`](Documentation/HA/ARCHITECTURE-CONFIG.md) : configuration par Home Assistant.
 - [`Documentation/HA/ACTIVITES-DOMOTIQUE.md`](Documentation/HA/ACTIVITES-DOMOTIQUE.md) : activités, touches et Home Assistant.
+- [`Documentation/HA/CODES-IR.md`](Documentation/HA/CODES-IR.md) : codes IR hors archive Harmony (Flipper-IRDB, irdb), apprentissage et reconnaissance du modèle, aperçu avant synchro.
 - [`Documentation/RF/SYNCHRO-RADIO-PISTES.md`](Documentation/RF/SYNCHRO-RADIO-PISTES.md) : journal des pistes de la synchro radio.
 
 ## Outils de laboratoire

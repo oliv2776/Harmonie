@@ -28,6 +28,11 @@ import time
 import uuid
 from typing import Any
 
+try:
+    from . import irsig
+except ImportError:          # module chargé seul (Tools/Lot)
+    import irsig
+
 # Icône par défaut d'une activité (identique à Harmonie indé).
 ICONE_PAR_DEFAUT = "_53469038-7E1C-4241-B9BD-BAE95CC0509C"
 PREMIER_ID_APPAREIL = 84028673
@@ -315,7 +320,7 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
             for c in d.get("commands", []):
                 if c.get("name"):
                     cmd = copy.deepcopy(gabarit)
-                    cmd.update({"Name": c["name"], "KeyCode": c.get("keycode", ""), "IsLearned": False,
+                    cmd.update({"Name": c["name"], "KeyCode": keycode_commande(c), "IsLearned": False,
                                 "CommandTypeId": c["name"]})
                     cmds.append(cmd)
             clone["Commands"] = cmds
@@ -462,7 +467,20 @@ def appliquer(lot: dict, cfg: dict, ids: dict | None = None) -> dict:
                     if cle not in valeurs:
                         s["Values"] = valeurs + [cle]
         _servir_logos(out, st, _logos(cfg))
+    # signaux des commandes « ir » : gardés ici, la télécommande n'en reçoit qu'une clé courte
+    signaux = {keycode_commande(c): c["ir"].strip() for d in cfg.get("devices", [])
+               for c in d.get("commands", []) if isinstance(c.get("ir"), str) and c["ir"].strip()}
+    if signaux:
+        out["_signaux"] = signaux
     return out
+
+
+def keycode_commande(c: dict) -> str:
+    """KeyCode d'une commande du panneau : son code Harmony, ou une clé « S:… » quand elle porte
+    son propre signal (base publique, code appris : champ « ir »)."""
+    if isinstance(c.get("ir"), str) and c["ir"].strip():
+        return irsig.cle_signal(c["ir"])
+    return c.get("keycode", "") if isinstance(c.get("keycode"), str) else ""
 
 
 # ------------------------------------------------------ activités créées dans HA
@@ -1065,12 +1083,14 @@ def _appliquer_commandes(dwf: dict, voulues: list | None) -> None:
         v = par_nom.pop(c.get("Name"), None)
         if v is None:
             continue
-        if v.get("keycode") and v["keycode"] != c.get("KeyCode") \
+        if v.get("ir"):
+            c["KeyCode"] = keycode_commande(v)       # signal gardé par Home Assistant
+        elif v.get("keycode") and v["keycode"] != c.get("KeyCode") \
                 and not str(c.get("KeyCode") or "").startswith(v["keycode"]):   # garde-fou : code tronqué
             c["KeyCode"] = v["keycode"]
         gardees.append(c)
     for nom, v in par_nom.items():     # nouvelles commandes
-        gardees.append({"Name": nom, "KeyCode": v.get("keycode", ""), "IsLearned": False})
+        gardees.append({"Name": nom, "KeyCode": keycode_commande(v), "IsLearned": False})
     dwf["Commands"] = gardees
 
 

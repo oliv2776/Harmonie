@@ -16,7 +16,7 @@ jobs:
         with: { node-version: "20" }
       - name: Tests Python
         run: |
-          for t in Tools/Lot/test_lot.py Tools/Lot/test_integration.py Tools/Lot/test_ir.py Tools/Archive/test_archiver.py Tools/Archive/test_types_index.py; do
+          for t in Tools/Lot/test_lot.py Tools/Lot/test_integration.py Tools/Lot/test_ir.py Tools/Lot/test_irsig.py Tools/Archive/test_archiver.py Tools/Archive/test_types_index.py; do
             python3 -I "$t"
           done
           for t in Tools/Hub/test_*.py Tools/IR/test_*.py; do python3 -I "$t"; done
@@ -66,6 +66,17 @@ jobs:
             esphome compile ci-bt.yaml 2>&1 | tee /tmp/bt-$mode.log
           done
           for mode in ble classique; do echo "== $mode"; grep -E "^(RAM|Flash):" /tmp/bt-$mode.log; done
+      - name: Compiler avec le recepteur IR (apprentissage)
+        working-directory: esphome
+        run: |
+          python3 - <<'PY'
+          s = open("ci.yaml", encoding="utf-8").read()
+          debut, fin = s.index("# apprentissage-ir-debut"), s.index("# apprentissage-ir-fin")
+          bloc = "\n".join(l[2:] if l.startswith("# ") else l for l in s[debut:fin].splitlines()[1:])
+          open("ci-ir.yaml", "w", encoding="utf-8").write(s[:debut] + bloc + "\n" + s[fin:])
+          PY
+          grep -q "^remote_receiver:" ci-ir.yaml
+          esphome compile ci-ir.yaml
 
   platformio:
     name: Compilation PlatformIO (contrôleur et diagnostic ESP32)
