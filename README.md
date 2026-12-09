@@ -86,6 +86,46 @@ Voir [`Tools/README.md`](Tools/README.md) : contrôleur ESP32, diagnostic, monit
 (voir [`Tools/ESP32Diagnostic/banc-arduino`](Tools/ESP32Diagnostic/banc-arduino/README.md)).
 Que deux nRF24 se parlent ne prouve pas la compatibilité avec la liaison propriétaire de Logitech.
 
+## Remerciements et sources
+
+Harmonie s'appuie sur le travail d'autres projets. Merci à leurs auteurs.
+
+**Bases de codes infrarouges**
+- [logitech-harmony-ir-archive](https://github.com/pickysysadmin/logitech-harmony-ir-archive)
+  de pickysysadmin : la base de codes Harmony sauvée avant la fermeture du service (276 000
+  appareils, 684 protocoles, CC0). Le panneau y prend appareils, codes et protocoles.
+- [harmony-ir-archive](https://github.com/harmonic-afterglow/harmony-ir-archive) d'Afterglow
+  (CC0) : son index des codes permet de retrouver le modèle d'un appareil à partir de codes
+  appris.
+- [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) de Lucaslhm et ses contributeurs :
+  les fichiers IR de Flipper Zero, classés par modèle.
+- [irdb](https://github.com/probonopd/irdb) de probonopd : des jeux de codes par fabricant.
+- La notation IRP et les définitions publiques des protocoles, issues des travaux de
+  [IrpTransmogrifier](https://github.com/bengtmartensson/IrpTransmogrifier) (Bengt Martensson)
+  et de la communauté JP1 : les protocoles d'`irsig.py` sont réécrits d'après elles.
+
+**Projets de l'après-Logitech, sources d'idées** (aucun code repris)
+- [Afterglow](https://github.com/harmonic-afterglow/afterglow) : reconnaissance d'un code appris
+  par synthèse et règles de l'empreinte d'un code.
+- [RE-HARMONY](https://github.com/Unkn0wn-dx/RE-HARMONY) d'Unkn0wn-dx : montrer chaque
+  changement avant d'écrire, d'où l'aperçu avant « Charger dans le hub ».
+- [Concordance / libconcord](https://github.com/jaymzh/concordance) de Phil Dibowitz, Kevin
+  Timmerman et leurs contributeurs : le protocole USB des télécommandes Harmony, dont
+  l'apprentissage IR de l'app Mac.
+- Les autres projets étudiés sont décrits dans
+  [`Documentation/PROJETS-HARMONY.md`](Documentation/PROJETS-HARMONY.md).
+
+**Bibliothèques et outils**
+- [RF24](https://github.com/nRF24/RF24) (TMRh20 et contributeurs) : pilote du nRF24L01+,
+  embarqué dans le composant du hub (licence dans `esphome/components/harmonie_hub/RF24-LICENSE.txt`).
+- [miniz](https://github.com/richgel999/miniz) (Rich Geldreich), fourni par ESP-IDF :
+  compression des échanges avec la télécommande.
+- [ESPHome](https://esphome.io), [Home Assistant](https://www.home-assistant.io) et
+  [HACS](https://hacs.xyz) ; ESP-IDF d'Espressif, avec NimBLE et Bluedroid pour le Bluetooth.
+
+Harmony et Logitech sont des marques de Logitech. Harmonie n'est ni affilié à Logitech ni
+approuvé par Logitech.
+
 ## Divers
 
 - `correctifs/` : archive de correctifs historique (`correctifs.patch.gz`).
